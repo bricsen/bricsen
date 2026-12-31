@@ -36,6 +36,7 @@ type Input struct {
 	Lock         *doc.Lock
 	Index        []doc.IndexedManifest
 	Attestations []doc.Attestation
+	Provenance   []doc.Provenance
 	Today        string // YYYY-MM-DD
 }
 

@@ -412,12 +412,26 @@ type describeArgs struct {
 	Version string `json:"version,omitempty" jsonschema:"the version. Left out, the newest version in the index."`
 }
 
+// origin is whether signed build provenance ties a block's files to its
+// publisher's repository.
+type origin struct {
+	Shown      bool   `json:"shown" jsonschema:"true when one signed statement by a build of the publisher's repository covers both the manifest and the artifact"`
+	Builder    string `json:"builder,omitempty" jsonschema:"the build identity that signed"`
+	Provenance string `json:"provenance,omitempty" jsonschema:"digest of the provenance file"`
+	Why        string `json:"why,omitempty" jsonschema:"what is missing, when not shown"`
+}
+
+func originOut(o gate.Origin) origin {
+	return origin{Shown: o.Shown, Builder: o.Builder, Provenance: o.Statement, Why: o.Why}
+}
+
 type describeOut struct {
 	Name           string         `json:"name"`
 	Version        string         `json:"version"`
 	ManifestDigest string         `json:"manifest_digest"`
 	Manifest       map[string]any `json:"manifest" jsonschema:"block.yaml whole, in the publisher's words: every claim with its statement, conditions, trusted base and proof, and every limitation"`
 	Levels         []claimLevel   `json:"levels" jsonschema:"what each claim is worth under this project's policy"`
+	Origin         origin         `json:"origin" jsonschema:"where the files came from, for the artifact resolve would pin. It says nothing about what the block does and changes no level."`
 	CallerMust     []duty         `json:"caller_must" jsonschema:"everything a caller must do itself if it relied on every claim: the known hazards and the conditions nothing checks. resolve narrows this to the claims an entry relies on."`
 	Notes          []string       `json:"notes,omitempty"`
 }
@@ -452,6 +466,14 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 	}
 	out := describeOut{Name: m.Block.Name, Version: m.Block.Version, ManifestDigest: m.Digest, Manifest: whole, Notes: lines(&notes)}
 	out.Levels, _ = levelsOf(&w.in, m)
+	var artifact doc.Artifact
+	for _, a := range m.Artifacts {
+		if a.Pin() != "" {
+			artifact = a
+			break
+		}
+	}
+	out.Origin = originOut(gate.OriginOf(m, artifact, w.in.Provenance))
 	trusted := map[string]string{}
 	for _, l := range out.Levels {
 		trusted[l.Claim] = l.Trusted
@@ -491,6 +513,7 @@ type resolveOut struct {
 	Ranked     []ranked       `json:"ranked" jsonschema:"every block that can be chosen, best first"`
 	Excluded   []excluded     `json:"excluded,omitempty" jsonschema:"blocks that offer the capabilities and cannot be chosen"`
 	Entry      map[string]any `json:"lock_entry,omitempty" jsonschema:"the lockfile entry for the chosen block"`
+	Origin     *origin        `json:"origin,omitempty" jsonschema:"where the chosen block's files came from. It says nothing about what the block does and changes no level."`
 	CallerMust []duty         `json:"caller_must" jsonschema:"what the project must do itself to use the chosen block: its hazards and the conditions of the claims the entry relies on that nothing checks. Handle each in the project's code."`
 	Open       int            `json:"not_accepted" jsonschema:"how many of those this request does not record as handled. verify reports each."`
 	Lockfile   string         `json:"lockfile,omitempty" jsonschema:"what was written, when write_lock was asked for"`
@@ -532,6 +555,8 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 	}
 	if c.entry != nil {
 		out.Chosen, out.Entry = c.used.Ref(), c.entry
+		o := originOut(c.origin)
+		out.Origin = &o
 		var relied []string
 		for _, r := range anys(c.entry["relied_on"]) {
 			r, _ := r.(map[string]any)

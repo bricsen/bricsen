@@ -564,11 +564,15 @@ func TestTheSnapshotCountsWhatWasLoaded(t *testing.T) {
 	att := func(source string) doc.Attestation { return doc.Attestation{Source: source} }
 	var files offered
 	files.addUnsigned([]doc.Attestation{att("sha256:u")})
-	files.addSigned([]doc.Attestation{att("sha256:s")}, []signed.Rejected{
-		{Path: "bad.sigstore.json", Digest: "sha256:bad"},
-		{Path: "link.sigstore.json"},
+	files.addSigned(signed.Loaded{
+		Attestations: []doc.Attestation{att("sha256:s")},
+		Provenance:   []doc.Provenance{{Source: "sha256:p"}},
+		Rejected: []signed.Rejected{
+			{Path: "bad.sigstore.json", Digest: "sha256:bad"},
+			{Path: "link.sigstore.json"},
+		},
 	})
-	want := resolve.Snapshot(nil, []string{"sha256:s", "sha256:bad"}, []string{"sha256:u"})
+	want := resolve.Snapshot(nil, []string{"sha256:s", "sha256:p", "sha256:bad"}, []string{"sha256:u"})
 	if got := snapshotOf(nil, files); got != want {
 		t.Errorf("snapshot = %s, want %s", got, want)
 	}

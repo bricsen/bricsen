@@ -189,6 +189,38 @@ it. The server reads the policy and the index afresh on every call.
 The server writes nothing unless it is started with `-lock FILE`, and then only when a `resolve`
 call asks with `write_lock`.
 
+## Where a block's files came from
+
+An attestation says something about what a block does. Build provenance says
+something else: that a build made certain files. A publisher's release
+workflow signs it through Sigstore, usually as one statement for every file
+of the release.
+
+Put a release's provenance bundle in the folder given as `-attestations`,
+beside the signed attestations. Bricsen checks its signature the same way
+and then asks one question. Does one statement tie this block to its
+publisher? It does when the statement:
+
+- is signed by a build of the repository the manifest names as its source,
+- comes from the commit the manifest names, where the certificate names one,
+- covers `block.yaml` itself, byte for byte, and
+- covers the artifact, when the artifact is pinned by a digest.
+
+The manifest and the artifact must be covered by the same statement. That is
+what shows that this manifest describes that artifact. So a publisher signs
+its `block.yaml` together with its archive, and the index holds that file
+unchanged.
+
+`resolve` and the MCP server's `describe` and `resolve` say whether the
+origin is shown, and what is missing when it is not. This is told apart
+from the claims on purpose. It backs no claim, raises no level, and does not
+change which block is chosen. `verify` does not look at it yet.
+
+Only the statement's subjects and its certificate are read, never its
+predicate. The build is taken to belong to a repository when the certificate
+names that repository as the source, or when GitHub Actions issued the
+certificate and the workflow sits in the repository.
+
 ## Attesting
 
 `bricsen attest` writes what an attestor found about a block's claims. It takes the artifact and

@@ -333,3 +333,48 @@ func TestTheMCPServerKeepsEveryEntryWhenCallsOverlap(t *testing.T) {
 		t.Errorf("%d of %d entries survived", got, n)
 	}
 }
+
+// Where a block's files came from is told beside the choice, apart from the
+// claims: the same choice and the same levels, with or without it.
+func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
+	s := servedExample(filepath.Join(repoRoot, "index"))
+	var notes strings.Builder
+	w, err := s.world(&notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := doc.Request{Capabilities: []string{"serialization.json.parse"}}
+	without := choose(w, req, accepting{}, &notes)
+	if without.err != "" || without.origin.Shown || !strings.Contains(notes.String(), "origin not shown: no build provenance covers this manifest") {
+		t.Fatalf("without provenance: %+v %s\n%s", without.origin, without.err, notes.String())
+	}
+
+	m := without.used.Block
+	var p doc.Provenance
+	p.Builder.Identity = m.Source.Repo + "/.github/workflows/release.yml@refs/heads/main"
+	p.Builder.Issuer = "https://token.actions.githubusercontent.com"
+	p.Files, p.Source = []string{"sha256:archive", m.Digest}, "sha256:statement"
+	w.in.Provenance = []doc.Provenance{p}
+	notes.Reset()
+	with := choose(w, req, accepting{}, &notes)
+	if !with.origin.Shown || !strings.Contains(notes.String(), "origin: built by "+p.Builder.Identity+" (build provenance sha256:statement)") {
+		t.Fatalf("with provenance: %+v\n%s", with.origin, notes.String())
+	}
+	if !reflect.DeepEqual(with.entry, without.entry) {
+		t.Errorf("the origin changed the lockfile entry:\n%v\n%v", with.entry, without.entry)
+	}
+
+	// And through the server, for describe and resolve.
+	call := mcpSession(t, s)
+	var d describeOut
+	if msg := call("describe", describeArgs{Name: m.Block.Name}, &d); msg != "" {
+		t.Fatal(msg)
+	}
+	var r resolveOut
+	if msg := call("resolve", resolveArgs{Capabilities: req.Capabilities}, &r); msg != "" {
+		t.Fatal(msg)
+	}
+	if d.Origin.Shown || d.Origin.Why == "" || r.Origin == nil || r.Origin.Shown || r.Origin.Why != d.Origin.Why {
+		t.Errorf("describe says %+v and resolve says %+v", d.Origin, r.Origin)
+	}
+}
