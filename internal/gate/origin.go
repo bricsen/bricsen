@@ -180,7 +180,9 @@ func curatorOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) (id, st
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
 		p := &a.Predicate
-		if p.Role != "curator" || !a.Subject.Is(artifact) || p.ManifestDigest != m.Digest {
+		// News never adds to a block's standing, so a description is only
+		// taken from the index.
+		if a.News || p.Role != "curator" || !a.Subject.Is(artifact) || p.ManifestDigest != m.Digest {
 			continue
 		}
 		if p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) {

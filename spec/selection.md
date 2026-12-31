@@ -63,13 +63,19 @@ capabilities, languages, targets and kind fit the request, as above.
 **Step 2. Leave out what can never be chosen.**
 
 - A block whose publisher marks it `deprecated`.
+- A block version that is withdrawn on the date: by a build of its own source repository, or by
+  an attestor the policy trusts. Each such signer's newest statement about the manifest, issued by
+  the date, is the one that counts, and of two from one day the withdrawal does. One signer whose
+  word stands at `withdrawn` is enough. An override cannot bring such a block back.
 - A block with no artifact pinned by a git commit or a digest.
 
 **Step 3. Work out what each block is worth to this project**, for its first pinned artifact:
 
 - Each claim's effective level, exactly as `bricsen verify` works it out: the highest level a
   trusted attestor confirms for this artifact and manifest on the date, never above what the
-  publisher states, and `asserted` if a trusted attestor disputes the claim.
+  publisher states, and `asserted` if a trusted attestor disputes the claim, or if a build of the
+  block's own source repository has withdrawn or disputed it. A block with a claim taken back in
+  either way does not meet the policy.
 - Which claims count for a capability: those that are about it and about the whole of it. A claim
   is about the capabilities it lists in `capabilities`, or about all the block has when it lists
   none. A claim with `extent: part` holds for one part only, such as one function or one

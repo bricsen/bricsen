@@ -122,7 +122,7 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 				", so name the one to move to with -index")
 		}
 	}
-	w, err := loadWorld(sources{*policyPath, *indexDir, *signedDir, *rootPath, *unsignedDir}, *today, stderr)
+	w, err := loadWorld(sources{policy: *policyPath, index: *indexDir, signed: *signedDir, root: *rootPath, unsigned: *unsignedDir}, *today, stderr)
 	if err != nil {
 		return fail(err)
 	}
@@ -308,6 +308,14 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 	if chosen := c.result.Chosen(); chosen != nil {
 		rule = chosen.Ref()
 	}
+	// Why the block the entry holds can no longer be chosen at all, when
+	// that is so: it was withdrawn, or deprecated.
+	gone := ""
+	for _, e := range c.result.Excluded {
+		if e.Ref == ref {
+			gone = " " + strings.Replace(ref, "@", " ", 1) + " cannot be chosen: " + e.Why + "."
+		}
+	}
 	var notes []string
 	switch {
 	case sel.Override != nil && rule == ref:
@@ -320,7 +328,7 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 			choosable = choosable || c.result.Ranked[i].Ref() == ref
 		}
 		if !choosable {
-			return halt("It was taken by hand instead of "+sel.Override.InsteadOf+", and it can no longer be chosen for its request. The rule chooses "+rule+".", requestFlags(req))
+			return halt("It was taken by hand instead of "+sel.Override.InsteadOf+", and it can no longer be chosen for its request. The rule chooses "+rule+"."+gone, requestFlags(req))
 		}
 		if rule != sel.Override.InsteadOf {
 			return halt("It was taken by hand instead of "+sel.Override.InsteadOf+", and the rule now chooses "+rule+". The reason given was: "+sel.Override.Reason, requestFlags(req))
@@ -330,7 +338,7 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 			return moved{err: c.err}
 		}
 	case c.entry == nil:
-		return halt("No block qualifies for its request any more.", requestFlags(req))
+		return halt("No block qualifies for its request any more."+gone, requestFlags(req))
 	}
 
 	now := &c.used.Block.Manifest
@@ -381,6 +389,9 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 	out := moved{entry: c.entry, changed: true, report: []string{head + "  (for " + strings.TrimSpace(requestFlags(req)) + ")"}}
 	say := func(format string, v ...any) { out.report = append(out.report, "  "+fmt.Sprintf(format, v...)) }
 	out.report = append(out.report, notes...)
+	if gone != "" && newRef != ref {
+		say("%s", strings.TrimSpace(gone))
+	}
 	if c.used.Block.Digest != old.ManifestDigest {
 		say("manifest %s, was %s", c.used.Block.Digest, old.ManifestDigest)
 	}

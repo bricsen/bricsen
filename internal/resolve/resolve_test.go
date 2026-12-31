@@ -630,3 +630,63 @@ func TestABlockIsRankedByTheCapabilityAskedFor(t *testing.T) {
 		t.Errorf("meets %v, relied on %v", c.Meets, relied)
 	}
 }
+
+// A withdrawn block is never chosen, not even as the best there is, and a
+// block whose publisher took a claim back does not meet the policy.
+func TestAWithdrawnBlockIsNeverChosen(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	in := fixture("open")
+	before, _ := refs(Select(in, req))
+	if before[0] != "alpha@1.0.0" {
+		t.Fatalf("the fixture's first choice is %s", before[0])
+	}
+	say := func(m *doc.IndexedManifest, signer, issuer, verdict string) doc.Attestation {
+		var a doc.Attestation
+		a.Signer.Identity, a.Signer.Issuer = signer, issuer
+		a.Source = "sha256:whole-" + signer + verdict
+		a.Predicate.ManifestDigest, a.Predicate.Issued = m.Digest, "2027-01-20"
+		a.Predicate.Block = &doc.BlockWord{Name: m.Block.Name, Version: m.Block.Version, Verdict: verdict, Reason: "it corrupts its output"}
+		return a
+	}
+	in.Attestations = append(in.Attestations, say(&in.Index[0], "curator", "", "withdrawn"))
+	res := Select(in, req)
+	ranked, excluded := refs(res)
+	if ranked[0] == "alpha@1.0.0" || !reflect.DeepEqual(ranked, before[1:]) {
+		t.Errorf("after the withdrawal:\n got  %v\n want %v", ranked, before[1:])
+	}
+	why := ""
+	for _, e := range res.Excluded {
+		if e.Ref == "alpha@1.0.0" {
+			why = e.Why
+		}
+	}
+	if why != `attestor "curator" has withdrawn it: it corrupts its output` {
+		t.Errorf("excluded %v, and alpha because %q", excluded, why)
+	}
+
+	// The publisher's own build takes a claim back. No policy has to trust it.
+	in = fixture("open")
+	const github = "https://token.actions.githubusercontent.com"
+	in.Index[0].Source.Repo = "https://github.com/example/alpha"
+	back := word(in.Index[0], "https://github.com/example/alpha/.github/workflows/release.yml@refs/heads/main", "withdrawn", "", "first-hand", "")
+	back.Signer.Issuer = github
+	back.Predicate.Issued = "2027-01-20"
+	in.Attestations = append(in.Attestations, back)
+	res = Select(in, req)
+	found := false
+	for _, c := range res.Ranked {
+		if c.Ref() != "alpha@1.0.0" {
+			continue
+		}
+		found = true
+		if c.Meets || c.Why != `its publisher has taken back its claim "main"` {
+			t.Errorf("alpha after its publisher took the claim back: meets %v, %q", c.Meets, c.Why)
+		}
+	}
+	if !found {
+		t.Errorf("a claim taken back lowers a block and does not exclude it: ranked %v", res.Ranked)
+	}
+	if res.Ranked[0].Ref() == "alpha@1.0.0" {
+		t.Error("a block whose claim was taken back is still the first choice")
+	}
+}

@@ -6,6 +6,10 @@
   "type": "object",
   "required": ["manifest_digest", "role", "basis", "claims", "issued"],
   "additionalProperties": false,
+  "anyOf": [
+    { "required": ["block"] },
+    { "properties": { "claims": { "minItems": 1 } } }
+  ],
   "properties": {
     "manifest_digest": { "$ref": "#/$defs/digest" },
     "role": { "enum": ["publisher", "re-runner", "auditor", "curator"] },
@@ -14,8 +18,8 @@
       "enum": ["first-hand", "recorded"]
     },
     "claims": {
+      "description": "The signer's word on claims of the block. It may be empty only when the statement speaks about the block as a whole.",
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "required": ["id", "verdict"],
@@ -41,6 +45,29 @@
           "url": { "type": "string", "format": "uri" }
         }
       }
+    },
+    "block": {
+      "description": "The signer's word on this block version as a whole, whichever of its artifacts the subject names and however its manifest was worded when this was signed: it is matched by name and version, not by manifest_digest. withdrawn: nobody should use it. restored: an earlier withdrawal by the same signer no longer stands. It counts for a project when the signer is a build of the block's own source repository, or an attestor the project's policy trusts. It does not lapse on the expires date.",
+      "type": "object",
+      "required": ["name", "version", "verdict"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "description": "The block's name, as in its manifest.", "type": "string", "minLength": 1 },
+        "version": { "description": "The block's version, as in its manifest.", "type": "string", "minLength": 1 },
+        "verdict": { "enum": ["withdrawn", "restored"] },
+        "reason": {
+          "description": "Why, in a sentence a project's maintainer can act on.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "see": {
+          "description": "Where more is written, such as an advisory.",
+          "type": "string",
+          "format": "uri"
+        }
+      },
+      "if": { "properties": { "verdict": { "const": "withdrawn" } }, "required": ["verdict"] },
+      "then": { "required": ["reason"] }
     },
     "issued": { "type": "string", "format": "date" },
     "expires": { "type": "string", "format": "date" }

@@ -258,6 +258,7 @@ type claimLevel struct {
 	Trusted   string   `json:"trusted" jsonschema:"the level an attestor this project's policy trusts backs. asserted means nobody trusted backs it."`
 	FirstHand string   `json:"first_hand" jsonschema:"the same, counting only attestors who did the work themselves"`
 	Disputed  string   `json:"disputed_by,omitempty" jsonschema:"a trusted attestor who disputes the claim"`
+	TakenBack bool     `json:"taken_back_by_publisher,omitempty" jsonschema:"true when the block's own publisher has withdrawn or disputed the claim. It then counts as asserted for every project."`
 	About     []string `json:"about,omitempty" jsonschema:"the capabilities the claim is about. Left out: all the block has."`
 	Part      bool     `json:"part,omitempty" jsonschema:"true when the claim holds for one part only of what the block does, which its statement names. Such a claim never sets the block's level."`
 	AuditGap  string   `json:"audit_gap,omitempty" jsonschema:"for a claim stated as audited: what the audits covered, when none covers this block's own version or commit"`
@@ -276,7 +277,7 @@ func levelsOf(in *gate.Input, m *doc.IndexedManifest) ([]claimLevel, string) {
 	for i := range m.Claims {
 		c := &m.Claims[i]
 		l := gate.EffectiveLevel(in, m, artifact, c.ID, c.Evidence)
-		cl := claimLevel{Claim: c.ID, Stated: c.Evidence, Trusted: l.Any, FirstHand: l.FirstHand, Disputed: l.Disputed,
+		cl := claimLevel{Claim: c.ID, Stated: c.Evidence, Trusted: l.Any, FirstHand: l.FirstHand, Disputed: l.Disputed, TakenBack: l.Withdrawn,
 			About: c.Capabilities, Part: !c.Whole()}
 		if c.Evidence == "audited" {
 			cl.AuditGap = gate.AuditGap(&m.Manifest, c)
@@ -333,6 +334,7 @@ type found struct {
 	Maturity     string   `json:"maturity"`
 	Trusted      string   `json:"best_trusted_level" jsonschema:"the best evidence level an attestor this project trusts backs for a claim about the whole of a capability"`
 	Hazards      int      `json:"known_hazards" jsonschema:"how many known hazards the block lists. describe shows them."`
+	Withdrawn    string   `json:"withdrawn,omitempty" jsonschema:"set when this block version is withdrawn: by whom and why. resolve never chooses it."`
 }
 
 type searchOut struct {
@@ -374,6 +376,9 @@ func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchAr
 		block, _ := whole["block"].(map[string]any)
 		f := found{Name: m.Block.Name, Version: m.Block.Version, Capabilities: m.Block.Capabilities,
 			Languages: m.Block.Languages, Targets: m.Block.Deployment.Targets, Kind: m.Block.Kind, Maturity: m.Block.Maturity}
+		if gone := w.withdrawn(m); gone != nil {
+			f.Withdrawn = gone.ByWhom() + " has withdrawn it: " + clean(gone.Reason)
+		}
 		summary, _ := block["summary"].(string)
 		solves, _ := block["solves"].(string)
 		f.Summary, f.Solves, f.UsedFor = clean(summary), clean(solves), list2(block["used_for"])
@@ -399,7 +404,7 @@ func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchAr
 		if !match {
 			continue
 		}
-		_, f.Trusted = levelsOf(&w.in, m)
+		_, f.Trusted = levelsOf(w.asItStands(), m)
 		for _, l := range m.Limitations {
 			if l.Kind == "hazard" {
 				f.Hazards++
@@ -444,6 +449,7 @@ type describeOut struct {
 	Version        string         `json:"version"`
 	ManifestDigest string         `json:"manifest_digest"`
 	Manifest       map[string]any `json:"manifest" jsonschema:"block.yaml whole, in the publisher's words: every claim with its statement, conditions, trusted base and proof, and every limitation"`
+	Withdrawn      string         `json:"withdrawn,omitempty" jsonschema:"set when this block version is withdrawn: by whom, why, and where more is written. resolve never chooses it."`
 	Levels         []claimLevel   `json:"levels" jsonschema:"what each claim is worth under this project's policy"`
 	Origin         origin         `json:"origin" jsonschema:"where the files came from, for the artifact resolve would pin. It says nothing about what the block does and changes no level."`
 	CallerMust     []duty         `json:"caller_must" jsonschema:"everything a caller must do itself if it relied on every claim: the known hazards and the conditions nothing checks. resolve narrows this to the claims an entry relies on."`
@@ -479,7 +485,13 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 		all = append(all, c.ID)
 	}
 	out := describeOut{Name: m.Block.Name, Version: m.Block.Version, ManifestDigest: m.Digest, Manifest: whole, Notes: lines(&notes)}
-	out.Levels, _ = levelsOf(&w.in, m)
+	out.Levels, _ = levelsOf(w.asItStands(), m)
+	if gone := w.withdrawn(m); gone != nil {
+		out.Withdrawn = gone.ByWhom() + " has withdrawn it: " + clean(gone.Reason)
+		if gone.See != "" {
+			out.Withdrawn += " See " + clean(gone.See)
+		}
+	}
 	var artifact doc.Artifact
 	for _, a := range m.Artifacts {
 		if a.Pin() != "" {
@@ -487,7 +499,7 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 			break
 		}
 	}
-	out.Origin = originOut(gate.OriginOf(&w.in, m, artifact))
+	out.Origin = originOut(gate.OriginOf(w.asItStands(), m, artifact))
 	trusted := map[string]string{}
 	for _, l := range out.Levels {
 		trusted[l.Claim] = l.Trusted

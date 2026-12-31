@@ -467,3 +467,57 @@ func TestTheSigningClientDoesNotFollowARedirectToHTTP(t *testing.T) {
 		t.Error("a redirect to https was not followed, so the test above proves nothing")
 	}
 }
+
+// A word on the block as a whole needs no claim. Signed, it reads back as
+// written, and the gate takes it as a withdrawal from an attestor the
+// example policy trusts.
+func TestAWithdrawalSurvivesSigningAndVerifying(t *testing.T) {
+	r := request(t)
+	r.Claims, r.Evidence, r.Expires = nil, nil, ""
+	r.Withdrawal = &Block{Verdict: "withdrawn", Reason: "it reads past the end of its input", See: "https://example.com/advisory/1"}
+	body, err := Statement(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigstore, err := ca.NewVirtualSigstore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity, err := sigstore.Attest(identity, issuer, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := signed.Attestation(entity, sigstore, signed.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got.Predicate.Block; b == nil || b.Verdict != "withdrawn" || b.Reason != r.Withdrawal.Reason || b.See != r.Withdrawal.See ||
+		len(got.Predicate.Claims) != 0 {
+		t.Fatalf("read back %+v", got.Predicate)
+	}
+	in := &gate.Input{Today: "2027-01-15", Attestations: []doc.Attestation{*got}}
+	if in.Policy, _, err = doc.LoadPolicy(filepath.Join(fixtures, "examples", "bricsen.policy.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if w := gate.Withdrawn(in, r.Block); w == nil || w.By != "registry-curator" {
+		t.Errorf("the gate reads %+v", w)
+	}
+
+	valid := *r.Withdrawal
+	for name, change := range map[string]func(*Block){
+		"a withdrawal with no reason": func(b *Block) { b.Reason = "" },
+		"a verdict of its own":        func(b *Block) { b.Verdict = "paused" },
+		"a see that is not a URL":     func(b *Block) { b.See = "ask me" },
+	} {
+		bad := valid
+		change(&bad)
+		r.Withdrawal = &bad
+		if _, err := Statement(r); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	r.Withdrawal = &Block{Verdict: "restored"}
+	if _, err := Statement(r); err != nil {
+		t.Errorf("restoring needs no reason: %v", err)
+	}
+}

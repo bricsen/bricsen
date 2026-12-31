@@ -726,3 +726,270 @@ func TestARuleCountsOnlyClaimsAboutTheWholeOfItsCapability(t *testing.T) {
 		t.Errorf("a proof of a part beside a whole proof: %v", got)
 	}
 }
+
+// publisherBuild is how a certificate names a workflow of the block's own
+// source repository.
+const (
+	publisherBuild = sourceRepo + "/.github/workflows/release.yml@refs/tags/v1.0.0"
+	githubActions  = "https://token.actions.githubusercontent.com"
+)
+
+// about builds a statement on the block as a whole. The subject is left
+// empty: a word on the block version does not depend on an artifact.
+func about(signer, issuer, issued, verdict, reason string) doc.Attestation {
+	var a doc.Attestation
+	a.Signer.Identity, a.Signer.Issuer = signer, issuer
+	a.Source = "sha256:" + signer + issued + verdict
+	a.Predicate.ManifestDigest = digestM
+	a.Predicate.Issued = issued
+	a.Predicate.Block = &doc.BlockWord{Name: "json", Version: "1.0.0", Verdict: verdict, Reason: reason}
+	return a
+}
+
+func TestAWithdrawnBlock(t *testing.T) {
+	gone := about(publisherBuild, githubActions, "2027-01-05", "withdrawn", "it reads past the end of its input")
+	back := about(publisherBuild, githubActions, "2027-01-08", "restored", "")
+	byCurator := about(curator, "", "2027-01-06", "withdrawn", "listed by mistake")
+	curatorBack := about(curator, "", "2027-01-09", "restored", "")
+	elsewhere := about("https://github.com/someone/else/.github/workflows/x.yml@refs/heads/main", githubActions, "2027-01-05", "withdrawn", "spite")
+	sameAddressOtherService := about(publisherBuild, "https://accounts.example.test", "2027-01-05", "withdrawn", "spite")
+	later := about(publisherBuild, githubActions, "2027-12-01", "withdrawn", "not yet")
+	other := gone
+	other.Predicate.ManifestDigest = "sha256:another"
+	lapsed := gone
+	lapsed.Predicate.Expires = "2027-01-06"
+	sameDayBack := about(publisherBuild, githubActions, "2027-01-05", "restored", "")
+	// The publisher's workflow, called from someone else's repository: the
+	// certificate carries the workflow's address and says where it ran.
+	calledFromElsewhere := gone
+	calledFromElsewhere.Signer.Repo = "https://github.com/someone/else"
+	ranAtHome := gone
+	ranAtHome.Signer.Repo = sourceRepo
+
+	otherVersion, otherName := gone, gone
+	otherVersion.Predicate.Block = &doc.BlockWord{Name: "json", Version: "1.0.1", Verdict: "withdrawn", Reason: "x"}
+	otherName.Predicate.Block = &doc.BlockWord{Name: "yaml", Version: "1.0.0", Verdict: "withdrawn", Reason: "x"}
+	for _, c := range []struct {
+		name string
+		atts []doc.Attestation
+		by   string
+	}{
+		{"nothing said", nil, ""},
+		{"the publisher's own build", []doc.Attestation{gone}, ThePublisher},
+		{"an attestor the policy trusts", []doc.Attestation{byCurator}, "curator"},
+		{"both: the publisher is named", []doc.Attestation{byCurator, gone}, ThePublisher},
+		{"a build of another repository", []doc.Attestation{elsewhere}, ""},
+		{"the same address from another service", []doc.Attestation{sameAddressOtherService}, ""},
+		{"the publisher's workflow run from another repository", []doc.Attestation{calledFromElsewhere}, ""},
+		{"the certificate names the publisher's repository", []doc.Attestation{ranAtHome}, ThePublisher},
+		{"a stranger", []doc.Attestation{about(stranger, "", "2027-01-05", "withdrawn", "spite")}, ""},
+		{"restored by the one who withdrew", []doc.Attestation{gone, back}, ""},
+		{"restored, whatever the order read", []doc.Attestation{back, gone}, ""},
+		{"restored by someone else", []doc.Attestation{gone, curatorBack}, ThePublisher},
+		{"one restores, the other still stands", []doc.Attestation{gone, back, byCurator}, "curator"},
+		{"both words on one day", []doc.Attestation{sameDayBack, gone}, ThePublisher},
+		{"dated after today", []doc.Attestation{later}, ""},
+		{"signed when the version's manifest was worded otherwise", []doc.Attestation{other}, ThePublisher},
+		{"about another version", []doc.Attestation{otherVersion}, ""},
+		{"about another block", []doc.Attestation{otherName}, ""},
+		{"a withdrawal does not lapse", []doc.Attestation{lapsed}, ThePublisher},
+	} {
+		in := input("trusted-only", c.atts...)
+		w := Withdrawn(in, &in.Index[0])
+		got := ""
+		if w != nil {
+			got = w.By
+		}
+		if got != c.by {
+			t.Errorf("%s: withdrawn by %q, want %q", c.name, got, c.by)
+		}
+	}
+
+	proven := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	for trust, want := range map[string]string{
+		"trusted-only": "FAIL block-withdrawn", "trusted-preferred": "FAIL block-withdrawn", "open": "WARN block-withdrawn",
+	} {
+		in := input(trust, proven, gone)
+		if got := codes(Evaluate(in)); got != want {
+			t.Errorf("%s: %s, want %s", trust, got, want)
+		}
+		// The same, when the project pinned an index from before the
+		// withdrawal and learns of it as news.
+		in = input(trust, proven)
+		in.News = []doc.Attestation{gone}
+		if got := codes(Evaluate(in)); got != want {
+			t.Errorf("%s, as news: %s, want %s", trust, got, want)
+		}
+	}
+	in := input("trusted-only", proven, gone)
+	fs := Evaluate(in)
+	if len(fs) != 1 || !strings.Contains(fs[0].Message, "its publisher has withdrawn this block version: it reads past the end of its input") {
+		t.Errorf("the finding should say who and why: %v", fs)
+	}
+}
+
+func TestThePublisherTakingAClaimBack(t *testing.T) {
+	proven := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	own := func(issued, verdict, level string) doc.Attestation {
+		a := att(publisherBuild, "first-hand", issued, [3]string{claimExact, verdict, level})
+		a.Signer.Issuer = githubActions
+		return a
+	}
+	// Nobody has to trust a publisher to believe it when it takes its own
+	// claim back: the policy here does not name this build.
+	proven.Source = "sha256:" + strings.Repeat("a", 64)
+	if b := Backing(input("trusted-only", proven), &input("trusted-only").Index[0], artifact, claimExact); len(b) != 1 {
+		t.Fatalf("before anything is taken back the claim should have backing, got %v", b)
+	}
+	for _, verdict := range []string{"withdrawn", "disputed"} {
+		in := input("trusted-only", proven, own("2027-01-05", verdict, ""))
+		if l := level(in); !l.Withdrawn || l.Any != "asserted" || l.FirstHand != "asserted" {
+			t.Errorf("%s by the publisher: %+v", verdict, l)
+		}
+		if got := codes(Evaluate(in)); got != "FAIL claim-withdrawn" {
+			t.Errorf("%s by the publisher: %s", verdict, got)
+		}
+		if b := Backing(in, &in.Index[0], artifact, claimExact); b != nil {
+			t.Errorf("a claim taken back has no backing, got %v", b)
+		}
+	}
+	for trust, want := range map[string]string{"trusted-preferred": "WARN claim-withdrawn", "open": "WARN claim-withdrawn"} {
+		if got := codes(Evaluate(input(trust, proven, own("2027-01-05", "withdrawn", "")))); got != want {
+			t.Errorf("%s: %s, want %s", trust, got, want)
+		}
+	}
+	// The publisher's newest word counts: confirming again later undoes
+	// its own withdrawal, in the index and as news, and an earlier
+	// confirmation does not.
+	in := input("trusted-only", proven, own("2027-01-05", "withdrawn", ""), own("2027-01-08", "confirmed", "proven"))
+	if l := level(in); l.Withdrawn || l.Any != "proven" {
+		t.Errorf("withdrawn and then confirmed again by the publisher: %+v", l)
+	}
+	if b := Backing(in, &in.Index[0], artifact, claimExact); len(b) != 1 {
+		t.Errorf("the curator's backing should stand again, got %v", b)
+	}
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{own("2027-01-05", "withdrawn", ""), own("2027-01-08", "confirmed", "proven")}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("withdrawn and confirmed again, both as news: %s", got)
+	}
+	in = input("trusted-only", proven, own("2027-01-03", "confirmed", "proven"), own("2027-01-05", "withdrawn", ""))
+	if l := level(in); !l.Withdrawn {
+		t.Errorf("confirmed and then withdrawn by the publisher: %+v", l)
+	}
+	// A take-back does not lapse on the expires date of its statement,
+	// which is there for what the statement confirms.
+	lapsing := own("2027-01-05", "withdrawn", "")
+	lapsing.Predicate.Expires = "2027-01-10"
+	if l := level(input("trusted-only", proven, lapsing)); !l.Withdrawn {
+		t.Errorf("a take-back in a statement that has expired: %+v", l)
+	}
+	old := att(curator, "first-hand", "2027-01-03", [3]string{claimExact, "disputed", ""})
+	old.Predicate.Expires = "2027-01-10"
+	early := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	if got := codes(Evaluate(input("trusted-only", early, old))); got != "FAIL claim-disputed" {
+		t.Errorf("a dispute in a statement that has expired: %s", got)
+	}
+	// A later confirmation undoes a take-back for good, also once the
+	// confirmation itself has expired: it then gives nothing, and what was
+	// taken back before it does not come back. So for the publisher and for
+	// a trusted attestor, in the index and as news.
+	again := own("2027-01-08", "confirmed", "proven")
+	again.Predicate.Expires = "2027-01-12"
+	in = input("trusted-only", proven, own("2027-01-05", "withdrawn", ""), again)
+	if l := level(in); l.Withdrawn || l.Any != "proven" {
+		t.Errorf("withdrawn, then confirmed in a statement that has expired: %+v", l)
+	}
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{own("2027-01-05", "withdrawn", ""), again}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("the same as news: %s", got)
+	}
+	doubt := att(curator, "first-hand", "2027-01-05", [3]string{claimExact, "disputed", ""})
+	sure := att(curator, "first-hand", "2027-01-08", [3]string{claimExact, "confirmed", "proven"})
+	sure.Predicate.Expires = "2027-01-12"
+	// The curator's own early confirmation is not brought back by this:
+	// it disputed after it. The claim is no longer disputed, and no
+	// longer backed.
+	if got := codes(Evaluate(input("trusted-only", proven, doubt, sure))); got != "FAIL claim-weakened" {
+		t.Errorf("an attestor disputes, then confirms in a statement that has expired: %s", got)
+	}
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{doubt, sure}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("the same as news leaves the index's own word standing: %s", got)
+	}
+	// With nothing taken back in between, an older confirmation that has
+	// not expired counts on.
+	if got := codes(Evaluate(input("trusted-only", proven, sure))); got != "" {
+		t.Errorf("an expired confirmation after one that has not expired: %s", got)
+	}
+	// Its confirmation is worth what the policy says, which here is nothing.
+	if l := level(input("trusted-only", own("2027-01-05", "confirmed", "proven"))); l.Withdrawn || l.Any != "asserted" {
+		t.Errorf("a publisher the policy does not trust confirms: %+v", l)
+	}
+	// A stranger's build takes nothing away.
+	other := att("https://github.com/someone/else/.github/workflows/x.yml@refs/heads/main", "first-hand", "2027-01-05", [3]string{claimExact, "withdrawn", ""})
+	other.Signer.Issuer = githubActions
+	if l := level(input("trusted-only", proven, other)); l.Withdrawn || l.Any != "proven" {
+		t.Errorf("a build of another repository withdraws: %+v", l)
+	}
+}
+
+func TestNewsOnlyTakesAway(t *testing.T) {
+	proven := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	disputed := att(curator, "first-hand", "2027-01-10", [3]string{claimExact, "disputed", ""})
+
+	// A confirmation that arrives as news adds nothing: the level is what
+	// the pinned index gives.
+	in := input("trusted-only")
+	in.News = []doc.Attestation{proven}
+	if got := codes(Evaluate(in)); got != "FAIL claim-weakened" {
+		t.Errorf("a confirmation as news: %s", got)
+	}
+	// A dispute that arrives as news counts as if it were in the index.
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{disputed}
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Errorf("a dispute as news: %s", got)
+	}
+	// The same signer confirming again, later and also as news, undoes its
+	// dispute. What counts is then the index's own word, and no more: a
+	// higher level in the news is not taken.
+	stated := in.Index[0].Claims[0].Evidence
+	again := att(curator, "first-hand", "2027-01-12", [3]string{claimExact, "confirmed", "proven"})
+	in.News = []doc.Attestation{disputed, again}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("a dispute and a later confirmation as news: %s", got)
+	}
+	tested := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "tested"})
+	in = input("trusted-only", tested)
+	in.News = []doc.Attestation{disputed, again}
+	if got := codes(Evaluate(in)); got != "FAIL claim-weakened" {
+		t.Errorf("news must not raise a level (stated %s): %s", stated, got)
+	}
+	// An earlier confirmation in the news does not undo a later dispute.
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{disputed, att(curator, "first-hand", "2027-01-08", [3]string{claimExact, "confirmed", "proven"})}
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Errorf("a confirmation and a later dispute as news: %s", got)
+	}
+	// A signer withdrawing, in the news, a dispute the index holds would
+	// give the claim back its level. News does not do that.
+	const other = "https://github.com/example/auditor/.github/workflows/audit.yml@refs/heads/main"
+	in = input("trusted-only", proven, att(other, "first-hand", "2027-01-02", [3]string{claimExact, "disputed", ""}))
+	in.Policy.Attestors = append(in.Policy.Attestors, in.Policy.Attestors[0])
+	in.Policy.Attestors[len(in.Policy.Attestors)-1].ID = "auditor"
+	in.Policy.Attestors[len(in.Policy.Attestors)-1].Identity = other
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Fatalf("a second trusted attestor disputes: %s", got)
+	}
+	in.News = []doc.Attestation{att(other, "first-hand", "2027-01-10", [3]string{claimExact, "withdrawn", ""})}
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Errorf("a dispute in the index, withdrawn in the news: %s", got)
+	}
+	marked := TakesAway([]doc.Attestation{proven})
+	if len(marked) != 1 || !marked[0].News || proven.News {
+		t.Errorf("marked %+v, and the statement given says news: %v", marked, proven.News)
+	}
+}

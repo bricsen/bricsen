@@ -349,10 +349,18 @@ type Attestation struct {
 	Signer struct {
 		Identity string `json:"identity"`
 		Issuer   string `json:"issuer"`
+		// Repo is the source repository the signing certificate says the
+		// job ran from, or empty when it does not say. A workflow can be
+		// called from another repository, and its address alone does not
+		// show which one ran it.
+		Repo string `json:"repo"`
 	} `json:"signer"`
 	Subject Artifact `json:"subject"`
 	// Source is the digest of the file the attestation was read from.
-	Source    string `json:"-"`
+	Source string `json:"-"`
+	// News marks a statement that was signed after the index a lockfile
+	// pins and read from somewhere newer. See gate.TakesAway.
+	News      bool `json:"-"`
 	Predicate struct {
 		ManifestDigest string `json:"manifest_digest"`
 		Role           string `json:"role"`
@@ -362,9 +370,23 @@ type Attestation struct {
 			Verdict string `json:"verdict"`
 			Level   string `json:"level"`
 		} `json:"claims"`
-		Issued  string `json:"issued"`
-		Expires string `json:"expires"`
+		// Block is the signer's word on the block version as a whole,
+		// when the statement has one.
+		Block   *BlockWord `json:"block"`
+		Issued  string     `json:"issued"`
+		Expires string     `json:"expires"`
 	} `json:"predicate"`
+}
+
+// BlockWord is a signer's word on a block version as a whole. It names the
+// block and version itself: a manifest can be worded anew under the same
+// version, and the word is on the version, not on one wording of it.
+type BlockWord struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+	See     string `json:"see"`
 }
 
 // IndexedManifest is a manifest with the digest of the file it came from.

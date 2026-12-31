@@ -36,8 +36,12 @@ type Input struct {
 	Lock         *doc.Lock
 	Index        []doc.IndexedManifest
 	Attestations []doc.Attestation
-	Provenance   []doc.Provenance
-	Today        string // YYYY-MM-DD
+	// News is what has been signed since the index the lockfile was chosen
+	// from. Only what takes something away is read from it: a block
+	// withdrawn, a claim disputed or withdrawn. See TakesAway.
+	News       []doc.Attestation
+	Provenance []doc.Provenance
+	Today      string // YYYY-MM-DD
 }
 
 var rank = map[string]int{"asserted": 0, "tested": 1, "fuzzed": 2, "audited": 3, "proven": 4}
@@ -47,7 +51,123 @@ type Level struct {
 	Any       string // the highest level from any attestor the policy trusts
 	FirstHand string // the same, counting only attestors who did the work themselves
 	Disputed  string // the id of a trusted attestor who disputes the claim, if any
+	// Withdrawn is true when the block's own publisher has withdrawn or
+	// disputed the claim. That counts for every project: nobody has to
+	// trust a publisher to believe it when it takes its own word back.
+	Withdrawn bool
 }
+
+// ThePublisher stands where an attestor's id would for a word from the
+// block's own publisher. It has a space in it, so no attestor's id can be
+// the same.
+const ThePublisher = "the publisher"
+
+// ByPublisherBuild reports whether a statement was signed by a build of the
+// repository the manifest names as its source, by the rule that decides
+// whose build made a release's files: the certificate's own word for the
+// source repository when it gives one, and otherwise a workflow of a known
+// build service that sits in the repository.
+func ByPublisherBuild(a *doc.Attestation, m *doc.IndexedManifest) bool {
+	return builtIn(&doc.Provenance{
+		Builder: struct{ Identity, Issuer string }{a.Signer.Identity, a.Signer.Issuer},
+		Repo:    a.Signer.Repo,
+	}, m.Source.Repo)
+}
+
+// TakesAway marks statements as news: signed after the index a project
+// pinned, and read from somewhere newer. News may cost a block its standing
+// and never adds to it. A word on the block as a whole counts as it would in
+// the index, and so does a claim disputed or withdrawn. A confirmation gives
+// no level; it only undoes what the same signer took away in the news before
+// it, which leaves the index's own word standing. The statements given are
+// not changed.
+func TakesAway(news []doc.Attestation) []doc.Attestation {
+	out := make([]doc.Attestation, 0, len(news))
+	for _, a := range news {
+		a.News = true
+		out = append(out, a)
+	}
+	return out
+}
+
+// Withdrawal says that a block version is withdrawn, by whom and why.
+type Withdrawal struct {
+	// By is ThePublisher or the policy's id of a trusted attestor.
+	By, Reason, See string
+	// Source is the digest of the file that says so.
+	Source string
+}
+
+// Withdrawn reports whether the block version is withdrawn today, and nil
+// when it is not.
+//
+//   - A statement counts when it names this block and version, is issued by today,
+//     and is signed by a build of the block's source repository or by an
+//     attestor the policy trusts. Which artifact it names does not matter:
+//     the word is on the block version.
+//   - Of each signer, the newest word counts, so a later "restored" undoes a
+//     withdrawal by the same signer and by nobody else. Of two words from
+//     the same day, the withdrawal counts.
+//   - One signer whose word stands at "withdrawn" is enough. The publisher
+//     is named before any attestor, and attestors in the order of their ids.
+//
+// A withdrawal does not lapse: the expires date of its statement is for the
+// claims it confirms.
+func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
+	type said struct {
+		w      Withdrawal
+		gone   bool
+		issued string
+	}
+	latest := map[string]said{}
+	for i := range in.Attestations {
+		a := &in.Attestations[i]
+		p := &a.Predicate
+		if p.Block == nil || p.Block.Name != m.Block.Name || p.Block.Version != m.Block.Version || p.Issued > in.Today {
+			continue
+		}
+		by := ""
+		if ByPublisherBuild(a, m) {
+			by = ThePublisher
+		} else if t := attestorFor(in.Policy, a); t != nil {
+			by = t.ID
+		} else {
+			continue
+		}
+		// The reason is the signer's own text and goes into findings and
+		// logs, so it is made one line: a line of its own in a build's log
+		// can be read as a command by the service that runs the build.
+		now := said{Withdrawal{by, oneLine(p.Block.Reason), oneLine(p.Block.See), a.Source}, p.Block.Verdict == "withdrawn", p.Issued}
+		old, seen := latest[by]
+		switch {
+		case !seen || now.issued > old.issued:
+			latest[by] = now
+		case now.issued < old.issued:
+		case now.gone && (!old.gone || now.w.Source < old.w.Source):
+			latest[by] = now
+		}
+	}
+	var ids []string
+	for id, s := range latest {
+		if s.gone {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		if (ids[i] == ThePublisher) != (ids[j] == ThePublisher) {
+			return ids[i] == ThePublisher
+		}
+		return ids[i] < ids[j]
+	})
+	w := latest[ids[0]].w
+	return &w
+}
+
+// oneLine puts text on one line, with single spaces.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // severity picks what a finding does under each trust level. "" means it passes.
 func severity(trust string, only, preferred, open Severity) Severity {
@@ -82,6 +202,10 @@ func contains(list []string, s string) bool {
 // word is what one attestor says about one claim in one attestation.
 type word struct {
 	verdict, level, basis, issued, source string
+	// news is set for a word that was signed after the pinned index.
+	news bool
+	// lapsed is set for a confirmation whose statement has expired.
+	lapsed bool
 }
 
 // latestWords gives each trusted attestor's newest word on a claim, by
@@ -89,44 +213,124 @@ type word struct {
 // one place that decides which attestations count, so that the level and the
 // attestations recorded as backing it cannot disagree.
 func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID string) (map[string]word, map[string][]string) {
-	latest := map[string]word{}
+	// all is each signer's newest word, and held the same from the chosen
+	// index alone, without the news. Each is kept twice: with every word,
+	// and with only the words that still give something today.
+	var all, held struct{ every, live map[string]word }
+	all.every, all.live = map[string]word{}, map[string]word{}
+	held.every, held.live = map[string]word{}, map[string]word{}
 	levels := map[string][]string{}
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
 		p := &a.Predicate
-		if !a.Subject.Is(artifact) || p.ManifestDigest != m.Digest {
-			continue
-		}
-		if p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) {
+		if !a.Subject.Is(artifact) || p.ManifestDigest != m.Digest || p.Issued > in.Today {
 			continue
 		}
 		t := attestorFor(in.Policy, a)
-		if t == nil {
+		own := ByPublisherBuild(a, m)
+		if t == nil && !own {
 			continue
 		}
-		levels[t.ID] = t.Levels
+		if t != nil {
+			levels[t.ID] = t.Levels
+		}
 		for _, c := range p.Claims {
 			if c.ID != claimID {
 				continue
 			}
-			w := word{c.Verdict, c.Level, p.Basis, p.Issued, a.Source}
-			old, seen := latest[t.ID]
-			if !seen || w.issued > old.issued {
-				latest[t.ID] = w
-				continue
+			w := word{verdict: c.Verdict, level: c.Level, basis: p.Basis, issued: p.Issued, source: a.Source, news: a.News}
+			// The expires date is for what a statement confirms. What it
+			// takes back stays taken back.
+			w.lapsed = c.Verdict == "confirmed" && p.Expires != "" && p.Expires < in.Today
+			keep := func(id string, trustedFor []string) {
+				newest(all.every, id, w, trustedFor)
+				if !w.lapsed {
+					newest(all.live, id, w, trustedFor)
+				}
+				if a.News {
+					return
+				}
+				newest(held.every, id, w, trustedFor)
+				if !w.lapsed {
+					newest(held.live, id, w, trustedFor)
+				}
 			}
-			if w.issued < old.issued {
-				continue
+			// The publisher's word is also followed under a name of its
+			// own, whether or not the policy trusts it, so that its
+			// newest word is the one that counts there too.
+			if own {
+				keep(ThePublisher, nil)
 			}
-			nw, ow := weight(w.verdict, w.level, w.basis, t.Levels), weight(old.verdict, old.level, old.basis, t.Levels)
-			// Two statements of equal weight have the same effect, so the
-			// file named for them is picked by digest, not by reading order.
-			if nw > ow || (nw == ow && w.source < old.source) {
-				latest[t.ID] = w
+			if t != nil {
+				keep(t.ID, t.Levels)
 			}
 		}
 	}
+	// A confirmation that has expired gives nothing, and it still was the
+	// signer's newest word: what the signer took back before it stays
+	// undone. An older confirmation that has not expired counts on, when
+	// nothing was taken back after it.
+	for _, m := range []struct{ every, live map[string]word }{all, held} {
+		for id, w := range m.every {
+			if !w.lapsed {
+				continue
+			}
+			if v, ok := m.live[id]; ok && v.verdict == "confirmed" {
+				m.every[id] = v
+			}
+		}
+	}
+	for id, w := range held.every {
+		if w.lapsed {
+			delete(held.every, id)
+		}
+	}
+	latest := all.every
+	for id, w := range latest {
+		// News only takes away. A confirmation that arrives as news gives
+		// no level, and it does undo what the same signer took away in
+		// the news before it: what counts is then the index's own word.
+		// So it is when the news is less cautious than the index, as when
+		// a signer withdraws in the news a dispute the index holds.
+		old, had := held.every[id]
+		if w.news && (w.verdict == "confirmed" || (had && caution[old.verdict] > caution[w.verdict])) {
+			if !had {
+				delete(latest, id)
+				continue
+			}
+			w = old
+			latest[id] = w
+		}
+		// Under its own name the publisher only takes back. What its
+		// confirmation is worth is the policy's to say, under the
+		// attestor's id.
+		if w.lapsed || (id == ThePublisher && w.verdict == "confirmed") {
+			delete(latest, id)
+		}
+	}
 	return latest, levels
+}
+
+// caution orders the verdicts by how much they take from a claim.
+var caution = map[string]int{"confirmed": 0, "withdrawn": 1, "disputed": 2}
+
+// newest keeps w as id's word when it is newer than the one held, or from
+// the same day and weightier.
+func newest(latest map[string]word, id string, w word, trustedFor []string) {
+	old, seen := latest[id]
+	if !seen || w.issued > old.issued {
+		latest[id] = w
+		return
+	}
+	if w.issued < old.issued {
+		return
+	}
+	nw, ow := weight(w.verdict, w.level, w.basis, trustedFor), weight(old.verdict, old.level, old.basis, trustedFor)
+	// Two statements of equal weight have the same effect, so the file
+	// named for them is picked by digest, not by reading order.
+	if nw > ow || (nw == ow && w.source < old.source) {
+		latest[id] = w
+	}
 }
 
 // Backing names the attestation files that a claim's level rests on: each
@@ -138,7 +342,7 @@ func Backing(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID s
 	latest, levels := latestWords(in, m, artifact, claimID)
 	var out []string
 	for id, w := range latest {
-		if w.verdict == "disputed" {
+		if w.verdict == "disputed" || id == ThePublisher {
 			return nil
 		}
 		if w.verdict == "confirmed" && w.source != "" && contains(levels[id], w.level) {
@@ -170,6 +374,11 @@ func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, cl
 	sort.Strings(ids)
 	for _, id := range ids {
 		w := latest[id]
+		if id == ThePublisher {
+			// Only a word that takes the claim back is held under this name.
+			out.Withdrawn = true
+			continue
+		}
 		switch w.verdict {
 		case "disputed":
 			if out.Disputed == "" {
@@ -191,7 +400,7 @@ func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, cl
 			}
 		}
 	}
-	if out.Disputed != "" {
+	if out.Disputed != "" || out.Withdrawn {
 		out.Any, out.FirstHand = "asserted", "asserted"
 	}
 	return out
@@ -237,6 +446,14 @@ func Evaluate(in *Input) []Finding {
 		}
 	}
 	trust := in.Policy.Trust
+	if len(in.News) > 0 {
+		// What was signed since the pinned index counts where it takes
+		// something away, as if it had been in the index.
+		with := *in
+		with.Attestations = append(append([]doc.Attestation(nil), in.Attestations...), TakesAway(in.News)...)
+		with.News = nil
+		in = &with
+	}
 
 	if in.Lock.PolicyDigest != in.PolicyDigest {
 		add(Fail, "policy-changed", "bricsen.lock",
@@ -271,6 +488,17 @@ func Evaluate(in *Input) []Finding {
 			add(Fail, "manifest-changed", name,
 				"the manifest is not the one that was pinned (pinned %s, found %s)", b.ManifestDigest, m.Digest)
 			continue
+		}
+
+		// A withdrawal is about the block version, whatever the project
+		// relies on in it. Only a project that takes anything goes on.
+		if w := Withdrawn(in, m); w != nil {
+			more := ""
+			if w.See != "" {
+				more = " See " + w.See
+			}
+			add(severity(trust, Fail, Fail, Warn), "block-withdrawn", name,
+				"%s has withdrawn this block version: %s%s", byWhom(w.By), w.Reason, more)
 		}
 
 		// Where the files came from is asked apart from what they do. A
@@ -308,6 +536,9 @@ func Evaluate(in *Input) []Finding {
 			l := EffectiveLevel(in, m, b.Artifact, r.Claim, st)
 			now[r.Claim] = l.Any
 			switch {
+			case l.Withdrawn:
+				add(severity(trust, Fail, Warn, Warn), "claim-withdrawn", name,
+					"the publisher has taken back claim %q, which this project relies on", r.Claim)
 			case l.Disputed != "":
 				add(severity(trust, Fail, Warn, Warn), "claim-disputed", name,
 					"attestor %q disputes claim %q, which this project relies on", l.Disputed, r.Claim)
@@ -462,6 +693,17 @@ func Evaluate(in *Input) []Finding {
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Severity == Fail && out[j].Severity != Fail })
 	return out
 }
+
+// byWhom names who withdrew something, for a sentence.
+func byWhom(by string) string {
+	if by == ThePublisher {
+		return "its publisher"
+	}
+	return fmt.Sprintf("attestor %q", by)
+}
+
+// ByWhom names who withdrew a block, for a sentence.
+func (w *Withdrawal) ByWhom() string { return byWhom(w.By) }
 
 // Failed reports whether any finding fails the build.
 func Failed(findings []Finding) bool {
