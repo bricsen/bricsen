@@ -65,18 +65,20 @@ go on, 1 when it may not, and 2 when it could not run.
 ```bash
 go build -o bricsen ./cmd/bricsen
 cd examples
-../bricsen verify -index ../index
-../bricsen verify -index ../index -attestations ../signed
+../bricsen verify -index ../index -today 2026-12-31
+../bricsen verify -index ../index -today 2026-12-31 -attestations ../signed
 ```
 
-The first warns that nothing backs the example's claims and that its origin is
+`-today` gives the date to check on, so that the example reads the same on any
+day. Without it `verify` uses the current date. The first warns that nothing backs the example's claims and that its origin is
 not shown. The second reads the signed files, checks each signature against
 Sigstore's public root, and passes without a word: the release's build
 provenance shows where the files came from, and the registry's attestation
 backs the claims. That attestation is real. The registry's workflow re-ran
 the proofs from the released archive and signed what it reproduced. It
-expires on 2027-12-31, and the example warns again after that unless the
-proofs are re-run.
+expires on 2027-12-31. On a later date the example warns again unless the
+proofs are re-run, and from 2027-07-01 it warns that the policy's exception
+for `some-crate` has run out.
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
 statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
