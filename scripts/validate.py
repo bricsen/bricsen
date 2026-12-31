@@ -6,6 +6,7 @@ trusted terms come from the shared lists, that ids are unique, that references b
 claims, lockfiles and attestations resolve, and that a manifest sits in the
 folder its name and version give.
 """
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -63,6 +64,7 @@ trusted_terms = set(load_yaml(SPEC / "trusted-terms.yaml")["trusted"])
 uses = set(load_yaml(SPEC / "uses.yaml")["uses"])
 
 manifests = {}
+digests = {}
 for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
     where = str(path.relative_to(ROOT))
     doc = load_yaml(path)
@@ -95,6 +97,7 @@ for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
         for dup in duplicates([c["id"] for c in claim.get("conditions", [])]):
             fail(where, f"claim {claim['id']}: condition id {dup!r} is used twice")
     manifests[(block["name"], block["version"])] = doc
+    digests[(block["name"], block["version"])] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 if not manifests:
     fail("index/", "no manifests found")
@@ -136,17 +139,23 @@ for path in sorted(EXAMPLES.glob("*.lock")):
             if lim not in limits:
                 fail(where, f"{key[0]}: limitation {lim!r} is not in the manifest")
 
-for path in sorted(EXAMPLES.glob("attestation.*.yaml")):
+for path in sorted((EXAMPLES / "attestations").glob("*.yaml")):
     where = str(path.relative_to(ROOT))
     doc = load_yaml(path)
     if not check("attestation.schema.json", doc.get("predicate"), where):
         continue
-    key = (doc["block"]["name"], doc["block"]["version"])
-    manifest = manifests.get(key)
-    if manifest is None:
-        fail(where, f"{key[0]} {key[1]} is not in index/")
+    if not (doc.get("signer") or {}).get("identity"):
+        fail(where, "signer.identity is missing")
+    # An attestation is about one manifest: the one whose digest it names.
+    digest = doc["predicate"]["manifest_digest"]
+    about = [m for key, m in manifests.items() if digests[key] == digest]
+    if not about:
+        fail(where, f"manifest_digest {digest} is not the digest of any manifest in index/")
         continue
-    claims = {c["id"] for c in manifest["claims"]}
+    if doc.get("subject") not in about[0]["artifacts"]:
+        fail(where, "subject is not an artifact of the manifest it names")
+        continue
+    claims = {c["id"] for c in about[0]["claims"]}
     for claim in doc["predicate"]["claims"]:
         if claim["id"] not in claims:
             fail(where, f"claim {claim['id']!r} is not in the manifest")

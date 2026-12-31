@@ -1,0 +1,369 @@
+package gate
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/bricsen/bricsen/internal/doc"
+)
+
+const (
+	today      = "2027-01-15"
+	digestM    = "sha256:m"
+	digestP    = "sha256:p"
+	curator    = "https://example.test/curator"
+	publisher  = "https://example.test/publisher"
+	stranger   = "https://example.test/stranger"
+	claimExact = "parse-exact"
+)
+
+var artifact = doc.Artifact{Type: "git", Repo: "https://example.test/repo", Commit: "c0ffee"}
+
+// att builds an attestation about the test artifact and manifest.
+func att(signer, basis, issued string, claims ...[3]string) doc.Attestation {
+	var a doc.Attestation
+	a.Signer.Identity = signer
+	a.Subject = artifact
+	a.Predicate.ManifestDigest = digestM
+	a.Predicate.Basis = basis
+	a.Predicate.Issued = issued
+	for _, c := range claims {
+		a.Predicate.Claims = append(a.Predicate.Claims, struct {
+			ID      string `json:"id"`
+			Verdict string `json:"verdict"`
+			Level   string `json:"level"`
+		}{c[0], c[1], c[2]})
+	}
+	return a
+}
+
+// input builds a project that pins one JSON block and relies on one claim at "proven".
+func input(trust string, atts ...doc.Attestation) *Input {
+	var m doc.IndexedManifest
+	m.Block.Name, m.Block.Version = "json", "1.0.0"
+	m.Block.Capabilities = []string{"serialization.json.parse"}
+	m.Artifacts = []doc.Artifact{artifact}
+	m.Digest = digestM
+	m.Claims = append(m.Claims, struct {
+		ID       string `json:"id"`
+		Evidence string `json:"evidence"`
+	}{claimExact, "proven"})
+	m.Limitations = append(m.Limitations, struct {
+		ID string `json:"id"`
+	}{"depth-limit"})
+
+	p := &doc.Policy{Trust: trust}
+	p.Attestors = []doc.Attestor{
+		{ID: "curator", Identity: curator, Levels: []string{"proven", "audited", "fuzzed", "tested"}},
+		{ID: "publisher", Identity: publisher, Levels: []string{"fuzzed", "tested"}},
+	}
+
+	b := doc.LockedBlock{Name: "json", Version: "1.0.0", Artifact: artifact, ManifestDigest: digestM}
+	b.ReliedOn = append(b.ReliedOn, struct {
+		Claim          string   `json:"claim"`
+		EffectiveLevel string   `json:"effective_level"`
+		Attestations   []string `json:"attestations"`
+	}{claimExact, "proven", nil})
+
+	return &Input{
+		Policy: p, PolicyDigest: digestP,
+		Lock:         &doc.Lock{PolicyDigest: digestP, Blocks: []doc.LockedBlock{b}},
+		Index:        []doc.IndexedManifest{m},
+		Attestations: atts,
+		Today:        today,
+	}
+}
+
+func level(in *Input) Level {
+	return EffectiveLevel(in, &in.Index[0], artifact, claimExact, "proven")
+}
+
+func TestEffectiveLevel(t *testing.T) {
+	confirmed := func(signer, basis, issued, lvl string) doc.Attestation {
+		return att(signer, basis, issued, [3]string{claimExact, "confirmed", lvl})
+	}
+	expired := confirmed(curator, "first-hand", "2026-01-01", "proven")
+	expired.Predicate.Expires = "2027-01-14"
+	otherManifest := confirmed(curator, "first-hand", "2027-01-01", "proven")
+	otherManifest.Predicate.ManifestDigest = "sha256:other"
+	otherArtifact := confirmed(curator, "first-hand", "2027-01-01", "proven")
+	otherArtifact.Subject.Commit = "decaf"
+	wrongIssuer := confirmed(curator, "first-hand", "2027-01-01", "proven")
+	wrongIssuer.Signer.Issuer = "https://example.test/other-issuer"
+
+	cases := []struct {
+		name            string
+		atts            []doc.Attestation
+		pinIssuer       string
+		any, first, dis string
+	}{
+		{name: "no attestations", any: "asserted", first: "asserted"},
+		{name: "a trusted first-hand confirmation",
+			atts: []doc.Attestation{confirmed(curator, "first-hand", "2027-01-01", "proven")},
+			any:  "proven", first: "proven"},
+		{name: "a recorded confirmation is not first-hand",
+			atts: []doc.Attestation{confirmed(curator, "recorded", "2027-01-01", "audited")},
+			any:  "audited", first: "asserted"},
+		{name: "an unknown signer does not count",
+			atts: []doc.Attestation{confirmed(stranger, "first-hand", "2027-01-01", "proven")},
+			any:  "asserted", first: "asserted"},
+		{name: "a level the policy does not trust the attestor for does not count",
+			atts: []doc.Attestation{confirmed(publisher, "first-hand", "2027-01-01", "proven")},
+			any:  "asserted", first: "asserted"},
+		{name: "a level the policy does trust the attestor for counts",
+			atts: []doc.Attestation{confirmed(publisher, "first-hand", "2027-01-01", "fuzzed")},
+			any:  "fuzzed", first: "fuzzed"},
+		{name: "the best of two attestors wins",
+			atts: []doc.Attestation{
+				confirmed(publisher, "first-hand", "2027-01-01", "tested"),
+				confirmed(curator, "recorded", "2027-01-01", "audited")},
+			any: "audited", first: "tested"},
+		{name: "an expired attestation does not count", atts: []doc.Attestation{expired},
+			any: "asserted", first: "asserted"},
+		{name: "an attestation dated in the future does not count",
+			atts: []doc.Attestation{confirmed(curator, "first-hand", "2027-01-16", "proven")},
+			any:  "asserted", first: "asserted"},
+		{name: "an attestation for another manifest does not count", atts: []doc.Attestation{otherManifest},
+			any: "asserted", first: "asserted"},
+		{name: "an attestation for another artifact does not count", atts: []doc.Attestation{otherArtifact},
+			any: "asserted", first: "asserted"},
+		{name: "a pinned issuer must match", atts: []doc.Attestation{wrongIssuer},
+			pinIssuer: "https://example.test/issuer", any: "asserted", first: "asserted"},
+		{name: "a later withdrawal cancels a confirmation",
+			atts: []doc.Attestation{
+				confirmed(curator, "first-hand", "2027-01-01", "proven"),
+				att(curator, "first-hand", "2027-01-10", [3]string{claimExact, "withdrawn", ""})},
+			any: "asserted", first: "asserted"},
+		{name: "a later confirmation outlives an earlier withdrawal",
+			atts: []doc.Attestation{
+				att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "withdrawn", ""}),
+				confirmed(curator, "first-hand", "2027-01-10", "proven")},
+			any: "proven", first: "proven"},
+		{name: "on the same day a withdrawal outweighs a confirmation, in either order",
+			atts: []doc.Attestation{
+				att(curator, "first-hand", "2027-01-10", [3]string{claimExact, "withdrawn", ""}),
+				confirmed(curator, "first-hand", "2027-01-10", "proven")},
+			any: "asserted", first: "asserted"},
+		{name: "one attestor's withdrawal leaves another's confirmation standing",
+			atts: []doc.Attestation{
+				confirmed(publisher, "first-hand", "2027-01-01", "fuzzed"),
+				att(curator, "first-hand", "2027-01-10", [3]string{claimExact, "withdrawn", ""})},
+			any: "fuzzed", first: "fuzzed"},
+		{name: "a dispute from a trusted attestor overrides every confirmation",
+			atts: []doc.Attestation{
+				confirmed(curator, "first-hand", "2027-01-01", "proven"),
+				att(publisher, "first-hand", "2027-01-10", [3]string{claimExact, "disputed", ""})},
+			any: "asserted", first: "asserted", dis: "publisher"},
+		{name: "a dispute from a stranger changes nothing",
+			atts: []doc.Attestation{
+				confirmed(curator, "first-hand", "2027-01-01", "proven"),
+				att(stranger, "first-hand", "2027-01-10", [3]string{claimExact, "disputed", ""})},
+			any: "proven", first: "proven"},
+		{name: "a confirmation of a different claim does not count",
+			atts: []doc.Attestation{att(curator, "first-hand", "2027-01-01", [3]string{"other", "confirmed", "proven"})},
+			any:  "asserted", first: "asserted"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := input("trusted-only", c.atts...)
+			in.Policy.Attestors[0].Issuer = c.pinIssuer
+			got := level(in)
+			if got.Any != c.any || got.FirstHand != c.first || got.Disputed != c.dis {
+				t.Errorf("got %+v, want any=%s first-hand=%s disputed=%q", got, c.any, c.first, c.dis)
+			}
+		})
+	}
+}
+
+func TestConfirmationNeverExceedsWhatThePublisherStates(t *testing.T) {
+	in := input("trusted-only", att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"}))
+	got := EffectiveLevel(in, &in.Index[0], artifact, claimExact, "tested")
+	if got.Any != "tested" {
+		t.Errorf("got %s, want tested", got.Any)
+	}
+}
+
+// codes returns each finding as "SEVERITY code".
+func codes(fs []Finding) string {
+	var out []string
+	for _, f := range fs {
+		out = append(out, string(f.Severity)+" "+f.Code)
+	}
+	return strings.Join(out, ", ")
+}
+
+func TestEvaluate(t *testing.T) {
+	proven := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	disputed := att(curator, "first-hand", "2027-01-10", [3]string{claimExact, "disputed", ""})
+	require := func(in *Input, capability, min, basis string) {
+		in.Policy.Require = append(in.Policy.Require, struct {
+			Capability  string `json:"capability"`
+			MinEvidence string `json:"min_evidence"`
+			Basis       string `json:"basis"`
+		}{capability, min, basis})
+	}
+	unvetted := func(in *Input) {
+		in.Lock.Unvetted = append(in.Lock.Unvetted, struct {
+			Dependency string `json:"dependency"`
+			Version    string `json:"version"`
+			Reason     string `json:"reason"`
+		}{"left-pad", "1.0.0", "no block yet"})
+	}
+	except := func(in *Input, expires string) {
+		in.Policy.Exceptions = append(in.Policy.Exceptions, struct {
+			Dependency string `json:"dependency"`
+			Reason     string `json:"reason"`
+			Expires    string `json:"expires"`
+		}{"left-pad", "accepted", expires})
+	}
+
+	cases := []struct {
+		name  string
+		trust string
+		atts  []doc.Attestation
+		edit  func(*Input)
+		want  string
+	}{
+		{name: "everything holds", trust: "trusted-only", atts: []doc.Attestation{proven}},
+
+		// Pinning is never configurable.
+		{name: "open still fails on a changed manifest", trust: "open", atts: []doc.Attestation{proven},
+			edit: func(in *Input) { in.Index[0].Digest = "sha256:changed" }, want: "FAIL manifest-changed"},
+		{name: "open still fails on an artifact the manifest does not list", trust: "open", atts: []doc.Attestation{proven},
+			edit: func(in *Input) { in.Lock.Blocks[0].Artifact.Commit = "decaf" },
+			want: "FAIL artifact-not-listed, WARN claim-weakened"},
+		{name: "open still fails on a block that is not in the index", trust: "open",
+			edit: func(in *Input) { in.Lock.Blocks[0].Version = "9.9.9" }, want: "FAIL unknown-block"},
+		{name: "open still fails on a stale lockfile", trust: "open", atts: []doc.Attestation{proven},
+			edit: func(in *Input) { in.PolicyDigest = "sha256:new" }, want: "FAIL policy-changed"},
+		{name: "a claim the manifest does not make", trust: "open", atts: []doc.Attestation{proven},
+			edit: func(in *Input) { in.Lock.Blocks[0].ReliedOn[0].Claim = "gone" }, want: "FAIL unknown-claim"},
+
+		// A relied-on claim that lost its backing.
+		{name: "trusted-only fails on a weakened claim", trust: "trusted-only", want: "FAIL claim-weakened"},
+		{name: "trusted-preferred warns on a weakened claim", trust: "trusted-preferred", want: "WARN claim-weakened"},
+		{name: "open warns on a weakened claim", trust: "open", want: "WARN claim-weakened"},
+		{name: "trusted-only fails on a disputed claim", trust: "trusted-only",
+			atts: []doc.Attestation{proven, disputed}, want: "FAIL claim-disputed"},
+		{name: "trusted-preferred warns on a disputed claim", trust: "trusted-preferred",
+			atts: []doc.Attestation{proven, disputed}, want: "WARN claim-disputed"},
+
+		// The policy's minimum evidence.
+		{name: "a rule that is met", trust: "trusted-only", atts: []doc.Attestation{proven},
+			edit: func(in *Input) { require(in, "serialization.*", "audited", "any") }},
+		{name: "a rule for another capability does not apply", trust: "trusted-only",
+			atts: []doc.Attestation{proven},
+			edit: func(in *Input) { require(in, "transport.*", "proven", "first-hand") }},
+		{name: "a prefix does not match a longer word", trust: "trusted-only", atts: []doc.Attestation{proven},
+			edit: func(in *Input) {
+				in.Index[0].Block.Capabilities = []string{"serialization-extra.x"}
+				in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "asserted"
+				in.Attestations = nil
+				require(in, "serialization.*", "proven", "any")
+			}},
+		{name: "trusted-only fails below the minimum", trust: "trusted-only",
+			edit: func(in *Input) {
+				in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "asserted"
+				require(in, "serialization.json.parse", "fuzzed", "any")
+			}, want: "FAIL below-minimum"},
+		{name: "trusted-preferred warns below the minimum", trust: "trusted-preferred",
+			edit: func(in *Input) {
+				in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "asserted"
+				require(in, "serialization.*", "fuzzed", "any")
+			}, want: "WARN below-minimum"},
+		{name: "open passes below the minimum", trust: "open",
+			edit: func(in *Input) {
+				in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "asserted"
+				require(in, "serialization.*", "fuzzed", "any")
+			}},
+		{name: "a first-hand rule is not met by a recorded attestation", trust: "trusted-only",
+			atts: []doc.Attestation{att(curator, "recorded", "2027-01-01", [3]string{claimExact, "confirmed", "audited"})},
+			edit: func(in *Input) {
+				in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "audited"
+				require(in, "serialization.*", "audited", "first-hand")
+			}, want: "FAIL below-minimum"},
+
+		// Dependencies that are not blocks.
+		{name: "trusted-only fails on an unvetted dependency", trust: "trusted-only",
+			atts: []doc.Attestation{proven}, edit: unvetted, want: "FAIL unvetted"},
+		{name: "trusted-preferred warns on an unvetted dependency", trust: "trusted-preferred",
+			atts: []doc.Attestation{proven}, edit: unvetted, want: "WARN unvetted"},
+		{name: "open passes an unvetted dependency", trust: "open", atts: []doc.Attestation{proven}, edit: unvetted},
+		{name: "an exception turns the trusted-only failure into a warning", trust: "trusted-only",
+			atts: []doc.Attestation{proven},
+			edit: func(in *Input) { unvetted(in); except(in, "2027-06-30") }, want: "WARN unvetted-excepted"},
+		{name: "an exception silences the trusted-preferred warning", trust: "trusted-preferred",
+			atts: []doc.Attestation{proven}, edit: func(in *Input) { unvetted(in); except(in, "") }},
+		{name: "an expired exception does nothing", trust: "trusted-only", atts: []doc.Attestation{proven},
+			edit: func(in *Input) { unvetted(in); except(in, "2027-01-14") }, want: "FAIL unvetted"},
+
+		// Smaller things.
+		{name: "a policy with no attestors says so", trust: "open",
+			edit: func(in *Input) {
+				in.Policy.Attestors = nil
+				in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "asserted"
+			}, want: "WARN no-attestors"},
+		{name: "an acknowledged limitation the manifest does not list", trust: "open",
+			atts: []doc.Attestation{proven},
+			edit: func(in *Input) { in.Lock.Blocks[0].AcknowledgedLimitations = []string{"depth-limit", "gone"} },
+			want: "WARN unknown-limitation"},
+		{name: "failures are listed before warnings", trust: "trusted-preferred",
+			edit: func(in *Input) { unvetted(in); in.PolicyDigest = "sha256:new" },
+			want: "FAIL policy-changed, WARN claim-weakened, WARN unvetted"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			in := input(c.trust, c.atts...)
+			if c.edit != nil {
+				c.edit(in)
+			}
+			got := Evaluate(in)
+			if codes(got) != c.want {
+				t.Errorf("got %q, want %q", codes(got), c.want)
+			}
+			if Failed(got) != strings.Contains(c.want, "FAIL") {
+				t.Errorf("Failed() = %v for %q", Failed(got), c.want)
+			}
+		})
+	}
+}
+
+// Two statements from one attestor about one claim on one day must give the
+// same result whichever is read first: files have no meaningful order.
+func TestSameDayStatementsDoNotDependOnOrder(t *testing.T) {
+	day := "2027-01-10"
+	say := func(basis, verdict, level string) doc.Attestation {
+		return att(curator, basis, day, [3]string{claimExact, verdict, level})
+	}
+	cases := []struct {
+		name     string
+		a, b     doc.Attestation
+		any      string
+		first    string
+		disputed bool
+	}{
+		{"a dispute outweighs a withdrawal", say("first-hand", "disputed", ""), say("first-hand", "withdrawn", ""), "asserted", "asserted", true},
+		{"a dispute outweighs a confirmation", say("first-hand", "disputed", ""), say("first-hand", "confirmed", "proven"), "asserted", "asserted", true},
+		{"a withdrawal outweighs a confirmation", say("first-hand", "withdrawn", ""), say("first-hand", "confirmed", "proven"), "asserted", "asserted", false},
+		{"the higher confirmation counts", say("first-hand", "confirmed", "fuzzed"), say("first-hand", "confirmed", "proven"), "proven", "proven", false},
+		{"first-hand counts over recorded at the same level", say("recorded", "confirmed", "proven"), say("first-hand", "confirmed", "proven"), "proven", "proven", false},
+		{"a higher recorded level counts over a lower first-hand one", say("recorded", "confirmed", "proven"), say("first-hand", "confirmed", "fuzzed"), "proven", "asserted", false},
+	}
+	for _, c := range cases {
+		for _, order := range [][]doc.Attestation{{c.a, c.b}, {c.b, c.a}} {
+			l := level(input("trusted-only", order...))
+			if l.Any != c.any || l.FirstHand != c.first || (l.Disputed != "") != c.disputed {
+				t.Errorf("%s: got %+v", c.name, l)
+			}
+		}
+	}
+
+	// A level the attestor is not trusted for must not displace one it is trusted for.
+	weak := att(publisher, "first-hand", day, [3]string{claimExact, "confirmed", "proven"})
+	good := att(publisher, "first-hand", day, [3]string{claimExact, "confirmed", "fuzzed"})
+	for _, order := range [][]doc.Attestation{{weak, good}, {good, weak}} {
+		if l := level(input("trusted-only", order...)); l.Any != "fuzzed" {
+			t.Errorf("an untrusted level displaced a trusted one: %+v", l)
+		}
+	}
+}

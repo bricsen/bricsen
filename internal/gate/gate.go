@@ -1,0 +1,321 @@
+// Package gate decides whether a project's lockfile still holds under its policy.
+package gate
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/bricsen/bricsen/internal/doc"
+)
+
+// Severity says what a finding does to the build.
+type Severity string
+
+const (
+	Fail Severity = "FAIL"
+	Warn Severity = "WARN"
+)
+
+// Finding is one thing the gate has to say.
+type Finding struct {
+	Severity Severity
+	Code     string
+	Subject  string // a block or a dependency
+	Message  string
+}
+
+func (f Finding) String() string {
+	return fmt.Sprintf("%s [%s] %s: %s", f.Severity, f.Code, f.Subject, f.Message)
+}
+
+// Input is everything the gate reads.
+type Input struct {
+	Policy       *doc.Policy
+	PolicyDigest string
+	Lock         *doc.Lock
+	Index        []doc.IndexedManifest
+	Attestations []doc.Attestation
+	Today        string // YYYY-MM-DD
+}
+
+var rank = map[string]int{"asserted": 0, "tested": 1, "fuzzed": 2, "audited": 3, "proven": 4}
+
+// Level is what a claim is worth to one project.
+type Level struct {
+	Any       string // the highest level from any attestor the policy trusts
+	FirstHand string // the same, counting only attestors who did the work themselves
+	Disputed  string // the id of a trusted attestor who disputes the claim, if any
+}
+
+// severity picks what a finding does under each trust level. "" means it passes.
+func severity(trust string, only, preferred, open Severity) Severity {
+	switch trust {
+	case "trusted-only":
+		return only
+	case "trusted-preferred":
+		return preferred
+	}
+	return open
+}
+
+func attestorFor(p *doc.Policy, a *doc.Attestation) *doc.Attestor {
+	for i := range p.Attestors {
+		t := &p.Attestors[i]
+		if t.Identity == a.Signer.Identity && (t.Issuer == "" || t.Issuer == a.Signer.Issuer) {
+			return t
+		}
+	}
+	return nil
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// EffectiveLevel works out what one claim is worth: the highest level that a
+// trusted attestor confirms for this exact artifact and manifest, today.
+//
+//   - An attestation counts only if its signer is in the policy, it is about
+//     this artifact and this manifest, and today is within its dates.
+//   - Each attestor's newest word on the claim is the one that counts, so a
+//     withdrawal cancels an earlier confirmation. Of two words from the same
+//     day, the more cautious counts, whatever order they are read in.
+//   - A confirmation counts only at a level the policy trusts that attestor
+//     for, and never above the level the publisher states.
+//   - One trusted attestor disputing the claim brings it down to asserted.
+func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID, stated string) Level {
+	type word struct {
+		verdict, level, basis, issued string
+	}
+	latest := map[string]word{} // by attestor id
+	levels := map[string][]string{}
+	for i := range in.Attestations {
+		a := &in.Attestations[i]
+		p := &a.Predicate
+		if a.Subject != artifact || p.ManifestDigest != m.Digest {
+			continue
+		}
+		if p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) {
+			continue
+		}
+		t := attestorFor(in.Policy, a)
+		if t == nil {
+			continue
+		}
+		levels[t.ID] = t.Levels
+		for _, c := range p.Claims {
+			if c.ID != claimID {
+				continue
+			}
+			w := word{c.Verdict, c.Level, p.Basis, p.Issued}
+			old, seen := latest[t.ID]
+			if !seen || w.issued > old.issued || (w.issued == old.issued && weight(w.verdict, w.level, w.basis, t.Levels) > weight(old.verdict, old.level, old.basis, t.Levels)) {
+				latest[t.ID] = w
+			}
+		}
+	}
+	out := Level{Any: "asserted", FirstHand: "asserted"}
+	ids := make([]string, 0, len(latest))
+	for id := range latest {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		w := latest[id]
+		switch w.verdict {
+		case "disputed":
+			if out.Disputed == "" {
+				out.Disputed = id
+			}
+		case "confirmed":
+			if !contains(levels[id], w.level) {
+				continue
+			}
+			l := w.level
+			if rank[l] > rank[stated] {
+				l = stated
+			}
+			if rank[l] > rank[out.Any] {
+				out.Any = l
+			}
+			if w.basis == "first-hand" && rank[l] > rank[out.FirstHand] {
+				out.FirstHand = l
+			}
+		}
+	}
+	if out.Disputed != "" {
+		out.Any, out.FirstHand = "asserted", "asserted"
+	}
+	return out
+}
+
+// weight orders the statements one attestor makes about one claim on one day,
+// so that the one that counts never depends on the order they are read in.
+// The more cautious verdict wins: a dispute over a withdrawal over a
+// confirmation. Between two confirmations, the higher level the attestor is
+// trusted for wins, and at the same level first-hand wins over recorded.
+// Two statements of equal weight have the same effect.
+func weight(verdict, level, basis string, trustedFor []string) int {
+	switch verdict {
+	case "disputed":
+		return 300
+	case "withdrawn":
+		return 200
+	}
+	n := 0
+	if contains(trustedFor, level) {
+		n = 10 * rank[level]
+	}
+	if basis == "first-hand" {
+		n++
+	}
+	return n
+}
+
+func matches(pattern, capability string) bool {
+	if prefix, ok := strings.CutSuffix(pattern, ".*"); ok {
+		return strings.HasPrefix(capability, prefix+".")
+	}
+	return pattern == capability
+}
+
+// Evaluate checks the lockfile against the policy and returns what it found,
+// failures first. The build passes when no finding is a Fail.
+func Evaluate(in *Input) []Finding {
+	var out []Finding
+	add := func(s Severity, code, subject, format string, args ...any) {
+		if s != "" {
+			out = append(out, Finding{s, code, subject, fmt.Sprintf(format, args...)})
+		}
+	}
+	trust := in.Policy.Trust
+
+	if in.Lock.PolicyDigest != in.PolicyDigest {
+		add(Fail, "policy-changed", "bricsen.lock",
+			"the policy changed after the lockfile was written; resolve again")
+	}
+	if len(in.Policy.Attestors) == 0 {
+		add(Warn, "no-attestors", "policy",
+			"the policy trusts no attestors, so every claim counts as asserted")
+	}
+
+	index := map[[2]string]*doc.IndexedManifest{}
+	for i := range in.Index {
+		m := &in.Index[i]
+		index[[2]string{m.Block.Name, m.Block.Version}] = m
+	}
+
+	for _, b := range in.Lock.Blocks {
+		name := b.Name + " " + b.Version
+		m := index[[2]string{b.Name, b.Version}]
+		if m == nil {
+			add(Fail, "unknown-block", name, "this block version is not in the index")
+			continue
+		}
+		listed := false
+		for _, a := range m.Artifacts {
+			listed = listed || a == b.Artifact
+		}
+		if !listed {
+			add(Fail, "artifact-not-listed", name, "the pinned artifact is not one the manifest lists")
+		}
+		if b.ManifestDigest != m.Digest {
+			add(Fail, "manifest-changed", name,
+				"the manifest is not the one that was pinned (pinned %s, found %s)", b.ManifestDigest, m.Digest)
+			continue
+		}
+
+		stated := map[string]string{}
+		for _, c := range m.Claims {
+			stated[c.ID] = c.Evidence
+		}
+		best := Level{Any: "asserted", FirstHand: "asserted"}
+		for _, r := range b.ReliedOn {
+			st, ok := stated[r.Claim]
+			if !ok {
+				add(Fail, "unknown-claim", name, "the lockfile relies on claim %q, which the manifest does not make", r.Claim)
+				continue
+			}
+			l := EffectiveLevel(in, m, b.Artifact, r.Claim, st)
+			switch {
+			case l.Disputed != "":
+				add(severity(trust, Fail, Warn, Warn), "claim-disputed", name,
+					"attestor %q disputes claim %q, which this project relies on", l.Disputed, r.Claim)
+			case rank[l.Any] < rank[r.EffectiveLevel]:
+				add(severity(trust, Fail, Warn, Warn), "claim-weakened", name,
+					"claim %q was %s when pinned and is %s now", r.Claim, r.EffectiveLevel, l.Any)
+			}
+			if rank[l.Any] > rank[best.Any] {
+				best.Any = l.Any
+			}
+			if rank[l.FirstHand] > rank[best.FirstHand] {
+				best.FirstHand = l.FirstHand
+			}
+		}
+
+		limits := map[string]bool{}
+		for _, l := range m.Limitations {
+			limits[l.ID] = true
+		}
+		for _, id := range b.AcknowledgedLimitations {
+			if !limits[id] {
+				add(Warn, "unknown-limitation", name, "the lockfile acknowledges limitation %q, which the manifest does not list", id)
+			}
+		}
+
+		// A block's evidence under a rule is the best of the claims the project relies on.
+		for _, rule := range in.Policy.Require {
+			applies := false
+			for _, c := range m.Block.Capabilities {
+				applies = applies || matches(rule.Capability, c)
+			}
+			if !applies {
+				continue
+			}
+			have, how := best.Any, ""
+			if rule.Basis == "first-hand" {
+				have, how = best.FirstHand, " first-hand"
+			}
+			if rank[have] < rank[rule.MinEvidence] {
+				add(severity(trust, Fail, Warn, ""), "below-minimum", name,
+					"the policy requires %s%s evidence for %s, and the claims relied on reach %s",
+					rule.MinEvidence, how, rule.Capability, have)
+			}
+		}
+	}
+
+	for _, u := range in.Lock.Unvetted {
+		excepted := false
+		for _, e := range in.Policy.Exceptions {
+			if e.Dependency == u.Dependency && (e.Expires == "" || e.Expires >= in.Today) {
+				excepted = true
+			}
+		}
+		name := u.Dependency + " " + u.Version
+		if excepted {
+			// A person allowed this one by name. Under trusted-only it is still worth a line.
+			add(severity(trust, Warn, "", ""), "unvetted-excepted", name, "not a block; allowed by a policy exception")
+		} else {
+			add(severity(trust, Fail, Warn, ""), "unvetted", name, "not a block (%s)", u.Reason)
+		}
+	}
+
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Severity == Fail && out[j].Severity != Fail })
+	return out
+}
+
+// Failed reports whether any finding fails the build.
+func Failed(findings []Finding) bool {
+	for _, f := range findings {
+		if f.Severity == Fail {
+			return true
+		}
+	}
+	return false
+}
