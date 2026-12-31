@@ -52,8 +52,8 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 		"sign with Sigstore. The signature, with your identity, goes into a public log and cannot be removed")
 	configPath := fs.String("signing-config", "", "a Sigstore signing configuration file (default: fetch the public one)")
 	rootPath := fs.String("trusted-root", "", "a Sigstore trusted root file (default: fetch the public Sigstore root)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code := parse(fs, args, stderr); code >= 0 {
+		return code
 	}
 	fail := func(v ...any) int {
 		fmt.Fprintln(stderr, append([]any{"bricsen attest:"}, v...)...)

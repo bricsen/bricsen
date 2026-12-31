@@ -38,8 +38,8 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	today := fs.String("today", "", "the date to choose for, as YYYY-MM-DD (default: today, UTC)")
 	pick := fs.String("pick", "", "override the rule and take this block, as NAME@VERSION; needs -reason")
 	reason := fs.String("reason", "", "why -pick is right; it goes in the lockfile for review")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code := parse(fs, args, stderr); code >= 0 {
+		return code
 	}
 	fail := func(v ...any) int {
 		fmt.Fprintln(stderr, append([]any{"bricsen resolve:"}, v...)...)
