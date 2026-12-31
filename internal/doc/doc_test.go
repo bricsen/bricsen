@@ -104,3 +104,65 @@ func TestAMissingFolderIsNotAnEmptyOne(t *testing.T) {
 		t.Errorf("an empty folder: %v, %v", atts, err)
 	}
 }
+
+func TestLoadPolicyRefusesTwoEntriesForOneSigner(t *testing.T) {
+	write := func(second string) string {
+		path := filepath.Join(t.TempDir(), "bricsen.policy.yaml")
+		policy := `schema: bricsen/policy/v0
+trust: open
+attestors:
+  - {id: one, identity: "https://example.test/a", issuer: "https://issuer.test", levels: [tested]}
+  - ` + second + "\n"
+		if err := os.WriteFile(path, []byte(policy), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, second := range []string{
+		`{id: two, identity: "https://example.test/a", issuer: "https://issuer.test", levels: [proven]}`,
+		`{id: two, identity: "https://example.test/a", levels: [proven]}`,
+	} {
+		if _, _, err := LoadPolicy(write(second)); err == nil || !strings.Contains(err.Error(), "match the same signer") {
+			t.Errorf("%s: got %v", second, err)
+		}
+	}
+	for _, second := range []string{
+		`{id: two, identity: "https://example.test/a", issuer: "https://other.test", levels: [proven]}`,
+		`{id: two, identity: "https://example.test/b", issuer: "https://issuer.test", levels: [proven]}`,
+	} {
+		if _, _, err := LoadPolicy(write(second)); err != nil {
+			t.Errorf("%s: %v", second, err)
+		}
+	}
+}
+
+// A folder name is not a pattern: brackets in it mean themselves.
+func TestAFolderNameIsTakenAsWritten(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "words[1]")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"b.yaml", "a.yaml", "notes.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x: 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Files(dir, ".yaml")
+	if err != nil || len(got) != 2 || filepath.Base(got[0]) != "a.yaml" || filepath.Base(got[1]) != "b.yaml" {
+		t.Errorf("got %v, %v", got, err)
+	}
+	// The loader finds the files there, and so reports that they are not attestations.
+	if _, err := LoadAttestations(dir); err == nil {
+		t.Error("the files in a folder with brackets in its name were not read")
+	}
+	block := filepath.Join(dir, "index", "some-block", "1.0.0")
+	if err := os.MkdirAll(block, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(block, "block.yaml"), []byte("x: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadIndex(filepath.Join(dir, "index")); err == nil {
+		t.Error("the manifest in a folder with brackets in its name was not read")
+	}
+}
