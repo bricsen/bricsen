@@ -23,6 +23,25 @@ var (
 	sigstoreRoot = filepath.Join(fixtures, "sigstore", "trusted_root.json")
 )
 
+// The blocks whose manifests Bricsen wrote from public documents. Their
+// projects have not signed those manifests, so the tests about publishers'
+// own releases leave them out, and one test below says what holds for them.
+var curated = map[string]bool{
+	"aws-lc": true, "s2n-tls": true, "rustls": true,
+	"cilium": true, "nats-server": true, "coredns": true,
+}
+
+// published is the number of blocks in the index that their publishers wrote.
+func published(index []doc.IndexedManifest) int {
+	n := 0
+	for i := range index {
+		if !curated[index[i].Block.Name] {
+			n++
+		}
+	}
+	return n
+}
+
 // The example lockfile records the choice resolve makes from the published
 // index and the signed files, and verify replays it without a word: the
 // claims hold, backed by the registry's signed re-run of the proofs, and the
@@ -47,7 +66,7 @@ func TestTheExampleLockfileHoldsAgainstTheIndex(t *testing.T) {
 	}
 }
 
-// Each published block's release is signed by its publisher's build, as one
+// Each block its publisher wrote is signed by that publisher's build, as one
 // statement for the manifest and the archive. The signatures are the real
 // ones, checked against Sigstore's public root.
 func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
@@ -62,11 +81,16 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 	if strings.Contains(notes.String(), "ignored") {
 		t.Errorf("a signed bundle was refused:\n%s", notes.String())
 	}
-	if len(w.in.Index) == 0 || len(w.in.Provenance) != len(w.in.Index) {
-		t.Fatalf("%d block(s) and %d provenance statement(s)", len(w.in.Index), len(w.in.Provenance))
+	// Cilium's own signature on its image is the one statement that is not a
+	// publisher's release of a manifest.
+	if n := published(w.in.Index); n == 0 || len(w.in.Provenance) != n+1 {
+		t.Fatalf("%d published block(s) and %d provenance statement(s)", n, len(w.in.Provenance))
 	}
 	for i := range w.in.Index {
 		m := &w.in.Index[i]
+		if curated[m.Block.Name] {
+			continue
+		}
 		ref := m.Block.Name + "@" + m.Block.Version
 		for _, a := range m.Artifacts {
 			if o := gate.OriginOf(&w.in, m, a); !o.Shown || o.Described != gate.ByPublisher || !strings.HasPrefix(o.Builder, m.Source.Repo+"/.github/workflows/") {
@@ -88,16 +112,68 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 		}
 	}
 	// A statement for one block says nothing about another.
-	one := w.in
-	one.Provenance = []doc.Provenance{w.in.Provenance[0]}
-	shown := 0
-	for i := range w.in.Index {
-		if gate.OriginOf(&one, &w.in.Index[i], w.in.Index[i].Artifacts[0]).Shown {
-			shown++
+	for _, p := range w.in.Provenance {
+		one := w.in
+		one.Provenance = []doc.Provenance{p}
+		shown := 0
+		for i := range w.in.Index {
+			if gate.OriginOf(&one, &w.in.Index[i], w.in.Index[i].Artifacts[0]).Shown {
+				shown++
+			}
+		}
+		if shown > 1 {
+			t.Errorf("one statement showed the origin of %d blocks", shown)
 		}
 	}
-	if shown != 1 {
-		t.Errorf("one statement showed the origin of %d blocks", shown)
+}
+
+// The blocks Bricsen described itself. No project signed its manifest and
+// Bricsen has signed nothing about them, so under the example policy the
+// origin of none is shown and every claim is an assertion. Cilium's build did
+// sign the image the manifest pins, and the reason given says that this is
+// not enough without a curator's signature on the description.
+func TestABlockBricsenDescribedClaimsNothingItCannotShow(t *testing.T) {
+	var notes strings.Builder
+	w, err := loadWorld(sources{
+		policy: filepath.Join(liveExamples, "bricsen.policy.yaml"), index: liveIndex,
+		signed: liveSigned, root: sigstoreRoot,
+	}, "2026-12-31", &notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for i := range w.in.Index {
+		m := &w.in.Index[i]
+		if !curated[m.Block.Name] {
+			continue
+		}
+		seen++
+		ref := m.Block.Name + "@" + m.Block.Version
+		for _, a := range m.Artifacts {
+			o := gate.OriginOf(&w.in, m, a)
+			if o.Shown {
+				t.Errorf("%s, %s artifact: origin shown with no curator's signature: %+v", ref, a.Type, o)
+			}
+			if m.Block.Name == "cilium" && a.Type == "oci-image" {
+				if !strings.HasPrefix(o.Why, "https://github.com/cilium/cilium/.github/workflows/build-images-releases.yaml@refs/tags/v1.20.6 signed the artifact") {
+					t.Errorf("%s: the project's signature on its image is not reported: %+v", ref, o)
+				}
+			}
+		}
+		for _, c := range m.Claims {
+			if l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence); l.Any != "asserted" || l.FirstHand != "asserted" {
+				t.Errorf("%s claim %s counts as %+v with no attestation", ref, c.ID, l)
+			}
+			if c.Evidence == "proven" && c.Whole() {
+				t.Errorf("%s claim %s: a proof Bricsen has not re-run is stated for the whole block", ref, c.ID)
+			}
+			if c.Evidence == "audited" && gate.AuditGap(&m.Manifest, &c) == "" {
+				t.Errorf("%s claim %s: no audit read for this block covered this version, and the manifest does not say so", ref, c.ID)
+			}
+		}
+	}
+	if seen != len(curated) {
+		t.Errorf("%d of %d curated blocks are in the index", seen, len(curated))
 	}
 }
 
@@ -114,11 +190,14 @@ func TestTheRegistryBacksEveryProvenClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(w.in.Attestations) != len(w.in.Index) {
-		t.Fatalf("%d block(s) and %d signed attestation(s)", len(w.in.Index), len(w.in.Attestations))
+	if n := published(w.in.Index); len(w.in.Attestations) != n {
+		t.Fatalf("%d published block(s) and %d signed attestation(s)", n, len(w.in.Attestations))
 	}
 	for i := range w.in.Index {
 		m := &w.in.Index[i]
+		if curated[m.Block.Name] {
+			continue
+		}
 		proven := 0
 		for _, c := range m.Claims {
 			l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence)

@@ -1,0 +1,68 @@
+# Written by Bricsen from rustls's public documents, read on 2026-12-31. The rustls project has
+# not reviewed this file and has not signed it. Each claim says where its words come from.
+schema: bricsen/manifest/v0
+block:
+  name: rustls
+  version: 0.23.49
+  maturity: released
+  kind: library
+  summary: TLS 1.2 and 1.3 library in Rust, audited once in 2020
+  solves: TLS between services from a library in a memory-safe language, for clients and servers written in Rust.
+  capabilities:
+    - transport.tls
+  languages:
+    - rust
+  interfaces:
+    - type: rust-crate
+      name: rustls
+  deployment:
+    targets:
+      - container
+      - microvm
+    requires:
+      - "A cryptography provider. The project maintains two, built on aws-lc-rs and on ring"
+source:
+  repo: https://github.com/rustls/rustls
+  commit: b2228364e2f5165f81be82d9d1e8f871a22cf190
+artifacts:
+  - type: crate
+    name: rustls
+    version: 0.23.49
+    digest: sha256:4f50569e424c72a5b49c9f321ca3ecde65f8eb362d4e4c97d651575eb6bec11f
+  - type: git
+    repo: https://github.com/rustls/rustls
+    commit: b2228364e2f5165f81be82d9d1e8f871a22cf190
+claims:
+  - id: reviewed-by-cure53-in-2020
+    subjects: ["the rustls crate, version 0.16.0 or newer as of June 2020"]
+    kind: security
+    statement: >
+      An independent review of the TLS protocol code and its use of cryptography, with code
+      audits of ring, webpki, sct.rs and rustls-native-certs, found four issues: two of low
+      severity and two for information.
+    evidence: audited
+    review:
+      audits:
+        - report: https://cure53.de/pentest-report_rustls.pdf
+          by: Cure53
+          to: "2020-06-15"
+          covers:
+            version: 0.16.0
+          scope: A cryptography review and code audit of rustls 0.16.0 or newer, and code audits of ring, webpki, sct.rs and rustls-native-certs. The report says the work was done in late May and early June 2020 and gives no days. The date here is the day the report file was created.
+          findings: Two low (webpki accepted subnet masks with gaps; DER encoding truncated data) and two for information. Bricsen did not check where each was fixed.
+limitations:
+  - id: audit-is-of-2020-code
+    kind: unproven
+    text: The one audit covers version 0.16.0, from 2020. The library has been reworked many times since. The cryptography provider the crate now uses by default, aws-lc-rs, was not part of that audit.
+  - id: brings-no-cryptography
+    kind: hazard
+    text: rustls implements the TLS protocol and takes its cryptography from a provider crate. How secure a connection is depends on that provider as much as on this crate.
+    caller_must: Choose a provider and keep it patched. This block says nothing about any provider. The aws-lc block describes the library behind one of them.
+  - id: advisories-since-the-audit
+    kind: behavior
+    text: "The OSV database holds seven vulnerabilities for rustls published after the audit, each under two identifiers. Four are from October 2026: master secrets shown in debug output, memory use when decompressing certificates, buffered data exposed after an ECH rejection, and a poisoned key-exchange cache. On 2026-12-31 a query of OSV for the crate at 0.23.49 returned none."
+  - id: origin-not-signed
+    kind: behavior
+    text: The crate is published on crates.io, which records its checksum. Bricsen found no public signed statement that ties the crate file to a build of the project's repository.
+x-described-by: "Bricsen, from public sources. Not reviewed by the rustls project."
+x-license: "Apache-2.0 OR ISC OR MIT"
