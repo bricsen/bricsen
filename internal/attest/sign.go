@@ -59,9 +59,7 @@ func services(config *root.SigningConfig, now time.Time) (sign.BundleOptions, er
 	if u, err := url.Parse(fulcio.URL); err != nil || u.Scheme != "https" {
 		return opts, fmt.Errorf("the certificate authority %q is not an https address, and the identity token would be sent to it unencrypted", fulcio.URL)
 	}
-	opts.CertificateProvider = sign.NewFulcio(&sign.FulcioOptions{
-		BaseURL: fulcio.URL, Timeout: 30 * time.Second, Retries: 1, Transport: encryptedOnly{http.DefaultTransport},
-	})
+	opts.CertificateProvider = sign.NewFulcio(certificateAuthority(fulcio.URL))
 	logs, err := root.SelectServices(config.RekorLogURLs(), config.RekorLogURLsConfig(), sign.RekorAPIVersions, now)
 	if err != nil {
 		return opts, fmt.Errorf("the signing configuration names no usable transparency log: %w", err)
@@ -84,6 +82,14 @@ func services(config *root.SigningConfig, now time.Time) (sign.BundleOptions, er
 			&sign.TimestampAuthorityOptions{URL: s.URL, Timeout: 30 * time.Second, Retries: 1}))
 	}
 	return opts, nil
+}
+
+// certificateAuthority is how the certificate authority is reached: always
+// through encryptedOnly, since every request to it carries the identity token.
+func certificateAuthority(address string) *sign.FulcioOptions {
+	return &sign.FulcioOptions{
+		BaseURL: address, Timeout: 30 * time.Second, Retries: 1, Transport: encryptedOnly{http.DefaultTransport},
+	}
 }
 
 // encryptedOnly refuses to send a request anywhere but to an https address.

@@ -18,9 +18,12 @@ var rank = map[string]int{"asserted": 0, "tested": 1, "fuzzed": 2, "audited": 3,
 
 // Snapshot identifies everything a choice can depend on in the index: every
 // manifest and every attestation file offered, whether or not it verifies.
-// It is the sha256 of one line per file, "manifest DIGEST" or
-// "attestation DIGEST", sorted, without repeats, each ended by a newline.
-func Snapshot(manifestDigests, attestationDigests []string) string {
+// It is the sha256 of one line per file, "manifest DIGEST",
+// "signed-attestation DIGEST" or "unsigned-attestation DIGEST", sorted,
+// without repeats, each ended by a newline. How an attestation was offered is
+// part of its line, because the same bytes count when read unsigned and are
+// refused when read as a signed bundle.
+func Snapshot(manifestDigests, signedDigests, unsignedDigests []string) string {
 	seen := map[string]bool{}
 	var lines []string
 	add := func(kind string, digests []string) {
@@ -33,7 +36,8 @@ func Snapshot(manifestDigests, attestationDigests []string) string {
 		}
 	}
 	add("manifest", manifestDigests)
-	add("attestation", attestationDigests)
+	add("signed-attestation", signedDigests)
+	add("unsigned-attestation", unsignedDigests)
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n") + "\n"))
 	return "sha256:" + hex.EncodeToString(sum[:])

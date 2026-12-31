@@ -373,6 +373,10 @@ func TestTheIdentityTokenOnlyGoesOverHTTPS(t *testing.T) {
 		t.Errorf("a certificate authority without https: %v", err)
 	}
 
+	if _, guarded := certificateAuthority("https://ca.example").Transport.(encryptedOnly); !guarded {
+		t.Error("the certificate authority is reached without the https guard")
+	}
+
 	sent := 0
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent++ }))
 	defer server.Close()

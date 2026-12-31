@@ -276,19 +276,26 @@ func TestNewerVersion(t *testing.T) {
 }
 
 func TestSnapshot(t *testing.T) {
-	// printf 'attestation sha256:bb\nmanifest sha256:aa\nmanifest sha256:cc\n' | sha256sum
-	const want = "sha256:22be870d8f7f8add4f5d57b042e31cdf57998b70924d1f87334ba43053a6e21f"
-	if got := Snapshot([]string{"sha256:cc", "sha256:aa"}, []string{"sha256:bb"}); got != want {
+	// printf 'manifest sha256:aa\nmanifest sha256:cc\nsigned-attestation sha256:bb\n' | sha256sum
+	const want = "sha256:ca5b5a6148c733feb1f0ae801931f220a1c5d8f2c4a3638451f7fccca1434f49"
+	if got := Snapshot([]string{"sha256:cc", "sha256:aa"}, []string{"sha256:bb"}, nil); got != want {
 		t.Errorf("got %s", got)
 	}
-	if got := Snapshot([]string{"sha256:aa", "sha256:cc", "sha256:aa"}, []string{"sha256:bb", "sha256:bb"}); got != want {
+	if got := Snapshot([]string{"sha256:aa", "sha256:cc", "sha256:aa"}, []string{"sha256:bb", "sha256:bb"}, nil); got != want {
 		t.Errorf("order or repeats changed it: %s", got)
 	}
-	if Snapshot([]string{"sha256:aa", "sha256:cc"}, nil) == want {
+	if Snapshot([]string{"sha256:aa", "sha256:cc"}, nil, nil) == want {
 		t.Error("dropping an attestation did not change it")
 	}
-	if Snapshot([]string{"sha256:aa", "sha256:cc", "sha256:bb"}, nil) == want {
+	if Snapshot([]string{"sha256:aa", "sha256:cc", "sha256:bb"}, nil, nil) == want {
 		t.Error("an attestation and a manifest with the same digest are not told apart")
+	}
+	// The same bytes count when read unsigned and are refused when read as
+	// a signed bundle, so how a file was offered has to show.
+	unsigned := Snapshot([]string{"sha256:cc", "sha256:aa"}, nil, []string{"sha256:bb"})
+	both := Snapshot([]string{"sha256:cc", "sha256:aa"}, []string{"sha256:bb"}, []string{"sha256:bb"})
+	if unsigned == want || both == want || both == unsigned {
+		t.Error("a signed and an unsigned attestation with the same digest are not told apart")
 	}
 }
 

@@ -150,6 +150,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bricsen verify:", err)
 		return 2
 	}
+	var files offered
+	files.addUnsigned(in.Attestations)
 	if *signedDir != "" {
 		var trusted *root.TrustedRoot
 		if *rootPath != "" {
@@ -171,6 +173,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		for _, r := range bad {
 			fmt.Fprintf(stderr, "ignored %s: %v\n", r.Path, r.Err)
 		}
+		files.addSigned(good, bad)
 		in.Attestations = append(in.Attestations, good...)
 		fmt.Fprintf(stderr, "%d signed attestation(s) verified, %d ignored\n", len(good), len(bad))
 	}
@@ -182,11 +185,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	}
 
 	findings := gate.Evaluate(&in)
-	snapshot, err := snapshotOf(in.Index, *signedDir, *unsignedDir)
-	if err != nil {
-		fmt.Fprintln(stderr, "bricsen verify:", err)
-		return 2
-	}
+	snapshot := snapshotOf(in.Index, files)
 	chosen, replayed := resolve.Replay(&in, snapshot)
 	findings = append(findings, chosen...)
 	sort.SliceStable(findings, func(i, j int) bool {
@@ -219,35 +218,39 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// offered is every attestation file given, by the digest of the bytes that
+// were read when it was loaded, whether or not it could be used. The
+// snapshot is made from these and never from a second read of the folders,
+// so it names exactly what the choice was made from.
+type offered struct {
+	signed, unsigned []string
+}
+
+func (o *offered) addUnsigned(as []doc.Attestation) {
+	for i := range as {
+		o.unsigned = append(o.unsigned, as[i].Source)
+	}
+}
+
+// addSigned counts the rejected bundles too. One with nothing behind it,
+// such as a link to nothing, has no bytes to count and is left out.
+func (o *offered) addSigned(good []doc.Attestation, bad []signed.Rejected) {
+	for i := range good {
+		o.signed = append(o.signed, good[i].Source)
+	}
+	for _, r := range bad {
+		if r.Digest != "" {
+			o.signed = append(o.signed, r.Digest)
+		}
+	}
+}
+
 // snapshotOf identifies the index as it was given: every manifest, and every
-// attestation file in the folders named, whether or not it could be used.
-// A signed entry with nothing behind it, such as a link to nothing, has no
-// bytes to count: it is left out here, having been reported as rejected.
-func snapshotOf(index []doc.IndexedManifest, signedDir, unsignedDir string) (string, error) {
-	var manifests, attestations []string
+// attestation file offered.
+func snapshotOf(index []doc.IndexedManifest, files offered) string {
+	var manifests []string
 	for _, m := range index {
 		manifests = append(manifests, m.Digest)
 	}
-	// A list, not a map: both flags may name the same folder.
-	for _, from := range []struct{ dir, suffix string }{{signedDir, ".sigstore.json"}, {unsignedDir, ".yaml"}} {
-		dir, suffix := from.dir, from.suffix
-		if dir == "" {
-			continue
-		}
-		paths, broken, err := doc.FilesAndBroken(dir, suffix)
-		if err != nil {
-			return "", err
-		}
-		if len(broken) > 0 && suffix != ".sigstore.json" {
-			return "", broken[0].Err
-		}
-		for _, path := range paths {
-			raw, err := os.ReadFile(path)
-			if err != nil {
-				return "", err
-			}
-			attestations = append(attestations, doc.Digest(raw))
-		}
-	}
-	return resolve.Snapshot(manifests, attestations), nil
+	return resolve.Snapshot(manifests, files.signed, files.unsigned)
 }
