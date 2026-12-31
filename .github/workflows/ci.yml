@@ -36,3 +36,36 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test ./...
+
+  action:
+    name: The verify action
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The example project passes
+        id: pass
+        uses: ./
+        with:
+          working-directory: examples
+          today: "2026-12-31"
+
+      - name: A missing lockfile stops the job
+        id: missing
+        continue-on-error: true
+        uses: ./
+        with:
+          working-directory: examples
+          lock: no-such.lock
+
+      - name: Both ended as expected
+        env:
+          PASS_RESULT: ${{ steps.pass.outputs.result }}
+          MISSING_RESULT: ${{ steps.missing.outputs.result }}
+          MISSING_OUTCOME: ${{ steps.missing.outcome }}
+        run: |
+          test "$PASS_RESULT" = pass
+          test "$MISSING_RESULT" = error
+          test "$MISSING_OUTCOME" = failure

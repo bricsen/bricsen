@@ -53,9 +53,9 @@ conditions and what it still rests on.
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 | `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
+| `action.yml` | A GitHub Action that runs `bricsen verify` in a project's own workflow |
 
-Planned, not here yet: fetching from a registry, and a
-GitHub Action that runs `bricsen verify`.
+Planned, not here yet: fetching from a registry.
 
 ## The gate
 
@@ -110,6 +110,47 @@ What a finding does depends on the project's trust level:
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
 
 A block's evidence under a policy rule is the best level among the claims the lockfile relies on.
+
+## In a project's workflow
+
+This repository is also a GitHub Action that runs `bricsen verify`. A project
+that keeps `bricsen.policy.yaml` and `bricsen.lock` at its top adds one step:
+
+```yaml
+permissions:
+  contents: read
+
+jobs:
+  bricsen:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: bricsen/bricsen@COMMIT
+```
+
+`COMMIT` is the full commit of this repository to use. The action builds the
+tool from that commit and reads that commit's `index/` and `signed/`, so the
+tool, the index and the signed files are the ones the project pinned, and
+they change only when the project changes the pin. No release of the action
+has been made yet, so there is no version tag to name instead.
+
+The job fails when `verify` exits 1 or 2. The report is printed in the log
+and added to the job's summary. The action needs no permissions and no
+secrets. It sets up Go to build the tool, which also changes the Go that
+later steps of the same job see.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `working-directory` | `.` | The folder that holds the policy and the lockfile. The other paths are relative to it |
+| `policy` | `bricsen.policy.yaml` | The project's policy |
+| `lock` | `bricsen.lock` | The project's lockfile |
+| `index` | the pinned commit's `index/` | A folder holding the block index |
+| `attestations` | the pinned commit's `signed/` | A folder of signed files |
+| `trusted-root` | fetch Sigstore's public root | A Sigstore trusted root file |
+| `today` | the current date, UTC | The date to check against, as `YYYY-MM-DD` |
+
+The output `result` is `pass`, `fail`, or `error` when the check could not
+run.
 
 ## Choosing a block
 

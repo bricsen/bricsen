@@ -1,0 +1,121 @@
+name: Bricsen verify
+description: >-
+  Checks a project's Bricsen lockfile against its policy and fails the job
+  when the build may not go on.
+author: Bricsen
+
+inputs:
+  working-directory:
+    description: The folder that holds the project's policy and lockfile.
+    default: "."
+  policy:
+    description: The project's policy file, relative to working-directory.
+    default: bricsen.policy.yaml
+  lock:
+    description: The project's lockfile, relative to working-directory.
+    default: bricsen.lock
+  index:
+    description: >-
+      A folder holding the block index, relative to working-directory.
+      Default: the index that comes with the version of this action in use.
+    default: ""
+  attestations:
+    description: >-
+      A folder of signed files (Sigstore bundles), relative to
+      working-directory. Default: the signed files that come with the version
+      of this action in use.
+    default: ""
+  trusted-root:
+    description: >-
+      A Sigstore trusted root file, relative to working-directory. Default:
+      fetch Sigstore's public root.
+    default: ""
+  today:
+    description: >-
+      The date to check against, as YYYY-MM-DD. Default: the current date, UTC.
+    default: ""
+
+outputs:
+  result:
+    description: >-
+      "pass" when the build may go on, "fail" when it may not, and "error"
+      when the check could not run.
+    # An earlier step that fails leaves the check unrun and its result unset.
+    value: ${{ steps.verify.outputs.result || 'error' }}
+
+runs:
+  using: composite
+  steps:
+    # The tool is built from the source that comes with this version of the
+    # action, so the tool, the index and the signed files are all the ones
+    # the caller pinned.
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+
+    - name: Build bricsen
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/bricsen-action"
+        cd "$ACTION_PATH"
+        go build -o "$RUNNER_TEMP/bricsen-action/bricsen" ./cmd/bricsen
+
+    - name: Verify
+      id: verify
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      # Inputs reach the script only as environment variables, never as
+      # text pasted into it.
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        IN_POLICY: ${{ inputs.policy }}
+        IN_LOCK: ${{ inputs.lock }}
+        IN_INDEX: ${{ inputs.index }}
+        IN_ATTESTATIONS: ${{ inputs.attestations }}
+        IN_TRUSTED_ROOT: ${{ inputs.trusted-root }}
+        IN_TODAY: ${{ inputs.today }}
+      run: |
+        # The shell starts with -e. It is turned off so that a failing
+        # check still reaches the lines that report it.
+        set +e
+        set -uo pipefail
+        args=(-policy "$IN_POLICY" -lock "$IN_LOCK")
+        args+=(-index "${IN_INDEX:-$ACTION_PATH/index}")
+        args+=(-attestations "${IN_ATTESTATIONS:-$ACTION_PATH/signed}")
+        if [ -n "$IN_TRUSTED_ROOT" ]; then args+=(-trusted-root "$IN_TRUSTED_ROOT"); fi
+        if [ -n "$IN_TODAY" ]; then args+=(-today "$IN_TODAY"); fi
+
+        out="$RUNNER_TEMP/bricsen-action/verify.txt"
+        # The report quotes text from manifests and the lockfile. The runner
+        # is told to read no commands from it, until a line it cannot guess.
+        token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        echo "::stop-commands::$token"
+        "$RUNNER_TEMP/bricsen-action/bricsen" verify "${args[@]}" 2>&1 | tee "$out"
+        code=${PIPESTATUS[0]}
+        echo
+        echo "::$token::"
+
+        case "$code" in
+          0) result=pass ;;
+          1) result=fail ;;
+          *) result=error ;;
+        esac
+        echo "result=$result" >> "$GITHUB_OUTPUT"
+
+        # The report is the tool's own words. It goes in an indented block,
+        # which shows any text in it as it is.
+        {
+          echo "### Bricsen verify: $result"
+          echo
+          sed 's/^/    /' "$out"
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        exit "$code"
+
+branding:
+  icon: check-square
+  color: red
