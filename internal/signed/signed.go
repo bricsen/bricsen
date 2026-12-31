@@ -25,10 +25,15 @@ type Options struct {
 	RequireSCT bool
 }
 
-// ProvenanceTypes are the in-toto predicate types of SLSA build provenance.
-// Only the statement's subjects and its certificate are read, and they are
-// the same in both.
-var ProvenanceTypes = []string{"https://slsa.dev/provenance/v1", "https://slsa.dev/provenance/v0.2"}
+// ProvenanceTypes are the in-toto predicate types of a statement by which
+// a build says which files it made or signed: SLSA build provenance, and
+// the statement cosign signs for a container image. Only the statement's
+// subjects and its certificate are read, and they are the same in all.
+var ProvenanceTypes = []string{
+	"https://slsa.dev/provenance/v1",
+	"https://slsa.dev/provenance/v0.2",
+	"https://sigstore.dev/cosign/sign/v1",
+}
 
 // check verifies the bundle's signature against the trusted root and returns
 // what it proves: a certificate and an in-toto statement.
@@ -98,7 +103,7 @@ func Provenance(entity verify.SignedEntity, trusted root.TrustedMaterial, opts O
 func provenance(result *verify.VerificationResult) (*doc.Provenance, error) {
 	st := result.Statement
 	if !isProvenance(st.PredicateType) {
-		return nil, fmt.Errorf("the predicate type is %q, not build provenance", st.PredicateType)
+		return nil, fmt.Errorf("the predicate type is %q, not a build's statement about its files", st.PredicateType)
 	}
 	if len(st.Subject) == 0 {
 		return nil, fmt.Errorf("the statement covers no files")

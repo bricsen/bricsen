@@ -595,3 +595,134 @@ func TestAConditionMetThroughAnotherClaim(t *testing.T) {
 		}
 	}
 }
+
+// imageInput is a project that pins a container image whose publisher's
+// build signed the image and nothing else. The registry wrote the manifest.
+func imageInput(trust string, describedByCurator bool) *Input {
+	image := doc.Artifact{Type: "oci-image", Ref: "registry.example/json", Digest: "sha256:image"}
+	in := input(trust)
+	in.Index[0].Artifacts = []doc.Artifact{image}
+	in.Lock.Blocks[0].Artifact = image
+	files := releaseProvenance()
+	files.Files = []string{image.Digest}
+	in.Provenance = []doc.Provenance{files}
+	confirm := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	confirm.Subject = image
+	confirm.Predicate.Role = "re-runner"
+	in.Attestations = []doc.Attestation{confirm}
+	if describedByCurator {
+		describe := att(curator, "recorded", "2027-01-01")
+		describe.Subject = image
+		describe.Source = "sha256:description"
+		describe.Predicate.Role = "curator"
+		in.Attestations = append(in.Attestations, describe)
+	}
+	return in
+}
+
+// The publisher's signature on its files says where they came from. It does
+// not say the publisher agrees with a description someone else wrote, so
+// verify says whose description it is, under every trust level.
+func TestADescriptionThePublisherDidNotSignIsSaidOutLoud(t *testing.T) {
+	for _, trust := range []string{"trusted-only", "trusted-preferred", "open"} {
+		got := Evaluate(imageInput(trust, true))
+		if len(got) != 1 || got[0].Code != "described-by-curator" || got[0].Severity != Warn ||
+			!strings.Contains(got[0].Message, `attestor "curator" wrote this description`) {
+			t.Errorf("%s: %v, want one warning described-by-curator", trust, got)
+		}
+		// Without anyone trusted behind the description, the signed files
+		// alone do not make a block: a confirmation of its claims by the
+		// same attestor is not a description.
+		got = Evaluate(imageInput(trust, false))
+		want := Warn
+		if trust == "trusted-only" {
+			want = Fail
+		}
+		if len(got) != 1 || got[0].Code != "origin-not-shown" || got[0].Severity != want {
+			t.Errorf("%s, no description: %v, want one %s origin-not-shown", trust, got, want)
+		}
+	}
+}
+
+func audit(by, version, commit, to string) doc.Audit {
+	a := doc.Audit{Report: "https://example.test/report.pdf", By: by, To: to}
+	a.Covers.Version, a.Covers.Commit = version, commit
+	return a
+}
+
+// A claim that rests on an audit says which code was audited. When that is
+// not this block's code, verify says so and the level is left alone.
+func TestAnAuditOfOtherCodeIsSaidOutLoud(t *testing.T) {
+	for name, tc := range map[string]struct {
+		audits []doc.Audit
+		want   string
+	}{
+		"no audit named":             {nil, "does not say which version any audit covered"},
+		"an older version":           {[]doc.Audit{audit("Auditors Ltd", "0.16.0", "", "2020-06-14")}, "no audit covers version 1.0.0: Auditors Ltd audited 0.16.0 (2020-06-14)"},
+		"another commit":             {[]doc.Audit{audit("Auditors Ltd", "", strings.Repeat("a", 40), "")}, "Auditors Ltd audited commit aaaa"},
+		"this version":               {[]doc.Audit{audit("Auditors Ltd", "1.0.0", "", "2026-11-01")}, ""},
+		"this commit":                {[]doc.Audit{audit("Auditors Ltd", "", strings.Repeat("b", 40), "")}, ""},
+		"an old audit and a new one": {[]doc.Audit{audit("Auditors Ltd", "0.16.0", "", ""), audit("Others", "1.0.0", "", "")}, ""},
+	} {
+		in := input("trusted-only", att(curator, "recorded", "2027-01-01", [3]string{claimExact, "confirmed", "audited"}))
+		m := &in.Index[0]
+		m.Source.Commit = strings.Repeat("b", 40)
+		m.Claims[0].Evidence = "audited"
+		m.Claims[0].Review.Audits = tc.audits
+		in.Lock.Blocks[0].ReliedOn[0].EffectiveLevel = "audited"
+		got := Evaluate(in)
+		switch {
+		case tc.want == "" && len(got) != 0:
+			t.Errorf("%s: %v, want nothing", name, got)
+		case tc.want != "" && (len(got) != 1 || got[0].Code != "audit-of-other-code" || got[0].Severity != Warn || !strings.Contains(got[0].Message, tc.want)):
+			t.Errorf("%s: %v, want a warning with %q", name, got, tc.want)
+		}
+	}
+	// A claim stated at another level has no audit to compare.
+	in := input("trusted-only", att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"}))
+	if got := Evaluate(in); len(got) != 0 {
+		t.Errorf("a proven claim: %v", got)
+	}
+}
+
+// A policy rule is met only by a claim about the whole of the capability
+// it names. A proof of one part does not make the block proven.
+func TestARuleCountsOnlyClaimsAboutTheWholeOfItsCapability(t *testing.T) {
+	const part, other = "json-hmac-part", "json-other-capability"
+	build := func(change func(m *doc.IndexedManifest)) []Finding {
+		in := input("trusted-only",
+			att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "fuzzed"}),
+			att(curator, "first-hand", "2027-01-01", [3]string{part, "confirmed", "proven"}),
+			att(curator, "first-hand", "2027-01-01", [3]string{other, "confirmed", "proven"}))
+		m := &in.Index[0]
+		m.Block.Capabilities = []string{"serialization.json.parse", "serialization.json.ijson-check"}
+		m.Claims[0].Evidence = "fuzzed"
+		m.Claims = append(m.Claims, doc.Claim{ID: part, Evidence: "proven"}, doc.Claim{ID: other, Evidence: "proven"})
+		in.Lock.Blocks[0].ReliedOn = []doc.Relied{
+			{Claim: claimExact, EffectiveLevel: "fuzzed"}, {Claim: part, EffectiveLevel: "proven"}, {Claim: other, EffectiveLevel: "proven"},
+		}
+		in.Policy.Require = append(in.Policy.Require, struct {
+			Capability  string `json:"capability"`
+			MinEvidence string `json:"min_evidence"`
+			Basis       string `json:"basis"`
+		}{"serialization.json.parse", "proven", ""})
+		change(m)
+		return Evaluate(in)
+	}
+	// As the format was: every claim is about everything, so the proofs count.
+	if got := build(func(*doc.IndexedManifest) {}); len(got) != 0 {
+		t.Errorf("claims that name no capability and no extent: %v", got)
+	}
+	got := build(func(m *doc.IndexedManifest) {
+		m.Claims[1].Extent = "part"
+		m.Claims[2].Capabilities = []string{"serialization.json.ijson-check"}
+	})
+	if len(got) != 1 || got[0].Code != "below-minimum" || got[0].Severity != Fail ||
+		!strings.Contains(got[0].Message, "cover the whole of serialization.json.parse reach fuzzed") {
+		t.Errorf("a proof of a part and a proof about another capability: %v", got)
+	}
+	// One of them is about the whole of the capability after all.
+	if got := build(func(m *doc.IndexedManifest) { m.Claims[1].Extent = "part" }); len(got) != 0 {
+		t.Errorf("a proof of a part beside a whole proof: %v", got)
+	}
+}

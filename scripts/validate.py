@@ -94,6 +94,9 @@ for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
             target = by_id.get(same_as)
             if target is None or "same_as" in target.get("proof", {"same_as": 0}):
                 fail(where, f"claim {claim['id']}: proof.same_as must name a claim with a full proof")
+        for cap in claim.get("capabilities", []):
+            if cap not in block["capabilities"]:
+                fail(where, f"claim {claim['id']}: it says it is about {cap!r}, which is not a capability of the block")
         for dup in duplicates([c["id"] for c in claim.get("conditions", [])]):
             fail(where, f"claim {claim['id']}: condition id {dup!r} is used twice")
         for cond in claim.get("conditions", []):

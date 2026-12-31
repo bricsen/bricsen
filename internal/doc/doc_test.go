@@ -269,3 +269,91 @@ func TestMetByMustNameAnotherClaimWithASubject(t *testing.T) {
 		t.Error("claims that meet each other's conditions in a ring were accepted")
 	}
 }
+
+// A claim can only be about a capability the block has.
+func TestAClaimIsAboutACapabilityOfItsBlock(t *testing.T) {
+	var m Manifest
+	m.Block.Capabilities = []string{"transport.tls"}
+	m.Claims = []Claim{{ID: "whole"}, {ID: "named", Capabilities: []string{"transport.tls"}}}
+	if msg := m.checkClaimCapabilities(); msg != "" {
+		t.Errorf("refused: %s", msg)
+	}
+	m.Claims[1].Capabilities = []string{"transport.quic"}
+	if m.checkClaimCapabilities() == "" {
+		t.Error("a claim about a capability the block lacks was accepted")
+	}
+	c := Claim{Capabilities: []string{"transport.tls"}}
+	if !c.About("transport.tls") || c.About("transport.quic") || !(&Claim{}).About("anything") {
+		t.Error("About is wrong")
+	}
+	if !(&Claim{}).Whole() || !(&Claim{Extent: "whole"}).Whole() || (&Claim{Extent: "part"}).Whole() {
+		t.Error("Whole is wrong")
+	}
+}
+
+// The new fields are read from a manifest, and a manifest written before
+// they existed stays valid and means what it meant.
+func TestAManifestSaysWhatAClaimAndAnAuditCover(t *testing.T) {
+	old, err := os.ReadFile(filepath.Join("..", "testdata", "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(text string) (string, error) {
+		dir := t.TempDir()
+		folder := filepath.Join(dir, "pruvo-json", "0.0.0+git.b240538")
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir, os.WriteFile(filepath.Join(folder, "block.yaml"), []byte(text), 0o644)
+	}
+	// The claim json-parse-bounded-work, which has no review of its own.
+	const at = "    evidence: proven\n    proof: {same_as: json-parse-exact}\n    trusted: [verus-z3, rustc, vstd, formal-statements, loop-step-counts, allocator]\n"
+	if strings.Count(string(old), at) != 1 {
+		t.Fatal("the fixture changed; pick another place to add fields")
+	}
+	with := func(fields string) string {
+		return strings.Replace(string(old), at, at+fields, 1)
+	}
+	good := with(`    capabilities: [serialization.json.parse]
+    extent: part
+    review:
+      audits:
+        - report: https://example.test/report.pdf
+          by: Auditors Ltd
+          from: "2020-05-18"
+          to: "2020-06-14"
+          covers: {version: 0.16.0}
+          scope: The parser. The command line was left out.
+          findings: Two low, both fixed in 0.17.0.
+`)
+	dir, err := write(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index, err := LoadIndex(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &index[0].Claims[1]
+	if c.Whole() || !c.About("serialization.json.parse") || c.About("serialization.json.ijson-check") ||
+		len(c.Review.Audits) != 1 || c.Review.Audits[0].Covers.Version != "0.16.0" || c.Review.Audits[0].By != "Auditors Ltd" {
+		t.Errorf("claim = %+v", c)
+	}
+	if c.Review.Audits[0].CoversBlock(&index[0].Manifest) {
+		t.Error("an audit of another version was taken as covering the block")
+	}
+	for name, fields := range map[string]string{
+		"a capability the block lacks": "    capabilities: [transport.tls]\n",
+		"an unknown extent":            "    extent: most\n",
+		"an audit that covers nothing": "    review:\n      audits:\n        - {report: \"https://example.test/r.pdf\", by: X, covers: {}}\n",
+		"an audit with no auditor":     "    review:\n      audits:\n        - {report: \"https://example.test/r.pdf\", covers: {version: \"1\"}}\n",
+	} {
+		dir, err := write(with(fields))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadIndex(dir); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

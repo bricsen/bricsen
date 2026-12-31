@@ -276,17 +276,29 @@ func Evaluate(in *Input) []Finding {
 		// Where the files came from is asked apart from what they do. A
 		// project that takes only what it can trust does not take files
 		// that nothing ties to their publisher.
-		if o := OriginOf(m, b.Artifact, in.Provenance); !o.Shown {
+		// A signature by the publisher's build on the files alone shows
+		// where the files came from. It does not show that the publisher
+		// agrees with a description someone else wrote, so that is said.
+		switch o := OriginOf(in, m, b.Artifact); {
+		case !o.Shown:
 			add(severity(trust, Fail, Warn, Warn), "origin-not-shown", name,
 				"nothing signed shows that these files came from the publisher's repository: %s", o.Why)
+		case o.Described == ByCurator:
+			add(Warn, "described-by-curator", name,
+				"%s signed the files, and attestor %q wrote this description of them. The publisher has not signed the description, so every claim in it is the attestor's account",
+				o.Builder, o.Curator)
 		}
 
 		stated := map[string]string{}
 		for _, c := range m.Claims {
 			stated[c.ID] = c.Evidence
 		}
-		best := Level{Any: "asserted", FirstHand: "asserted"}
-		now := map[string]string{} // what each claim relied on is worth today
+		now := map[string]string{}       // what each claim relied on is worth today
+		firstHand := map[string]string{} // the same, from first-hand work alone
+		claims := map[string]*doc.Claim{}
+		for i := range m.Claims {
+			claims[m.Claims[i].ID] = &m.Claims[i]
+		}
 		for _, r := range b.ReliedOn {
 			st, ok := stated[r.Claim]
 			if !ok {
@@ -303,11 +315,14 @@ func Evaluate(in *Input) []Finding {
 				add(severity(trust, Fail, Warn, Warn), "claim-weakened", name,
 					"claim %q was %s when pinned and is %s now", r.Claim, r.EffectiveLevel, l.Any)
 			}
-			if rank[l.Any] > rank[best.Any] {
-				best.Any = l.Any
-			}
-			if rank[l.FirstHand] > rank[best.FirstHand] {
-				best.FirstHand = l.FirstHand
+			firstHand[r.Claim] = l.FirstHand
+			// An audit says nothing about code it did not look at. A claim
+			// that rests on one says which code that was, and when it is
+			// not this block's, the reader is told.
+			if c := claims[r.Claim]; c.Evidence == "audited" {
+				if msg := AuditGap(&m.Manifest, c); msg != "" {
+					add(Warn, "audit-of-other-code", name, "claim %q is stated as audited, and %s", r.Claim, msg)
+				}
 			}
 		}
 
@@ -397,23 +412,33 @@ func Evaluate(in *Input) []Finding {
 			}
 		}
 
-		// A block's evidence under a rule is the best of the claims the project relies on.
+		// A block's evidence under a rule is the best of the claims the
+		// project relies on that are about the whole of a capability the
+		// rule names. A block with several such capabilities is as good
+		// under the rule as the weakest of them.
 		for _, rule := range in.Policy.Require {
-			applies := false
-			for _, c := range m.Block.Capabilities {
-				applies = applies || matches(rule.Capability, c)
-			}
-			if !applies {
-				continue
-			}
-			have, how := best.Any, ""
-			if rule.Basis == "first-hand" {
-				have, how = best.FirstHand, " first-hand"
-			}
-			if rank[have] < rank[rule.MinEvidence] {
-				add(severity(trust, Fail, Warn, ""), "below-minimum", name,
-					"the policy requires %s%s evidence for %s, and the claims relied on reach %s",
-					rule.MinEvidence, how, rule.Capability, have)
+			for _, capability := range m.Block.Capabilities {
+				if !matches(rule.Capability, capability) {
+					continue
+				}
+				have, how := "asserted", ""
+				for id, level := range now {
+					if rule.Basis == "first-hand" {
+						level = firstHand[id]
+					}
+					if c := claims[id]; c.Whole() && c.About(capability) && rank[level] > rank[have] {
+						have = level
+					}
+				}
+				if rule.Basis == "first-hand" {
+					how = " first-hand"
+				}
+				if rank[have] < rank[rule.MinEvidence] {
+					add(severity(trust, Fail, Warn, ""), "below-minimum", name,
+						"the policy requires %s%s evidence for %s, and the claims relied on that cover the whole of %s reach %s",
+						rule.MinEvidence, how, rule.Capability, capability, have)
+					break
+				}
 			}
 		}
 	}
@@ -533,3 +558,28 @@ func Subjects(m *doc.Manifest, claim string) string {
 
 // Weaker reports whether evidence level a is below level b.
 func Weaker(a, b string) bool { return rank[a] < rank[b] }
+
+// AuditGap says what is missing between a claim stated as audited and this
+// block's own code, or "" when one of its audits covers the block's version
+// or commit.
+func AuditGap(m *doc.Manifest, c *doc.Claim) string {
+	if len(c.Review.Audits) == 0 {
+		return "the manifest does not say which version any audit covered"
+	}
+	var covered []string
+	for i := range c.Review.Audits {
+		a := &c.Review.Audits[i]
+		if a.CoversBlock(m) {
+			return ""
+		}
+		what := a.Covers.Version
+		if what == "" {
+			what = "commit " + a.Covers.Commit
+		}
+		if a.To != "" {
+			what += " (" + a.To + ")"
+		}
+		covered = append(covered, a.By+" audited "+what)
+	}
+	return fmt.Sprintf("no audit covers version %s: %s", m.Block.Version, strings.Join(covered, "; "))
+}

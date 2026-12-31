@@ -253,11 +253,14 @@ func list2(v any) []string {
 // levels works out what each claim of a block is worth to this project,
 // as selection does: for the first artifact that is pinned.
 type claimLevel struct {
-	Claim     string `json:"claim"`
-	Stated    string `json:"stated" jsonschema:"the evidence the publisher states"`
-	Trusted   string `json:"trusted" jsonschema:"the level an attestor this project's policy trusts backs. asserted means nobody trusted backs it."`
-	FirstHand string `json:"first_hand" jsonschema:"the same, counting only attestors who did the work themselves"`
-	Disputed  string `json:"disputed_by,omitempty" jsonschema:"a trusted attestor who disputes the claim"`
+	Claim     string   `json:"claim"`
+	Stated    string   `json:"stated" jsonschema:"the evidence the publisher states"`
+	Trusted   string   `json:"trusted" jsonschema:"the level an attestor this project's policy trusts backs. asserted means nobody trusted backs it."`
+	FirstHand string   `json:"first_hand" jsonschema:"the same, counting only attestors who did the work themselves"`
+	Disputed  string   `json:"disputed_by,omitempty" jsonschema:"a trusted attestor who disputes the claim"`
+	About     []string `json:"about,omitempty" jsonschema:"the capabilities the claim is about. Left out: all the block has."`
+	Part      bool     `json:"part,omitempty" jsonschema:"true when the claim holds for one part only of what the block does, which its statement names. Such a claim never sets the block's level."`
+	AuditGap  string   `json:"audit_gap,omitempty" jsonschema:"for a claim stated as audited: what the audits covered, when none covers this block's own version or commit"`
 }
 
 func levelsOf(in *gate.Input, m *doc.IndexedManifest) ([]claimLevel, string) {
@@ -270,10 +273,18 @@ func levelsOf(in *gate.Input, m *doc.IndexedManifest) ([]claimLevel, string) {
 	}
 	best := "asserted"
 	out := []claimLevel{}
-	for _, c := range m.Claims {
+	for i := range m.Claims {
+		c := &m.Claims[i]
 		l := gate.EffectiveLevel(in, m, artifact, c.ID, c.Evidence)
-		out = append(out, claimLevel{Claim: c.ID, Stated: c.Evidence, Trusted: l.Any, FirstHand: l.FirstHand, Disputed: l.Disputed})
-		if gate.Weaker(best, l.Any) {
+		cl := claimLevel{Claim: c.ID, Stated: c.Evidence, Trusted: l.Any, FirstHand: l.FirstHand, Disputed: l.Disputed,
+			About: c.Capabilities, Part: !c.Whole()}
+		if c.Evidence == "audited" {
+			cl.AuditGap = gate.AuditGap(&m.Manifest, c)
+		}
+		out = append(out, cl)
+		// A claim about one part of what the block does never sets the
+		// block's level.
+		if c.Whole() && gate.Weaker(best, l.Any) {
 			best = l.Any
 		}
 	}
@@ -320,7 +331,7 @@ type found struct {
 	Targets      []string `json:"targets,omitempty"`
 	Kind         string   `json:"kind"`
 	Maturity     string   `json:"maturity"`
-	Trusted      string   `json:"best_trusted_level" jsonschema:"the best evidence level an attestor this project trusts backs for any claim"`
+	Trusted      string   `json:"best_trusted_level" jsonschema:"the best evidence level an attestor this project trusts backs for a claim about the whole of a capability"`
 	Hazards      int      `json:"known_hazards" jsonschema:"how many known hazards the block lists. describe shows them."`
 }
 
@@ -415,14 +426,17 @@ type describeArgs struct {
 // origin is whether signed build provenance ties a block's files to its
 // publisher's repository.
 type origin struct {
-	Shown      bool   `json:"shown" jsonschema:"true when one signed statement by a build of the publisher's repository covers both the manifest and the artifact"`
-	Builder    string `json:"builder,omitempty" jsonschema:"the build identity that signed"`
-	Provenance string `json:"provenance,omitempty" jsonschema:"digest of the provenance file"`
-	Why        string `json:"why,omitempty" jsonschema:"what is missing, when not shown"`
+	Shown              bool   `json:"shown" jsonschema:"true when something signed by a build of the publisher's repository covers the artifact, and the manifest is signed by that build too or by a curator this project trusts"`
+	Builder            string `json:"builder,omitempty" jsonschema:"the build identity that signed the files"`
+	Provenance         string `json:"provenance,omitempty" jsonschema:"digest of the signed file that covers the artifact"`
+	DescribedBy        string `json:"described_by,omitempty" jsonschema:"publisher: the publisher's build signed the manifest with the files, so the claims are the publisher's own. curator: the publisher signed the files only, and an attestor this project trusts wrote the manifest. The publisher has not agreed to its claims."`
+	Curator            string `json:"curator,omitempty" jsonschema:"the policy's id of the attestor who wrote the manifest, when described_by is curator"`
+	CuratorAttestation string `json:"curator_attestation,omitempty" jsonschema:"digest of the curator's attestation"`
+	Why                string `json:"why,omitempty" jsonschema:"what is missing, when not shown"`
 }
 
 func originOut(o gate.Origin) origin {
-	return origin{Shown: o.Shown, Builder: o.Builder, Provenance: o.Statement, Why: o.Why}
+	return origin{Shown: o.Shown, Builder: o.Builder, Provenance: o.Statement, DescribedBy: o.Described, Curator: o.Curator, CuratorAttestation: o.CuratorStatement, Why: o.Why}
 }
 
 type describeOut struct {
@@ -473,7 +487,7 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 			break
 		}
 	}
-	out.Origin = originOut(gate.OriginOf(m, artifact, w.in.Provenance))
+	out.Origin = originOut(gate.OriginOf(&w.in, m, artifact))
 	trusted := map[string]string{}
 	for _, l := range out.Levels {
 		trusted[l.Claim] = l.Trusted

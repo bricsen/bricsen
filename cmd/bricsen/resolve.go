@@ -252,7 +252,7 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		// With this, verify can fetch the very index the choice was made from.
 		entry["selection"].(map[string]any)["source"] = w.pinned
 	}
-	out.origin = gate.OriginOf(used.Block, used.Artifact, in.Provenance)
+	out.origin = gate.OriginOf(in, used.Block, used.Artifact)
 	fmt.Fprintln(notes, originNote(out.origin))
 	rely := func(claim string) map[string]any { return resolve.Relied(in, used, claim) }
 	if msg := takeOn(&used.Block.Manifest, entry, acc.acknowledge, acc.ensure, acc.through, rely, notes); msg != "" {
@@ -504,10 +504,14 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 // files came from. It is told apart from the claims: it changes no level.
 // verify is what acts on it.
 func originNote(o gate.Origin) string {
-	if o.Shown {
-		return "origin: built by " + o.Builder + " (build provenance " + o.Statement + ")"
+	switch {
+	case !o.Shown:
+		return "origin not shown: " + o.Why + ". This changes no level, and verify reports it: it fails under trusted-only."
+	case o.Described == gate.ByCurator:
+		return "origin: files signed by " + o.Builder + " (signed statement " + o.Statement + "). The description is attestor " +
+			o.Curator + "'s, not the publisher's (attestation " + o.CuratorStatement + "), and verify says so."
 	}
-	return "origin not shown: " + o.Why + ". This changes no level, and verify reports it: it fails under trusted-only."
+	return "origin: built by " + o.Builder + " (build provenance " + o.Statement + "), which signed this description too"
 }
 
 // stated is the level a manifest states for one of its claims.

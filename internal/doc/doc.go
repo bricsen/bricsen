@@ -104,6 +104,72 @@ type Claim struct {
 	Subjects   []string    `json:"subjects,omitempty"`
 	Evidence   string      `json:"evidence"`
 	Conditions []Condition `json:"conditions,omitempty"`
+	// Capabilities names the block's capabilities the claim is about. Empty
+	// means all of them.
+	Capabilities []string `json:"capabilities,omitempty"`
+	// Extent is "part" for a claim that holds for one part only of what the
+	// block does under those capabilities. Anything else means the whole.
+	Extent string `json:"extent,omitempty"`
+	Review struct {
+		Audits []Audit `json:"audits,omitempty"`
+	} `json:"review"`
+}
+
+// Audit is one audit a claim rests on, with what it covered.
+type Audit struct {
+	Report string `json:"report"`
+	By     string `json:"by"`
+	From   string `json:"from,omitempty"`
+	To     string `json:"to,omitempty"`
+	Covers struct {
+		Version string `json:"version,omitempty"`
+		Commit  string `json:"commit,omitempty"`
+	} `json:"covers"`
+	Scope    string `json:"scope,omitempty"`
+	Findings string `json:"findings,omitempty"`
+}
+
+// About reports whether the claim is about the capability: it names it, or
+// names none and so is about all the block has.
+func (c *Claim) About(capability string) bool {
+	if len(c.Capabilities) == 0 {
+		return true
+	}
+	for _, x := range c.Capabilities {
+		if x == capability {
+			return true
+		}
+	}
+	return false
+}
+
+// Whole reports whether the claim holds for everything the block does under
+// the capabilities it is about, and not for one part only.
+func (c *Claim) Whole() bool { return c.Extent != "part" }
+
+// CoversBlock reports whether the audit looked at this very code: it names the
+// block's version or the commit the block was built from.
+func (a *Audit) CoversBlock(m *Manifest) bool {
+	return (a.Covers.Version != "" && a.Covers.Version == m.Block.Version) ||
+		(a.Covers.Commit != "" && a.Covers.Commit == m.Source.Commit)
+}
+
+// checkClaimCapabilities returns what is wrong with the capabilities a
+// manifest's claims say they are about, or "". A claim can only be about a
+// capability the block has.
+func (m *Manifest) checkClaimCapabilities() string {
+	has := map[string]bool{}
+	for _, c := range m.Block.Capabilities {
+		has[c] = true
+	}
+	for _, c := range m.Claims {
+		for _, x := range c.Capabilities {
+			if !has[x] {
+				return fmt.Sprintf("claim %q: it says it is about %q, which is not a capability of the block", c.ID, x)
+			}
+		}
+	}
+	return ""
 }
 
 // Condition is something a claim needs in order to hold. Enforced says who
@@ -624,6 +690,9 @@ func LoadIndex(dir string) ([]IndexedManifest, error) {
 			return nil, err
 		}
 		if msg := m.checkMetBy(); msg != "" {
+			return nil, fmt.Errorf("%s: %s", path, msg)
+		}
+		if msg := m.checkClaimCapabilities(); msg != "" {
 			return nil, fmt.Errorf("%s: %s", path, msg)
 		}
 		folder := filepath.Dir(path)

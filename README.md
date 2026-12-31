@@ -41,6 +41,26 @@ A claim's level for a given project is the highest one backed by an attestor tha
 for that level. No claim may say "verified" or "secure" on its own: it names the property, its
 conditions and what it still rests on.
 
+### What a claim covers
+
+A claim may say which of the block's capabilities it is about, with
+`capabilities`, and whether it holds for the whole of what the block does
+there or for one part, with `extent: part`. A proof of one function, one
+algorithm or one processor is a claim about a part. It is shown wherever the
+block is described, and it never sets the block's level: for each capability,
+only claims about the whole of it count, in `resolve` and under a policy's
+`require` rules. A claim that says neither is about the whole of everything
+the block does.
+
+A claim that rests on an audit lists it under `review.audits`, with who did
+it, when, and the version or commit it covered. An audit says nothing about
+code it did not look at. When the project relies on a claim stated as
+`audited` and no listed audit covers the block's own version or commit,
+`verify` warns `audit-of-other-code`. It says what was audited instead, or
+that the manifest does not say. The level is not changed. Whether an old
+audit still counts is for the attestor who confirms the claim and the
+project that trusts that attestor.
+
 ## Layout
 
 | Path | Contents |
@@ -312,8 +332,33 @@ what shows that this manifest describes that artifact. So a publisher signs
 its `block.yaml` together with its archive, and the index holds that file
 unchanged.
 
+### When the publisher has not written the manifest
+
+Most projects publish no `block.yaml`. Someone else, such as this registry,
+can describe their block. Two signed things then stand in for the one
+statement:
+
+- A statement signed by a build of the source repository that covers the
+  artifact by its digest. Build provenance counts, and so does the statement
+  cosign signs for a container image. It shows where the files came from.
+- An attestation in the role `curator`, about that artifact and that
+  manifest, by an attestor the project's policy trusts. It names who answers
+  for the description.
+
+A curator stops answering for a description by withdrawing or disputing its
+claims in a newer attestation. Once their newest word confirms none of the
+manifest's claims, they no longer count as its curator.
+
+The publisher's signature on its files is not its agreement with a
+description it did not write. Bricsen keeps the two apart everywhere. The
+origin says who the description is by, `publisher` or `curator`, and under
+every trust level `verify` warns `described-by-curator` and names the
+attestor. An artifact that is a git commit cannot be shown this way, since
+nothing the publisher signed names the commit.
+
 `resolve` and the MCP server's `describe` and `resolve` say whether the
-origin is shown, and what is missing when it is not. This is told apart
+origin is shown, who the description is by, and what is missing when it is
+not shown. This is told apart
 from the claims on purpose. It backs no claim, raises no level, and does not
 change which block is chosen.
 
