@@ -2,6 +2,7 @@ package attest
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -401,5 +402,62 @@ func TestTheIdentityTokenOnlyGoesOverHTTPS(t *testing.T) {
 	}
 	if _, err := (encryptedOnly{http.DefaultTransport}).RoundTrip(request); err == nil || sent != 0 {
 		t.Errorf("a request to an http address: %v, %d sent", err, sent)
+	}
+}
+
+// The guard has to be on the provider that services hands back, not only on
+// a helper. Here a certificate authority reached over https answers with a
+// redirect, first to an http address and then to an https one. The token
+// must never reach the first, and does reach the second.
+func TestTheSigningClientDoesNotFollowARedirectToHTTP(t *testing.T) {
+	plainHits, secureHits := 0, 0
+	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { plainHits++ }))
+	defer plain.Close()
+	target := ""
+	secure := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/landed" {
+			secureHits++
+			return
+		}
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	}))
+	defer secure.Close()
+	old := transport
+	transport = secure.Client().Transport
+	defer func() { transport = old }()
+
+	now := time.Now()
+	any := root.ServiceConfiguration{Selector: prototrustroot.ServiceSelector_ANY}
+	service := func(url string) root.Service {
+		return root.Service{URL: url, MajorAPIVersion: 1, ValidityPeriodStart: now.Add(-time.Hour)}
+	}
+	config, err := root.NewSigningConfig(root.SigningConfigMediaType02,
+		[]root.Service{service(secure.URL)}, nil,
+		[]root.Service{service("https://log.example")}, any, nil, any)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := services(config, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keypair, err := sign.NewEphemeralKeypair(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"someone"}`)) + ".sig"
+	ask := func() error {
+		_, err := opts.CertificateProvider.GetCertificate(context.Background(), keypair, &sign.CertificateProviderOptions{IDToken: token})
+		return err
+	}
+
+	target = plain.URL + "/landed"
+	if err := ask(); err == nil || !strings.Contains(err.Error(), "not an https address") || plainHits != 0 {
+		t.Errorf("a redirect to http: %v, and %d request(s) reached it", err, plainHits)
+	}
+	target = secure.URL + "/landed"
+	_ = ask() // The answer is not a certificate; only where the request went matters.
+	if secureHits == 0 {
+		t.Error("a redirect to https was not followed, so the test above proves nothing")
 	}
 }
