@@ -1,10 +1,4 @@
 # What a claim may say it still rests on. Shared terms let an agent compare blocks.
-#
-# Pruvo's claims files name their own trusted base, and each claim lists the ids
-# it rests on. A manifest made from one maps those ids to these terms:
-#   verus -> verus-z3          rustc, vstd -> rustc-vstd     memory -> allocator
-#   spec, shared-spec -> specification                       views -> result-mapping
-#   statements -> formal-statements                          step-count -> loop-step-counts
 trusted:
   specification: The formal specification the proof is against. Nothing formal exists to compare it with
   formal-statements: That the formal statements say what the claim says in words
