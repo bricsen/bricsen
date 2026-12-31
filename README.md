@@ -191,8 +191,11 @@ needed, are the ones Docker has. The fetch gives the files; who stands
 behind them is still decided by the signatures, as with a folder.
 
 `bricsen index push -index index -attestations signed -to REGISTRY/NAME:TAG`
-publishes an index and prints its pinned reference. No index has been
-published yet, so there is no public reference to name here.
+publishes an index and prints its pinned reference. The workflow
+`.github/workflows/publish-index.yml` does this for `index/` and `signed/`
+as they are on `main`, to `ghcr.io/bricsen/index`, and then checks the
+example project against what the registry serves. No index has been
+published yet.
 
 ## Choosing a block
 
