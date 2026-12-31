@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="Bricsen" width="280"></p>
+
 # Bricsen
 
 *Bricsen* is Welsh for "a brick".
@@ -66,7 +68,7 @@ cd examples
 ```
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
-statement with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
+statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
 
 ```bash
 ../bricsen verify -index ../index -attestations path/to/bundles
