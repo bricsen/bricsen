@@ -1,4 +1,5 @@
-// Command bricsen checks a project's pinned building blocks against its policy.
+// Command bricsen checks a project's pinned building blocks against its policy,
+// and writes the attestations that the check relies on.
 package main
 
 import (
@@ -19,9 +20,10 @@ const usage = `bricsen checks a project's pinned building blocks against its pol
 
 Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
+  bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen digest FILE...     print the sha256 digest the formats use for a file
 
-Run "bricsen verify -h" for its flags.
+Run "bricsen verify -h" or "bricsen attest -h" for the flags.
 `
 
 func main() {
@@ -37,6 +39,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "verify":
 		return verify(args[1:], stdout, stderr)
+	case "attest":
+		return attestCmd(args[1:], stdout, stderr)
 	case "digest":
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "bricsen digest: name at least one file")

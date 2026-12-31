@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
+
+	"github.com/bricsen/bricsen/internal/attest"
+	"github.com/bricsen/bricsen/internal/doc"
+)
+
+// list is a flag that may be given more than once.
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+// pair splits "left=right", as -confirm and -evidence take it.
+func pair(flagName, v string) (string, string, error) {
+	left, right, ok := strings.Cut(v, "=")
+	if !ok || left == "" || right == "" {
+		return "", "", fmt.Errorf("-%s %q: write it as NAME=VALUE", flagName, v)
+	}
+	return left, right, nil
+}
+
+func attestCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("bricsen attest", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	indexDir := fs.String("index", "", "a local copy of the block index (required)")
+	blockName := fs.String("block", "", "the block, as NAME@VERSION (required)")
+	pin := fs.String("artifact", "",
+		"which of the block's artifacts, as gitCommit:HASH or sha256:HEX (needed only when it has several)")
+	role := fs.String("role", "", "your part: publisher, re-runner, auditor or curator (required)")
+	basis := fs.String("basis", "first-hand",
+		"first-hand if you did the work, recorded if you point to someone else's public report")
+	var confirm, dispute, withdraw, evidence list
+	fs.Var(&confirm, "confirm", "a claim you confirm and the level you confirm it at, as CLAIM=LEVEL (repeatable)")
+	fs.Var(&dispute, "dispute", "a claim you found to be wrong (repeatable)")
+	fs.Var(&withdraw, "withdraw", "a claim you no longer vouch for (repeatable)")
+	fs.Var(&evidence, "evidence", "where the work can be seen, as TYPE=URL; types: ci-run, report, ledger-entry, other (repeatable)")
+	issued := fs.String("issued", "", "the issue date, as YYYY-MM-DD (default: today, UTC)")
+	expires := fs.String("expires", "", "the date it stops counting, as YYYY-MM-DD (default: never)")
+	out := fs.String("out", "", "write to this file (default: print the unsigned statement)")
+	doSign := fs.Bool("sign", false,
+		"sign with Sigstore. The signature, with your identity, goes into a public log and cannot be removed")
+	configPath := fs.String("signing-config", "", "a Sigstore signing configuration file (default: fetch the public one)")
+	rootPath := fs.String("trusted-root", "", "a Sigstore trusted root file (default: fetch the public Sigstore root)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	fail := func(v ...any) int {
+		fmt.Fprintln(stderr, append([]any{"bricsen attest:"}, v...)...)
+		return 2
+	}
+	if *indexDir == "" || *blockName == "" || *role == "" {
+		return fail("-index, -block and -role are required")
+	}
+	name, version, ok := strings.Cut(*blockName, "@")
+	if !ok || name == "" || version == "" {
+		return fail("-block must look like NAME@VERSION")
+	}
+	if *doSign && *out == "" {
+		return fail("-sign needs -out, the file to write the signed bundle to")
+	}
+
+	r := attest.Request{Role: *role, Basis: *basis, Issued: *issued, Expires: *expires}
+	if r.Issued == "" {
+		r.Issued = time.Now().UTC().Format("2006-01-02")
+	}
+	for _, v := range confirm {
+		id, level, err := pair("confirm", v)
+		if err != nil {
+			return fail(err)
+		}
+		r.Claims = append(r.Claims, attest.Claim{ID: id, Verdict: "confirmed", Level: level})
+	}
+	for _, id := range dispute {
+		r.Claims = append(r.Claims, attest.Claim{ID: id, Verdict: "disputed"})
+	}
+	for _, id := range withdraw {
+		r.Claims = append(r.Claims, attest.Claim{ID: id, Verdict: "withdrawn"})
+	}
+	for _, v := range evidence {
+		kind, url, err := pair("evidence", v)
+		if err != nil {
+			return fail(err)
+		}
+		r.Evidence = append(r.Evidence, attest.Evidence{Type: kind, URL: url})
+	}
+
+	index, err := doc.LoadIndex(*indexDir)
+	if err != nil {
+		return fail(err)
+	}
+	for i := range index {
+		if index[i].Block.Name == name && index[i].Block.Version == version {
+			r.Block = &index[i]
+		}
+	}
+	if r.Block == nil {
+		return fail("the index has no block", *blockName)
+	}
+	if r.Artifact, err = attest.PickArtifact(r.Block, *pin); err != nil {
+		return fail(err)
+	}
+	statement, err := attest.Statement(r)
+	if err != nil {
+		return fail(err)
+	}
+
+	if !*doSign {
+		if *out == "" {
+			fmt.Fprintln(stdout, string(statement))
+		} else if err := os.WriteFile(*out, append(statement, '\n'), 0o644); err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stderr, "note: this statement is not signed, so it proves nothing about who wrote it. Add -sign to sign it.")
+		return 0
+	}
+
+	ctx := context.Background()
+	token := os.Getenv("SIGSTORE_ID_TOKEN")
+	if token == "" {
+		reqURL, reqToken := os.Getenv("ACTIONS_ID_TOKEN_REQUEST_URL"), os.Getenv("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+		if reqURL == "" || reqToken == "" {
+			return fail("no identity to sign with. Run in a GitHub Actions job that has the \"id-token: write\" permission, or set SIGSTORE_ID_TOKEN")
+		}
+		if token, err = attest.GitHubToken(ctx, reqURL, reqToken); err != nil {
+			return fail(err)
+		}
+	}
+	var config *root.SigningConfig
+	if *configPath != "" {
+		config, err = root.NewSigningConfigFromPath(*configPath)
+	} else {
+		config, err = root.FetchSigningConfig()
+	}
+	if err != nil {
+		return fail("could not load the Sigstore signing configuration:", err)
+	}
+	var trusted *root.TrustedRoot
+	if *rootPath != "" {
+		trusted, err = root.NewTrustedRootFromPath(*rootPath)
+	} else {
+		trusted, err = root.FetchTrustedRoot()
+	}
+	if err != nil {
+		return fail("could not load the Sigstore trusted root:", err)
+	}
+	raw, a, err := attest.Sign(ctx, statement, token, config, trusted)
+	if raw != nil {
+		// Once it is logged it exists, so keep it even if the check after failed.
+		if werr := os.WriteFile(*out, append(raw, '\n'), 0o644); werr != nil {
+			return fail(werr)
+		}
+	}
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(stdout, "signed as %s (issuer %s)\nwrote %s  %s\n", a.Signer.Identity, a.Signer.Issuer, doc.Digest(append(raw, '\n')), *out)
+	return 0
+}
