@@ -180,11 +180,14 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, string(raw))
 		return fail("the signature is logged and its bundle could not be saved, so it is printed instead:", werr)
 	}
-	if at != *out {
-		fmt.Fprintf(stderr, "bricsen attest: the bundle could not be moved to %s and is kept at %s\n", *out, at)
-	}
 	if err != nil {
 		return fail(err, "\nthe bundle is kept at", at)
+	}
+	if at != *out {
+		// Signed and safe, but not where it was asked for, and that is not success.
+		fmt.Fprintf(stderr, "bricsen attest: signed as %s (issuer %s), but the bundle could not be moved to %s. It is kept at %s\n",
+			a.Signer.Identity, a.Signer.Issuer, *out, at)
+		return 1
 	}
 	fmt.Fprintf(stdout, "signed as %s (issuer %s)\nwrote %s  %s\n", a.Signer.Identity, a.Signer.Issuer, doc.Digest(append(raw, '\n')), *out)
 	return 0
