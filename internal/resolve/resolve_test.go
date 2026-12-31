@@ -58,15 +58,15 @@ func word(m doc.IndexedManifest, signer, verdict, level, basis, expires string) 
 //	zeta     backed, and disputed by another trusted attestor
 //	yamlish  the only YAML parser, written in Go, backed by nobody
 func fixture(trust string, prefer ...string) *gate.Input {
-	alpha := block("alpha", "1.0.0", "supported", "proven", parse)
-	beta10 := block("beta", "1.0.0", "supported", "proven", parse)
-	beta11 := block("beta", "1.1.0", "supported", "proven", parse)
-	gamma := block("gamma", "2.0.0", "supported", "audited", parse)
+	alpha := block("alpha", "1.0.0", "released", "proven", parse)
+	beta10 := block("beta", "1.0.0", "released", "proven", parse)
+	beta11 := block("beta", "1.1.0", "released", "proven", parse)
+	gamma := block("gamma", "2.0.0", "released", "audited", parse)
 	delta := block("delta", "1.0.0", "pre-release", "proven", parse)
-	epsilon := block("epsilon", "1.0.0", "supported", "proven", parse, ijson)
+	epsilon := block("epsilon", "1.0.0", "released", "proven", parse, ijson)
 	old := block("old", "1.0.0", "deprecated", "proven", parse)
-	zeta := block("zeta", "1.0.0", "supported", "proven", parse)
-	yamlish := block("yamlish", "1.0.0", "supported", "tested", yaml)
+	zeta := block("zeta", "1.0.0", "released", "proven", parse)
+	yamlish := block("yamlish", "1.0.0", "released", "tested", yaml)
 	yamlish.Block.Languages = []string{"go"}
 
 	p := &doc.Policy{Trust: trust, Prefer: prefer}

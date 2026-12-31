@@ -54,7 +54,7 @@
       "description": "Blocks to choose first, by name, most preferred first. A preferred block still has to qualify. See spec/selection.md.",
       "type": "array",
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$" }
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
     },
     "exceptions": {
       "type": "array",

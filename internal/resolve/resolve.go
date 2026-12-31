@@ -241,7 +241,7 @@ func Select(in *gate.Input, req doc.Request) Result {
 		if a.Stated != b.Stated {
 			return rank[a.Stated] > rank[b.Stated]
 		}
-		if am, bm := a.Block.Block.Maturity == "supported", b.Block.Block.Maturity == "supported"; am != bm {
+		if am, bm := a.Block.Block.Maturity == "released", b.Block.Block.Maturity == "released"; am != bm {
 			return am
 		}
 		if a.Extra != b.Extra {
