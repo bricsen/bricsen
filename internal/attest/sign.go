@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"time"
 
+	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/sign"
@@ -33,34 +34,78 @@ func Sign(ctx context.Context, statement []byte, token string, config *root.Sign
 	if token == "" {
 		return nil, nil, fmt.Errorf("no identity token")
 	}
-	now := time.Now()
+	opts, err := services(config, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
+	opts.Context = ctx
+	opts.CertificateProviderOptions = &sign.CertificateProviderOptions{IDToken: token}
+	return signWith(statement, opts, trusted)
+}
+
+// services picks the certificate authority, the transparency logs and the
+// timestamp authorities to sign with. It refuses a configuration that would
+// log a signature nothing could then verify, because the log entry would
+// already be public and permanent.
+func services(config *root.SigningConfig, now time.Time) (sign.BundleOptions, error) {
+	var opts sign.BundleOptions
 	fulcio, err := root.SelectService(config.FulcioCertificateAuthorityURLs(), sign.FulcioAPIVersions, now)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the signing configuration names no usable certificate authority: %w", err)
+		return opts, fmt.Errorf("the signing configuration names no usable certificate authority: %w", err)
 	}
-	opts := sign.BundleOptions{
-		Context:                    ctx,
-		TrustedRoot:                trusted,
-		CertificateProvider:        sign.NewFulcio(&sign.FulcioOptions{BaseURL: fulcio.URL, Timeout: 30 * time.Second, Retries: 1}),
-		CertificateProviderOptions: &sign.CertificateProviderOptions{IDToken: token},
-	}
+	opts.CertificateProvider = sign.NewFulcio(&sign.FulcioOptions{BaseURL: fulcio.URL, Timeout: 30 * time.Second, Retries: 1})
 	logs, err := root.SelectServices(config.RekorLogURLs(), config.RekorLogURLsConfig(), sign.RekorAPIVersions, now)
 	if err != nil {
-		return nil, nil, fmt.Errorf("the signing configuration names no usable transparency log: %w", err)
+		return opts, fmt.Errorf("the signing configuration names no usable transparency log: %w", err)
 	}
+	undated := false
 	for _, s := range logs {
+		// From version 2 on, a log does not date its entries.
+		undated = undated || s.MajorAPIVersion >= 2
 		opts.TransparencyLogs = append(opts.TransparencyLogs, sign.NewRekor(&sign.RekorOptions{
 			BaseURL: s.URL, Timeout: 90 * time.Second, Retries: 1, Version: s.MajorAPIVersion,
 		}))
 	}
-	// Newer logs do not date their entries, so a timestamp authority does,
-	// where the configuration names one.
-	if stamps, err := root.SelectServices(config.TimestampAuthorityURLs(), config.TimestampAuthorityURLsConfig(),
-		sign.TimestampAuthorityAPIVersions, now); err == nil {
-		for _, s := range stamps {
-			opts.TimestampAuthorities = append(opts.TimestampAuthorities, sign.NewTimestampAuthority(
-				&sign.TimestampAuthorityOptions{URL: s.URL, Timeout: 30 * time.Second, Retries: 1}))
-		}
+	stamps, err := root.SelectServices(config.TimestampAuthorityURLs(), config.TimestampAuthorityURLsConfig(),
+		sign.TimestampAuthorityAPIVersions, now)
+	if err != nil && undated {
+		return opts, fmt.Errorf("the signing configuration names a transparency log that does not date its entries, and no usable timestamp authority to date them: %w", err)
+	}
+	for _, s := range stamps {
+		opts.TimestampAuthorities = append(opts.TimestampAuthorities, sign.NewTimestampAuthority(
+			&sign.TimestampAuthorityOptions{URL: s.URL, Timeout: 30 * time.Second, Retries: 1}))
+	}
+	return opts, nil
+}
+
+// keeper passes a bundle on to a transparency log and remembers it once the
+// log has taken it. The signing library returns nothing when a later step
+// fails, and by then the entry is public and cannot be removed.
+type keeper struct {
+	log    sign.Transparency
+	logged **protobundle.Bundle
+}
+
+func (k keeper) GetTransparencyLogEntry(ctx context.Context, pem []byte, b *protobundle.Bundle) error {
+	err := k.log.GetTransparencyLogEntry(ctx, pem, b)
+	if err == nil {
+		*k.logged = b
+	}
+	return err
+}
+
+// signWith signs, logs and reads back. Whenever a log has taken the
+// signature it returns the bundle, even beside an error.
+func signWith(statement []byte, opts sign.BundleOptions, trusted root.TrustedMaterial) ([]byte, *doc.Attestation, error) {
+	// The library would verify the bundle itself if it were given the trusted
+	// root, after logging it, and return nothing when that fails. The same
+	// check is made below, where the bundle can still be kept.
+	opts.TrustedRoot = nil
+	var logged *protobundle.Bundle
+	logs := opts.TransparencyLogs
+	opts.TransparencyLogs = nil
+	for _, l := range logs {
+		opts.TransparencyLogs = append(opts.TransparencyLogs, keeper{l, &logged})
 	}
 
 	keypair, err := sign.NewEphemeralKeypair(nil)
@@ -69,7 +114,14 @@ func Sign(ctx context.Context, statement []byte, token string, config *root.Sign
 	}
 	pb, err := sign.Bundle(&sign.DSSEData{Data: statement, PayloadType: "application/vnd.in-toto+json"}, keypair, opts)
 	if err != nil {
-		return nil, nil, err
+		if logged == nil {
+			return nil, nil, err
+		}
+		raw, merr := protojson.Marshal(logged)
+		if merr != nil {
+			return nil, nil, fmt.Errorf("the signature was logged, signing then failed (%w), and the bundle could not be kept: %v", err, merr)
+		}
+		return raw, nil, fmt.Errorf("the signature was logged, and signing then failed: %w", err)
 	}
 	raw, err := protojson.Marshal(pb)
 	if err != nil {
