@@ -277,9 +277,11 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 
 	// A flag is used when it accepts something. One that accepts nothing is
 	// a mistake, and saying nothing would leave the duty looking accepted.
-	// meanings counts the conditions that share an id: claims may give one
-	// id different texts, and each is then a duty of its own.
+	// meanings counts the wordings that share an id: claims may give one id
+	// different texts, and each is then a duty of its own. The same words
+	// with different ways through are one meaning.
 	hazards, conditions, meanings := map[string]bool{}, map[[2]string]bool{}, map[string]int{}
+	wordings := map[[2]string]bool{}
 	for _, d := range duties {
 		for _, c := range d.Claims {
 			conditions[[2]string{c, d.ID}] = true
@@ -287,7 +289,8 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 		}
 		if d.Claims == nil {
 			hazards[d.ID] = true
-		} else {
+		} else if w := [2]string{d.ID, d.Sentence()}; !wordings[w] {
+			wordings[w] = true
 			meanings[d.ID]++
 		}
 	}

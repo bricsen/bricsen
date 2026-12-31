@@ -647,3 +647,31 @@ func TestAConditionCanBeMetThroughAnotherClaim(t *testing.T) {
 		t.Errorf("the entry is off schema: %v", err)
 	}
 }
+
+// The same condition in the same words, with a way through on one claim
+// only, is still one condition to -ensure.
+func TestEnsureCoversOneWordingWithDifferentWaysThrough(t *testing.T) {
+	var m doc.Manifest
+	limit := func(metBy ...string) []doc.Condition {
+		return []doc.Condition{{ID: "input-size", Text: "The input is under 1 MiB.", Enforced: "caller", MetBy: metBy}}
+	}
+	m.Claims = []doc.Claim{
+		{ID: "exact", Subjects: []string{"parse"}, Evidence: "proven", Conditions: limit("checked")},
+		{ID: "bounded", Subjects: []string{"parse"}, Evidence: "proven", Conditions: limit()},
+		{ID: "checked", Subjects: []string{"parse_checked"}, Evidence: "tested"},
+	}
+	e := map[string]any{"relied_on": []any{
+		map[string]any{"claim": "exact", "effective_level": "proven", "attestations": []any{}},
+		map[string]any{"claim": "bounded", "effective_level": "proven", "attestations": []any{}},
+	}}
+	var errs strings.Builder
+	if msg := takeOn(&m, e, nil, []string{"input-size"}, nil, nil, &errs); msg != "" {
+		t.Fatalf("-ensure by condition alone was refused: %s", msg)
+	}
+	for _, r := range e["relied_on"].([]any) {
+		r := r.(map[string]any)
+		if fmt.Sprint(r["caller_ensures"]) != "[input-size]" {
+			t.Errorf("claim %v: caller_ensures is %v", r["claim"], r["caller_ensures"])
+		}
+	}
+}
