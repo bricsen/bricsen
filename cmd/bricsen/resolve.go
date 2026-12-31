@@ -81,7 +81,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		return fail(msg)
 	}
 
-	w, err := loadWorld(sources{*policyPath, *indexDir, *signedDir, *rootPath, *unsignedDir}, in.Today, stderr)
+	w, err := loadWorld(sources{policy: *policyPath, index: *indexDir, signed: *signedDir, root: *rootPath, unsigned: *unsignedDir}, in.Today, stderr)
 	if err != nil {
 		return fail(err)
 	}
@@ -113,6 +113,9 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 // attestations from.
 type sources struct {
 	policy, index, signed, root, unsigned string
+	// unsignedNews is a folder of statements to read as news, unsigned.
+	// No flag of resolve or the server sets it; the tests do.
+	unsignedNews string
 }
 
 // world is everything a choice is made from: the policy, the index and the
@@ -126,6 +129,18 @@ type world struct {
 	// registry that has a newer one. A choice is never made from it: it
 	// only stops a block withdrawn since from being taken.
 	news []doc.Attestation
+}
+
+// withdrawn says whether a block version is withdrawn, by the index or by
+// what was signed since. The command line and the server's tools all ask
+// here, so that none of them takes or shows as fine a block another refuses.
+func (w *world) withdrawn(m *doc.IndexedManifest) *gate.Withdrawal {
+	if len(w.news) == 0 {
+		return gate.Withdrawn(&w.in, m)
+	}
+	with := w.in
+	with.Attestations = append(append([]doc.Attestation(nil), w.in.Attestations...), gate.TakesAway(w.news)...)
+	return gate.Withdrawn(&with, m)
 }
 
 // loadWorld reads the policy, the index and the attestations for the given
@@ -183,7 +198,7 @@ func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
 		return root.FetchTrustedRoot()
 	}
 	var unchecked string
-	if w.news, unchecked, err = loadNews("", "", at, trust, notes); err != nil {
+	if w.news, unchecked, err = loadNews("", from.unsignedNews, at, trust, notes); err != nil {
 		return nil, err
 	}
 	if unchecked != "" {
@@ -270,9 +285,7 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		// The index chosen from is older than the registry's newest. The
 		// choice is not made anew from the news, since verify replays it
 		// from this index alone, and a block withdrawn since is not taken.
-		with := *in
-		with.Attestations = append(append([]doc.Attestation(nil), in.Attestations...), gate.TakesAway(w.news)...)
-		if gone := gate.Withdrawn(&with, used.Block); gone != nil {
+		if gone := w.withdrawn(used.Block); gone != nil {
 			out.err = fmt.Sprintf("%s was withdrawn after this index was published: %s has withdrawn it: %s. "+
 				"Choose from the newest index with -index, or move the lockfile to it with bricsen update",
 				used.Ref(), gone.ByWhom(), gone.Reason)

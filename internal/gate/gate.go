@@ -134,7 +134,10 @@ func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
 		} else {
 			continue
 		}
-		now := said{Withdrawal{by, p.Block.Reason, p.Block.See, a.Source}, p.Block.Verdict == "withdrawn", p.Issued}
+		// The reason is the signer's own text and goes into findings and
+		// logs, so it is made one line: a line of its own in a build's log
+		// can be read as a command by the service that runs the build.
+		now := said{Withdrawal{by, oneLine(p.Block.Reason), oneLine(p.Block.See), a.Source}, p.Block.Verdict == "withdrawn", p.Issued}
 		old, seen := latest[by]
 		switch {
 		case !seen || now.issued > old.issued:
@@ -162,6 +165,9 @@ func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
 	w := latest[ids[0]].w
 	return &w
 }
+
+// oneLine puts text on one line, with single spaces.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // severity picks what a finding does under each trust level. "" means it passes.
 func severity(trust string, only, preferred, open Severity) Severity {

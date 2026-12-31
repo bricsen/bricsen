@@ -566,6 +566,11 @@ the rule chooses was withdrawn since: they do not take it, and do not take
 the next one in its place, because `verify` replays the choice from the
 pinned index alone. Choose from the newest index, or run `bricsen update`.
 
+The newest index is the one the registry's `latest` tag names. A registry
+that publishes under other tags has to keep `latest` current, or name the
+tag: `verify -news oci://REGISTRY/NAME:TAG`, and for `resolve` and the
+server `-index oci://REGISTRY/NAME:TAG`.
+
 `-news` names another place to look, a registry index or a folder of signed
 bundles, and `-news off` turns it off. When the registry cannot be reached,
 `verify` goes on and warns `news-not-checked`. Reading attestations from

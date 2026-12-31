@@ -376,7 +376,7 @@ func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchAr
 		block, _ := whole["block"].(map[string]any)
 		f := found{Name: m.Block.Name, Version: m.Block.Version, Capabilities: m.Block.Capabilities,
 			Languages: m.Block.Languages, Targets: m.Block.Deployment.Targets, Kind: m.Block.Kind, Maturity: m.Block.Maturity}
-		if gone := gate.Withdrawn(&w.in, m); gone != nil {
+		if gone := w.withdrawn(m); gone != nil {
 			f.Withdrawn = gone.ByWhom() + " has withdrawn it: " + clean(gone.Reason)
 		}
 		summary, _ := block["summary"].(string)
@@ -486,7 +486,7 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 	}
 	out := describeOut{Name: m.Block.Name, Version: m.Block.Version, ManifestDigest: m.Digest, Manifest: whole, Notes: lines(&notes)}
 	out.Levels, _ = levelsOf(&w.in, m)
-	if gone := gate.Withdrawn(&w.in, m); gone != nil {
+	if gone := w.withdrawn(m); gone != nil {
 		out.Withdrawn = gone.ByWhom() + " has withdrawn it: " + clean(gone.Reason)
 		if gone.See != "" {
 			out.Withdrawn += " See " + clean(gone.See)

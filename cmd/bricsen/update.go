@@ -122,7 +122,7 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 				", so name the one to move to with -index")
 		}
 	}
-	w, err := loadWorld(sources{*policyPath, *indexDir, *signedDir, *rootPath, *unsignedDir}, *today, stderr)
+	w, err := loadWorld(sources{policy: *policyPath, index: *indexDir, signed: *signedDir, root: *rootPath, unsigned: *unsignedDir}, *today, stderr)
 	if err != nil {
 		return fail(err)
 	}

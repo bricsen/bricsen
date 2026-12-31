@@ -162,6 +162,38 @@ func TestResolveDoesNotTakeABlockWithdrawnSinceItsIndex(t *testing.T) {
 	}
 }
 
+// The server's search and describe say the same as its resolve: a block
+// withdrawn since the index is shown as withdrawn, with a reason that
+// stays on one line whatever its signer wrote.
+func TestTheMCPToolsShowABlockWithdrawnSinceTheIndex(t *testing.T) {
+	index := indexOf(t, map[string]string{pruvoAt: callerManifest(t)})
+	news := t.TempDir()
+	said(t, news, "withdrawn.yaml", index, pruvoBuild, "-role", "publisher", "-issued", "2027-01-10",
+		"-withdraw-block", "it is broken\n::error::made up")
+	s := servedExample(index)
+	s.from.unsignedNews = news
+	call := mcpSession(t, s)
+	const want = "its publisher has withdrawn it: it is broken ::error::made up"
+	var found searchOut
+	if msg := call("search", searchArgs{Capability: "serialization.json.parse"}, &found); msg != "" {
+		t.Fatal(msg)
+	}
+	if len(found.Blocks) != 1 || found.Blocks[0].Withdrawn != want {
+		t.Errorf("search: %+v", found.Blocks)
+	}
+	var shown describeOut
+	if msg := call("describe", describeArgs{Name: "pruvo-json"}, &shown); msg != "" {
+		t.Fatal(msg)
+	}
+	if shown.Withdrawn != want {
+		t.Errorf("describe: %q", shown.Withdrawn)
+	}
+	var got resolveOut
+	if msg := call("resolve", resolveArgs{Capabilities: []string{"serialization.json.parse"}}, &got); !strings.Contains(msg, "was withdrawn after this index was published") {
+		t.Errorf("resolve: %q", msg)
+	}
+}
+
 // The publisher takes one claim back. A project that relies on it is told,
 // whether or not its policy trusts the publisher for anything.
 func TestAClaimTakenBackByItsPublisherReachesAPinnedProject(t *testing.T) {
