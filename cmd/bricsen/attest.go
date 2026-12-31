@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -125,6 +126,19 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	// A place for the bundle is secured first: once the signature is logged
+	// it cannot be taken back, so it must not be lost to a bad path.
+	keep, err := reserve(*out)
+	if err != nil {
+		return fail("cannot write to -out, so nothing was signed:", err)
+	}
+	saved := false
+	defer func() {
+		if !saved {
+			keep.discard()
+		}
+	}()
+
 	ctx := context.Background()
 	token := os.Getenv("SIGSTORE_ID_TOKEN")
 	if token == "" {
@@ -155,15 +169,66 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 		return fail("could not load the Sigstore trusted root:", err)
 	}
 	raw, a, err := attest.Sign(ctx, statement, token, config, trusted)
-	if raw != nil {
-		// Once it is logged it exists, so keep it even if the check after failed.
-		if werr := os.WriteFile(*out, append(raw, '\n'), 0o644); werr != nil {
-			return fail(werr)
-		}
+	if raw == nil {
+		return fail(err)
+	}
+	saved = true
+	// Once it is logged it exists, so keep it even if the check after failed.
+	at, werr := keep.save(append(raw, '\n'))
+	if werr != nil {
+		// The last place left for it.
+		fmt.Fprintln(stdout, string(raw))
+		return fail("the signature is logged and its bundle could not be saved, so it is printed instead:", werr)
+	}
+	if at != *out {
+		fmt.Fprintf(stderr, "bricsen attest: the bundle could not be moved to %s and is kept at %s\n", *out, at)
 	}
 	if err != nil {
-		return fail(err)
+		return fail(err, "\nthe bundle is kept at", at)
 	}
 	fmt.Fprintf(stdout, "signed as %s (issuer %s)\nwrote %s  %s\n", a.Signer.Identity, a.Signer.Issuer, doc.Digest(append(raw, '\n')), *out)
 	return 0
+}
+
+// reserved is a file that holds the place of the output beside it.
+type reserved struct {
+	tmp *os.File
+	out string
+}
+
+// reserve creates a temporary file in the folder of path, which shows that
+// the folder exists and can be written to.
+func reserve(path string) (*reserved, error) {
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return nil, fmt.Errorf("%s is a folder", path)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return nil, err
+	}
+	return &reserved{tmp, path}, nil
+}
+
+func (r *reserved) discard() {
+	r.tmp.Close()
+	os.Remove(r.tmp.Name())
+}
+
+// save writes the content and moves it into place. It returns where the
+// content is: the output path, or the temporary file when the move failed.
+func (r *reserved) save(content []byte) (string, error) {
+	_, err := r.tmp.Write(content)
+	if cerr := r.tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := os.Chmod(r.tmp.Name(), 0o644); err != nil {
+		return r.tmp.Name(), nil
+	}
+	if err := os.Rename(r.tmp.Name(), r.out); err != nil {
+		return r.tmp.Name(), nil
+	}
+	return r.out, nil
 }

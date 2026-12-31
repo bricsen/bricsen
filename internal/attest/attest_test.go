@@ -3,13 +3,20 @@ package attest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	protobundle "github.com/sigstore/protobuf-specs/gen/pb-go/bundle/v1"
+	rekor "github.com/sigstore/protobuf-specs/gen/pb-go/rekor/v1"
+	prototrustroot "github.com/sigstore/protobuf-specs/gen/pb-go/trustroot/v1"
+	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore-go/pkg/sign"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
 
 	"github.com/bricsen/bricsen/internal/doc"
@@ -241,5 +248,93 @@ func TestGitHubToken(t *testing.T) {
 func TestSignNeedsAnIdentity(t *testing.T) {
 	if _, _, err := Sign(context.Background(), []byte("{}"), "", nil, nil); err == nil {
 		t.Error("signing with no identity token did not fail")
+	}
+}
+
+type fakeCA struct{}
+
+func (fakeCA) GetCertificate(context.Context, sign.Keypair, *sign.CertificateProviderOptions) ([]byte, error) {
+	return []byte("not a real certificate"), nil
+}
+
+// fakeLog takes an entry or refuses it, and counts what it was asked.
+type fakeLog struct {
+	fail  bool
+	calls *int
+}
+
+func (l fakeLog) GetTransparencyLogEntry(_ context.Context, _ []byte, b *protobundle.Bundle) error {
+	*l.calls++
+	if l.fail {
+		return errors.New("the log is down")
+	}
+	b.VerificationMaterial.TlogEntries = append(b.VerificationMaterial.TlogEntries, &rekor.TransparencyLogEntry{LogIndex: int64(*l.calls)})
+	return nil
+}
+
+// A log entry is public and permanent. Whatever fails after a log has taken
+// the signature, the bundle that proves the entry must come back.
+func TestALoggedSignatureIsNeverLost(t *testing.T) {
+	sign1 := func(logs ...bool) ([]byte, error, int) {
+		calls := 0
+		opts := sign.BundleOptions{Context: context.Background(), CertificateProvider: fakeCA{}}
+		for _, fail := range logs {
+			opts.TransparencyLogs = append(opts.TransparencyLogs, fakeLog{fail, &calls})
+		}
+		raw, _, err := signWith([]byte(`{"_type":"https://in-toto.io/Statement/v1"}`), opts, nil)
+		return raw, err, calls
+	}
+
+	raw, err, calls := sign1(true)
+	if raw != nil || err == nil || calls != 1 {
+		t.Errorf("the only log refused: %d bytes, %v, %d calls", len(raw), err, calls)
+	}
+	raw, err, calls = sign1(false, true)
+	if raw == nil || err == nil || calls != 2 || !strings.Contains(err.Error(), "was logged") {
+		t.Fatalf("the second log refused after the first took it: %d bytes, %v, %d calls", len(raw), err, calls)
+	}
+	if !strings.Contains(string(raw), "tlogEntries") || !strings.Contains(string(raw), "dsseEnvelope") {
+		t.Errorf("the kept bundle lacks its log entry or its signature:\n%s", raw)
+	}
+	// Both logs took it, and the bundle then fails the check on reading it
+	// back, here because its certificate is not one. It is still returned.
+	raw, err, calls = sign1(false, false)
+	if raw == nil || err == nil || calls != 2 {
+		t.Errorf("logged, then failed the check: %d bytes, %v, %d calls", len(raw), err, calls)
+	}
+}
+
+// A log from version 2 on does not date its entries, so signing with one and
+// no timestamp authority would log a signature that nothing can verify.
+func TestSigningNeedsADateBeforeItLogs(t *testing.T) {
+	now := time.Now()
+	service := func(url string, version uint32) root.Service {
+		return root.Service{URL: url, MajorAPIVersion: version, ValidityPeriodStart: now.Add(-time.Hour)}
+	}
+	any := root.ServiceConfiguration{Selector: prototrustroot.ServiceSelector_ANY}
+	config := func(log uint32, stamps ...root.Service) *root.SigningConfig {
+		c, err := root.NewSigningConfig(root.SigningConfigMediaType02,
+			[]root.Service{service("https://ca.example", 1)}, nil,
+			[]root.Service{service("https://log.example", log)}, any, stamps, any)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	stamp := service("https://time.example", 1)
+	expired := stamp
+	expired.ValidityPeriodEnd = now.Add(-time.Minute)
+
+	if _, err := services(config(2), now); err == nil || !strings.Contains(err.Error(), "timestamp authority") {
+		t.Errorf("a version 2 log and no timestamp authority: %v", err)
+	}
+	if _, err := services(config(2, expired), now); err == nil {
+		t.Error("a version 2 log and an expired timestamp authority was accepted")
+	}
+	if opts, err := services(config(2, stamp), now); err != nil || len(opts.TimestampAuthorities) != 1 || len(opts.TransparencyLogs) != 1 {
+		t.Errorf("a version 2 log with a timestamp authority: %v", err)
+	}
+	if opts, err := services(config(1), now); err != nil || len(opts.TimestampAuthorities) != 0 {
+		t.Errorf("a version 1 log dates its own entries and needs none: %v", err)
 	}
 }
