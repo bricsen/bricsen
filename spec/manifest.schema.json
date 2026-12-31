@@ -448,6 +448,27 @@
                   "run-time",
                   "caller"
                 ]
+              },
+              "met_by": {
+                "description": "Ids of other claims in this manifest, each saying that its subjects see to this condition: a checked entry point, a wrapper, a hardened image. A caller that goes through such a subject does not have to ensure the condition itself. The condition is then only as sure as that claim, whose own evidence level and attestations count as for any claim. Only for a condition left to the caller.",
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/$defs/id"
+                }
+              }
+            },
+            "if": {
+              "required": [
+                "met_by"
+              ]
+            },
+            "then": {
+              "properties": {
+                "enforced": {
+                  "const": "caller"
+                }
               }
             }
           }

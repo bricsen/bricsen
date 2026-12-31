@@ -235,3 +235,37 @@ func TestAnArchiveArtifactNeedsItsURLAndDigest(t *testing.T) {
 		}
 	}
 }
+
+// met_by has to lead somewhere a caller can go: another claim of the same
+// manifest, about a named subject.
+func TestMetByMustNameAnotherClaimWithASubject(t *testing.T) {
+	build := func(metBy string) *Manifest {
+		var m Manifest
+		m.Claims = []Claim{
+			{ID: "exact", Subjects: []string{"parse"}, Conditions: []Condition{{ID: "size", Enforced: "caller", MetBy: []string{metBy}}}},
+			{ID: "checked", Subjects: []string{"parse_checked"}},
+			{ID: "about-the-spec"},
+		}
+		return &m
+	}
+	if msg := build("checked").checkMetBy(); msg != "" {
+		t.Errorf("a claim with a subject was refused: %s", msg)
+	}
+	for _, bad := range []string{"missing", "exact", "about-the-spec"} {
+		if build(bad).checkMetBy() == "" {
+			t.Errorf("met_by %q was accepted", bad)
+		}
+	}
+	// Claims that meet each other's conditions rest on nothing, however
+	// long the way round.
+	loop := build("checked")
+	loop.Claims[1].Conditions = []Condition{{ID: "open", Enforced: "caller", MetBy: []string{"third"}}}
+	loop.Claims = append(loop.Claims, Claim{ID: "third", Subjects: []string{"open"}})
+	if msg := loop.checkMetBy(); msg != "" {
+		t.Errorf("a chain that ends was refused: %s", msg)
+	}
+	loop.Claims[3].Conditions = []Condition{{ID: "size", Enforced: "caller", MetBy: []string{"exact"}}}
+	if loop.checkMetBy() == "" {
+		t.Error("claims that meet each other's conditions in a ring were accepted")
+	}
+}
