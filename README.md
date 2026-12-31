@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" alt="Bricsen" width="280"></p>
+
 # Bricsen
 
 *Bricsen* is Welsh for "a brick".
