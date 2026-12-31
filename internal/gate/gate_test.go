@@ -890,6 +890,40 @@ func TestThePublisherTakingAClaimBack(t *testing.T) {
 	if got := codes(Evaluate(input("trusted-only", early, old))); got != "FAIL claim-disputed" {
 		t.Errorf("a dispute in a statement that has expired: %s", got)
 	}
+	// A later confirmation undoes a take-back for good, also once the
+	// confirmation itself has expired: it then gives nothing, and what was
+	// taken back before it does not come back. So for the publisher and for
+	// a trusted attestor, in the index and as news.
+	again := own("2027-01-08", "confirmed", "proven")
+	again.Predicate.Expires = "2027-01-12"
+	in = input("trusted-only", proven, own("2027-01-05", "withdrawn", ""), again)
+	if l := level(in); l.Withdrawn || l.Any != "proven" {
+		t.Errorf("withdrawn, then confirmed in a statement that has expired: %+v", l)
+	}
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{own("2027-01-05", "withdrawn", ""), again}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("the same as news: %s", got)
+	}
+	doubt := att(curator, "first-hand", "2027-01-05", [3]string{claimExact, "disputed", ""})
+	sure := att(curator, "first-hand", "2027-01-08", [3]string{claimExact, "confirmed", "proven"})
+	sure.Predicate.Expires = "2027-01-12"
+	// The curator's own early confirmation is not brought back by this:
+	// it disputed after it. The claim is no longer disputed, and no
+	// longer backed.
+	if got := codes(Evaluate(input("trusted-only", proven, doubt, sure))); got != "FAIL claim-weakened" {
+		t.Errorf("an attestor disputes, then confirms in a statement that has expired: %s", got)
+	}
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{doubt, sure}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("the same as news leaves the index's own word standing: %s", got)
+	}
+	// With nothing taken back in between, an older confirmation that has
+	// not expired counts on.
+	if got := codes(Evaluate(input("trusted-only", proven, sure))); got != "" {
+		t.Errorf("an expired confirmation after one that has not expired: %s", got)
+	}
 	// Its confirmation is worth what the policy says, which here is nothing.
 	if l := level(input("trusted-only", own("2027-01-05", "confirmed", "proven"))); l.Withdrawn || l.Any != "asserted" {
 		t.Errorf("a publisher the policy does not trust confirms: %+v", l)
