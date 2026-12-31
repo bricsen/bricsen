@@ -347,14 +347,32 @@ func Files(dir, suffix string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
-			out = append(out, filepath.Join(dir, e.Name()))
+		if !strings.HasSuffix(e.Name(), suffix) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		isDir, err := followsToDir(path)
+		if err != nil {
+			return nil, err
+		}
+		if !isDir {
+			out = append(out, path)
 		}
 	}
 	return out, nil
 }
 
-// subfolders lists the folders in dir, sorted, as paths.
+// followsToDir reports whether path is a folder, or a link to one. A listing
+// alone does not say what a link points at.
+func followsToDir(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	return info.IsDir(), nil
+}
+
+// subfolders lists the folders in dir, and the links to folders, sorted, as paths.
 func subfolders(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -362,8 +380,13 @@ func subfolders(dir string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() {
-			out = append(out, filepath.Join(dir, e.Name()))
+		path := filepath.Join(dir, e.Name())
+		isDir, err := followsToDir(path)
+		if err != nil {
+			return nil, err
+		}
+		if isDir {
+			out = append(out, path)
 		}
 	}
 	return out, nil
