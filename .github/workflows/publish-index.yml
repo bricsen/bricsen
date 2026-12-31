@@ -1,0 +1,78 @@
+name: Publish the index
+
+# Packs index/ and signed/ as they are on main into one registry artifact
+# and pushes it to ghcr.io/bricsen/index. Merging this file publishes
+# nothing: a publish starts when index/ or signed/ changes on main, or
+# when someone starts the workflow by hand.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "index/**"
+      - "signed/**"
+  workflow_dispatch:
+
+permissions: {}
+
+# One publish at a time, and none is cut short: each leaves a whole artifact.
+concurrency:
+  group: publish-index
+  cancel-in-progress: false
+
+env:
+  INDEX: ghcr.io/bricsen/index
+
+jobs:
+  publish:
+    name: Publish
+    # Only what is on main is published, however the workflow was started.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # Nothing a pull request's build left in a cache goes into the
+          # tool that publishes.
+          cache: false
+      - name: Build bricsen
+        run: go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
+
+      - name: Sign in to the registry
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Push
+        id: push
+        run: |
+          set -euo pipefail
+          pinned=$("$RUNNER_TEMP/bricsen" index push -index index -attestations signed -to "$INDEX:latest")
+          echo "pinned=$pinned" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Index published"
+            echo
+            echo "    $pinned"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Read it back
+        # The example project is checked against what the registry now
+        # serves, fetched by its digest into an empty cache.
+        working-directory: examples
+        env:
+          PINNED: ${{ steps.push.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          BRICSEN_CACHE="$RUNNER_TEMP/cache" "$RUNNER_TEMP/bricsen" verify -index "$PINNED"
+
+      - name: Sign out
+        if: always()
+        run: docker logout ghcr.io
