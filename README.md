@@ -43,7 +43,7 @@ conditions and what it still rests on.
 
 | Path | Contents |
 |---|---|
-| `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms and "still trusted" terms |
+| `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
 | `examples/` | An example policy, lockfile and attestation |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
