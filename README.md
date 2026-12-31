@@ -194,8 +194,8 @@ behind them is still decided by the signatures, as with a folder.
 publishes an index and prints its pinned reference. The workflow
 `.github/workflows/publish-index.yml` does this for `index/` and `signed/`
 as they are on `main`, to `ghcr.io/bricsen/index`, and then checks the
-example project against what the registry serves. No index has been
-published yet.
+example project against what the registry serves, once signed in and once
+as anyone would fetch it.
 
 ## Choosing a block
 
