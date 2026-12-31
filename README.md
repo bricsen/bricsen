@@ -90,8 +90,8 @@ transparency log, and that its predicate fits the schema. The signer is the iden
 certificate proves, and the gate compares that with the policy's attestors. A bundle that fails
 any check is reported and never counts.
 
-It cannot yet fetch bundles from a registry, and no signed Bricsen attestation has been made so
-far. `-unsigned-attestations` reads plain files for trying things out, and proves nothing about
+It cannot yet fetch bundles from a registry. The signed attestations made so far are in
+`signed/`. `-unsigned-attestations` reads plain files for trying things out, and proves nothing about
 who wrote them.
 
 What a finding does depends on the project's trust level:
@@ -286,8 +286,10 @@ that log entry, which names the signer, is public and cannot be removed**, so si
 happens unless `-sign` is given. The identity comes from the GitHub Actions job it runs in (the
 job needs the `id-token: write` permission), or from a token in `SIGSTORE_ID_TOKEN`.
 
-After signing, the bundle is read back exactly as `bricsen verify` reads it. Signing against real
-services has not been run yet: the tests sign with a throwaway certificate authority.
+After signing, the bundle is read back exactly as `bricsen verify` reads it. The tests of
+signing use a throwaway certificate authority, so they leave nothing in a public log. The
+bundles in `signed/` were signed with Sigstore's public services, and the tests check those
+signatures against a copy of Sigstore's public root.
 
 ## Check your changes
 
