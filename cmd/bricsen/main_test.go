@@ -469,6 +469,8 @@ func TestAConditionLeftToTheCallerGoesFromResolveToVerify(t *testing.T) {
 	}
 	if got := verify(entry); strings.Count(got, "[condition-not-ensured]") != 1 || strings.Contains(got, `"json-parse-exact"`) {
 		t.Errorf("verify did not report the claims left open:\n%s", got)
+	}
+}
 
 // Signing makes a public log entry that cannot be taken back, so a place for
 // the bundle is secured before anything is signed.
