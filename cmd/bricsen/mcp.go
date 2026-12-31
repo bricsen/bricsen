@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -31,6 +32,10 @@ type served struct {
 	from  sources
 	today string // fixed by -today, for tests and replays; "" means the day of each call
 	lock  string // the lockfile resolve may write, or ""
+	// writing is held while the lockfile is read, changed and put back.
+	// Calls may overlap, and two that each read the old file would each
+	// write it back with only their own entry.
+	writing sync.Mutex
 }
 
 func (s *served) world(notes io.Writer) (*world, error) {
@@ -161,7 +166,17 @@ func dutiesOf(m *doc.Manifest, relied []string, entry map[string]any, trusted ma
 		}
 	}
 	out := []duty{}
-	for _, d := range gate.Duties(m, relied) {
+	all := gate.Duties(m, relied)
+	// Claims may word one condition differently. Each wording is then a
+	// duty of its own, and resolve takes it only claim by claim.
+	wordings, seen := map[string]int{}, map[[2]string]bool{}
+	for _, d := range all {
+		if w := [2]string{d.ID, d.Sentence()}; d.Claims != nil && !seen[w] {
+			seen[w] = true
+			wordings[d.ID]++
+		}
+	}
+	for _, d := range all {
 		if d.Claims == nil {
 			one := duty{Kind: "hazard", ID: d.ID, Text: clean(d.Text), CallerMust: clean(d.CallerMust), Accepted: acknowledged[d.ID]}
 			one.How = "acknowledge: [" + d.ID + "]"
@@ -172,7 +187,7 @@ func dutiesOf(m *doc.Manifest, relied []string, entry map[string]any, trusted ma
 			continue
 		}
 		one := duty{Kind: "condition", ID: d.ID, Text: clean(d.Text), Claims: d.Claims, Accepted: true}
-		var how []string
+		var how, open []string
 		for _, c := range d.Claims {
 			key := [2]string{c, d.ID}
 			switch {
@@ -182,6 +197,7 @@ func dutiesOf(m *doc.Manifest, relied []string, entry map[string]any, trusted ma
 				how = append(how, c+": recorded as met through claim "+through[key])
 			default:
 				one.Accepted = false
+				open = append(open, c+"="+d.ID)
 			}
 		}
 		for _, id := range d.MetBy {
@@ -194,7 +210,11 @@ func dutiesOf(m *doc.Manifest, relied []string, entry map[string]any, trusted ma
 			one.Ways = append(one.Ways, w)
 		}
 		if !one.Accepted {
-			how = append(how, "ensure: ["+d.ID+"] once the project's own code meets it")
+			ensure := d.ID
+			if wordings[d.ID] > 1 {
+				ensure = strings.Join(open, ", ")
+			}
+			how = append(how, "ensure: ["+ensure+"] once the project's own code meets it")
 			for _, w := range one.Ways {
 				how = append(how, "or call "+w.Subjects+" instead and pass through: ["+w.Claim+"]")
 			}
@@ -517,7 +537,9 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 			}
 		}
 		if args.WriteLock {
+			s.writing.Lock()
 			note, err := writeLock(s.lock, w.in.PolicyDigest, c.entry)
+			s.writing.Unlock()
 			if err != nil {
 				return nil, none, err
 			}

@@ -3,14 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"gopkg.in/yaml.v3"
+
+	"github.com/bricsen/bricsen/internal/doc"
 )
 
 // mcpSession starts the server over an in-memory connection and returns a
@@ -252,5 +257,82 @@ func TestTheMCPServerSaysWhatTheCallerMustDoInFull(t *testing.T) {
 	}
 	if b := some.Blocks[0]; b.Name != "pruvo-json" || b.Hazards != 1 || b.Trusted != "asserted" || b.Summary == "" {
 		t.Errorf("search: %+v", b)
+	}
+}
+
+// What a duty says to pass must be something resolve accepts. A condition
+// that two claims word differently is taken only claim by claim.
+func TestTheMCPServerNamesAnEnsureThatResolveAccepts(t *testing.T) {
+	var m doc.Manifest
+	m.Claims = []doc.Claim{
+		{ID: "one", Evidence: "proven", Conditions: []doc.Condition{{ID: "input", Text: "The input is UTF-8.", Enforced: "caller"}}},
+		{ID: "two", Evidence: "proven", Conditions: []doc.Condition{{ID: "input", Text: "The input is under 1 MiB.", Enforced: "caller"}}},
+		{ID: "three", Evidence: "proven", Conditions: []doc.Condition{{ID: "clock", Text: "The clock is set.", Enforced: "caller"}}},
+	}
+	relied := []string{"one", "two", "three"}
+	entry := func() map[string]any {
+		var on []any
+		for _, c := range relied {
+			on = append(on, map[string]any{"claim": c, "effective_level": "proven", "attestations": []any{}})
+		}
+		return map[string]any{"relied_on": on}
+	}
+	var ensure []string
+	for _, d := range dutiesOf(&m, relied, entry(), nil) {
+		i, j := strings.Index(d.How, "ensure: ["), strings.Index(d.How, "]")
+		if i < 0 || j < i {
+			t.Fatalf("duty %s does not say what to pass: %q", d.ID, d.How)
+		}
+		ensure = append(ensure, strings.Split(d.How[i+len("ensure: ["):j], ", ")...)
+	}
+	sort.Strings(ensure)
+	if got := strings.Join(ensure, " "); got != "clock one=input two=input" {
+		t.Fatalf("what the duties say to pass: %s", got)
+	}
+	e := entry()
+	var notes strings.Builder
+	if msg := takeOn(&m, e, nil, ensure, nil, nil, &notes); msg != "" {
+		t.Fatalf("resolve refuses what the duties said to pass: %s", msg)
+	}
+	// Through JSON, as choose passes an entry on.
+	raw, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plain map[string]any
+	if err := json.Unmarshal(raw, &plain); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range dutiesOf(&m, relied, plain, nil) {
+		if !d.Accepted {
+			t.Errorf("duty %s is still open: %+v", d.ID, d)
+		}
+	}
+}
+
+// Calls may overlap. Each entry written must still be there at the end.
+func TestTheMCPServerKeepsEveryEntryWhenCallsOverlap(t *testing.T) {
+	dir := t.TempDir()
+	s := &served{lock: filepath.Join(dir, "bricsen.lock")}
+	const n = 24
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			name := fmt.Sprintf("block-%02d", i)
+			e := lockEntry(name, "1.0.0", "serialization.json.parse")
+			e["selection"].(map[string]any)["request"].(map[string]any)["languages"] = []any{name}
+			s.writing.Lock()
+			_, err := writeLock(s.lock, policyA, e)
+			s.writing.Unlock()
+			if err != nil {
+				t.Error(err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if got := len(strings.Fields(lockedNames(t, s.lock))); got != n {
+		t.Errorf("%d of %d entries survived", got, n)
 	}
 }
