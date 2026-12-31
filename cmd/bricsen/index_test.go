@@ -69,7 +69,7 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 		m := &w.in.Index[i]
 		ref := m.Block.Name + "@" + m.Block.Version
 		for _, a := range m.Artifacts {
-			if o := gate.OriginOf(m, a, w.in.Provenance); !o.Shown || !strings.HasPrefix(o.Builder, m.Source.Repo+"/.github/workflows/") {
+			if o := gate.OriginOf(&w.in, m, a); !o.Shown || o.Described != gate.ByPublisher || !strings.HasPrefix(o.Builder, m.Source.Repo+"/.github/workflows/") {
 				t.Errorf("%s, %s artifact: %+v", ref, a.Type, o)
 			}
 		}
@@ -88,10 +88,11 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 		}
 	}
 	// A statement for one block says nothing about another.
-	one := []doc.Provenance{w.in.Provenance[0]}
+	one := w.in
+	one.Provenance = []doc.Provenance{w.in.Provenance[0]}
 	shown := 0
 	for i := range w.in.Index {
-		if gate.OriginOf(&w.in.Index[i], w.in.Index[i].Artifacts[0], one).Shown {
+		if gate.OriginOf(&one, &w.in.Index[i], w.in.Index[i].Artifacts[0]).Shown {
 			shown++
 		}
 	}

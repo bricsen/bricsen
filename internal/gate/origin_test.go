@@ -29,12 +29,17 @@ func by(identity, issuer string, files ...string) doc.Provenance {
 	return p
 }
 
+// originOf asks with signed statements alone and a policy that trusts nobody.
+func originOf(m *doc.IndexedManifest, a doc.Artifact, ps []doc.Provenance) Origin {
+	return OriginOf(&Input{Policy: &doc.Policy{}, Provenance: ps, Today: "2027-01-15"}, m, a)
+}
+
 // One statement by the publisher's release build covers the archive, the
 // claims file and the manifest.
 func TestOneStatementForARelease(t *testing.T) {
 	m, a := released()
-	o := OriginOf(m, a, []doc.Provenance{by(release, actions, archive, claims, manifest)})
-	if !o.Shown || o.Builder != release || o.Statement != "sha256:statement" || o.Why != "" {
+	o := originOf(m, a, []doc.Provenance{by(release, actions, archive, claims, manifest)})
+	if !o.Shown || o.Builder != release || o.Statement != "sha256:statement" || o.Why != "" || o.Described != ByPublisher || o.Curator != "" {
 		t.Errorf("origin = %+v", o)
 	}
 }
@@ -52,19 +57,19 @@ func TestWhatDoesNotShowAnOrigin(t *testing.T) {
 		ps   []doc.Provenance
 		want string
 	}{
-		"nothing":                                 {nil, "no build provenance covers this manifest"},
-		"another manifest":                        {[]doc.Provenance{by(release, actions, archive, "sha256:other")}, "no build provenance covers this manifest"},
+		"nothing":                                 {nil, "no signed statement by a build of"},
+		"another manifest":                        {[]doc.Provenance{by(release, actions, archive, "sha256:other")}, "signed neither by that build nor"},
 		"a build of a fork":                       {[]doc.Provenance{by(fork, actions, archive, manifest)}, "not a build of"},
 		"a repository with a longer name":         {[]doc.Provenance{by(longer, actions, archive, manifest)}, "not a build of"},
 		"the repository itself, no workflow":      {[]doc.Provenance{by(pruvo, actions, archive, manifest)}, "not a build of"},
 		"a person signing by hand":                {[]doc.Provenance{by("someone@example.com", "https://accounts.google.com", archive, manifest)}, "not a build of"},
 		"an issuer that is not a build":           {[]doc.Provenance{by(release, "https://accounts.example.com", archive, manifest)}, "not a build of"},
 		"the manifest without the archive":        {[]doc.Provenance{by(release, actions, claims, manifest)}, "not its artifact"},
-		"two statements, one file each":           {[]doc.Provenance{by(release, actions, manifest), by(release, actions, archive)}, "not its artifact"},
+		"two statements, one file each":           {[]doc.Provenance{by(release, actions, manifest), by(release, actions, archive)}, "signed neither by that build nor"},
 		"a certificate naming another repository": {[]doc.Provenance{named("https://github.com/someone-else/pruvo", built)}, "not a build of"},
 		"a certificate naming another commit":     {[]doc.Provenance{named(pruvo, strings.Repeat("0", 40))}, "not the commit it names"},
 	} {
-		o := OriginOf(m, a, tc.ps)
+		o := originOf(m, a, tc.ps)
 		if o.Shown || !strings.Contains(o.Why, tc.want) {
 			t.Errorf("%s: origin = %+v, want why with %q", name, o, tc.want)
 		}
@@ -77,7 +82,7 @@ func TestTheCertificateNamesTheSource(t *testing.T) {
 	m, a := released()
 	p := by("https://github.com/shared/workflows/.github/workflows/release.yml@refs/tags/v1", actions, archive, manifest)
 	p.Repo, p.Commit = "https://github.com/ThePolytheist/Pruvo.git", built
-	if o := OriginOf(m, a, []doc.Provenance{p}); !o.Shown {
+	if o := originOf(m, a, []doc.Provenance{p}); !o.Shown {
 		t.Errorf("origin = %+v", o)
 	}
 }
@@ -87,7 +92,7 @@ func TestTheCertificateNamesTheSource(t *testing.T) {
 func TestAGitArtifactNeedsNoCovering(t *testing.T) {
 	m, _ := released()
 	git := doc.Artifact{Type: "git", Repo: pruvo, Commit: built}
-	if o := OriginOf(m, git, []doc.Provenance{by(release, actions, manifest)}); !o.Shown {
+	if o := originOf(m, git, []doc.Provenance{by(release, actions, manifest)}); !o.Shown {
 		t.Errorf("origin = %+v", o)
 	}
 }
@@ -99,8 +104,98 @@ func TestAnyOneGoodStatementIsEnough(t *testing.T) {
 	bad.Source = "sha256:zzz"
 	good := by(release, actions, archive, manifest)
 	for _, ps := range [][]doc.Provenance{{bad, good}, {good, bad}} {
-		if o := OriginOf(m, a, ps); !o.Shown || o.Statement != good.Source {
+		if o := originOf(m, a, ps); !o.Shown || o.Statement != good.Source {
 			t.Errorf("origin = %+v", o)
+		}
+	}
+}
+
+// described is an attestation in which an attestor the policy trusts says,
+// as curator, that the manifest is its description of the artifact.
+func described(m *doc.IndexedManifest, a doc.Artifact, signer string) doc.Attestation {
+	var at doc.Attestation
+	at.Signer.Identity = signer
+	at.Subject = doc.Artifact{Digest: a.Digest}
+	at.Source = "sha256:description-by-" + signer
+	at.Predicate.ManifestDigest = m.Digest
+	at.Predicate.Role, at.Predicate.Basis = "curator", "recorded"
+	at.Predicate.Issued, at.Predicate.Expires = "2027-01-01", "2027-12-31"
+	return at
+}
+
+func trusting(ps []doc.Provenance, atts ...doc.Attestation) *Input {
+	p := &doc.Policy{Attestors: []doc.Attestor{
+		{ID: "registry", Identity: "registry@example.test", Levels: []string{"audited"}},
+		{ID: "another", Identity: "another@example.test", Levels: []string{"tested"}},
+	}}
+	return &Input{Policy: p, Provenance: ps, Attestations: atts, Today: "2027-01-15"}
+}
+
+// A project that publishes no manifest of its own can still be listed: its
+// build signs the files, and someone the project trusts signs the
+// description. The origin is then shown, and it says whose description it is.
+func TestFilesSignedByThePublisherAndDescribedBySomeoneElse(t *testing.T) {
+	m, a := released()
+	files := by(release, actions, archive)
+	o := OriginOf(trusting([]doc.Provenance{files}, described(m, a, "registry@example.test")), m, a)
+	if !o.Shown || o.Described != ByCurator || o.Curator != "registry" || o.Builder != release ||
+		o.Statement != files.Source || o.CuratorStatement != "sha256:description-by-registry@example.test" {
+		t.Errorf("origin = %+v", o)
+	}
+	// When the publisher's build signs the manifest too, the description is
+	// the publisher's, whoever else also stands behind it.
+	both := by(release, actions, archive, manifest)
+	o = OriginOf(trusting([]doc.Provenance{both}, described(m, a, "registry@example.test")), m, a)
+	if !o.Shown || o.Described != ByPublisher || o.Curator != "" {
+		t.Errorf("origin = %+v", o)
+	}
+	// Of two curators, the one named does not depend on the reading order.
+	one, two := described(m, a, "registry@example.test"), described(m, a, "another@example.test")
+	for _, atts := range [][]doc.Attestation{{one, two}, {two, one}} {
+		if o := OriginOf(trusting([]doc.Provenance{files}, atts...), m, a); o.Curator != "another" {
+			t.Errorf("curator = %q, want the id that sorts first", o.Curator)
+		}
+	}
+}
+
+func TestWhatADescriptionBySomeoneElseDoesNotShow(t *testing.T) {
+	m, a := released()
+	files := by(release, actions, archive)
+	good := described(m, a, "registry@example.test")
+	change := func(f func(*doc.Attestation)) doc.Attestation {
+		at := good
+		f(&at)
+		return at
+	}
+	fork := by("https://github.com/someone-else/pruvo/.github/workflows/release.yml@refs/heads/main", actions, archive)
+	otherCommit := by(release, actions, archive)
+	otherCommit.Repo, otherCommit.Commit = pruvo, strings.Repeat("0", 40)
+	git := doc.Artifact{Type: "git", Repo: pruvo, Commit: built}
+	gitDescribed := good
+	gitDescribed.Subject = git
+	for name, tc := range map[string]struct {
+		artifact doc.Artifact
+		ps       []doc.Provenance
+		atts     []doc.Attestation
+		want     string
+	}{
+		"a description and no signed files":       {a, nil, []doc.Attestation{good}, "no signed statement by a build of"},
+		"signed files and no description":         {a, []doc.Provenance{files}, nil, "signed neither by that build nor"},
+		"files signed by a build of a fork":       {a, []doc.Provenance{fork}, []doc.Attestation{good}, "not a build of"},
+		"files signed from another commit":        {a, []doc.Provenance{otherCommit}, []doc.Attestation{good}, "not the commit the manifest names"},
+		"other files signed":                      {a, []doc.Provenance{by(release, actions, claims)}, []doc.Attestation{good}, "no signed statement by a build of"},
+		"a description by a stranger":             {a, []doc.Provenance{files}, []doc.Attestation{described(m, a, "stranger@example.test")}, "signed neither"},
+		"a re-runner, who describes nothing":      {a, []doc.Provenance{files}, []doc.Attestation{change(func(x *doc.Attestation) { x.Predicate.Role = "re-runner" })}, "signed neither"},
+		"a description of another manifest":       {a, []doc.Provenance{files}, []doc.Attestation{change(func(x *doc.Attestation) { x.Predicate.ManifestDigest = "sha256:other" })}, "signed neither"},
+		"a description of other files":            {a, []doc.Provenance{files}, []doc.Attestation{change(func(x *doc.Attestation) { x.Subject.Digest = "sha256:other" })}, "signed neither"},
+		"a description that has expired":          {a, []doc.Provenance{files}, []doc.Attestation{change(func(x *doc.Attestation) { x.Predicate.Expires = "2027-01-10" })}, "signed neither"},
+		"a description not yet issued":            {a, []doc.Provenance{files}, []doc.Attestation{change(func(x *doc.Attestation) { x.Predicate.Issued = "2027-02-01" })}, "signed neither"},
+		"a git commit, which nobody signed":       {git, []doc.Provenance{files}, []doc.Attestation{gitDescribed}, "its artifact is a git commit"},
+		"a git commit with nothing signed at all": {git, nil, []doc.Attestation{gitDescribed}, "its artifact is a git commit"},
+	} {
+		o := OriginOf(trusting(tc.ps, tc.atts...), m, tc.artifact)
+		if o.Shown || !strings.Contains(o.Why, tc.want) {
+			t.Errorf("%s: origin = %+v, want why with %q", name, o, tc.want)
 		}
 	}
 }

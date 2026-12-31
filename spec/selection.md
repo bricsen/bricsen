@@ -70,17 +70,27 @@ capabilities, languages, targets and kind fit the request, as above.
 - Each claim's effective level, exactly as `bricsen verify` works it out: the highest level a
   trusted attestor confirms for this artifact and manifest on the date, never above what the
   publisher states, and `asserted` if a trusted attestor disputes the claim.
-- *Trusted level*: the best effective level among the block's claims.
-- *First-hand level*: the same, counting only attestors who did the work themselves.
-- *Stated level*: the best level the publisher states for any claim.
+- Which claims count for a capability: those that are about it and about the whole of it. A claim
+  is about the capabilities it lists in `capabilities`, or about all the block has when it lists
+  none. A claim with `extent: part` holds for one part only, such as one function or one
+  processor, and counts for no capability.
+- For each capability, three levels from the claims that count for it: the best effective level
+  (*trusted*), the best counting only attestors who did the work themselves (*first-hand*), and
+  the best the publisher states (*stated*). Each is `asserted` when no claim counts.
+- *Trusted level*, *first-hand level* and *stated level* of the block: the lowest of those over
+  the capabilities of the request. A block is as good for a request as for the capability it
+  covers least well.
+- *Part level*: the best effective level among claims with `extent: part` that are about a
+  capability of the request.
 - The block *meets the policy* when no trusted attestor disputes any of its claims and, for every
-  `require` rule that matches one of its capabilities, its trusted level (or first-hand level,
-  if the rule asks for first-hand) reaches the rule's minimum.
+  `require` rule and every capability of the block the rule matches, the capability's trusted
+  level (or first-hand level, if the rule asks for first-hand) reaches the rule's minimum.
 
 **Step 4. Apply the trust level.**
 
 - `trusted-only`: leave out every block that does not meet the policy, and every block whose
-  trusted level is `asserted`. Nobody the project trusts stands behind those.
+  trusted level is `asserted`. Nobody the project trusts stands behind the whole of what was
+  asked of those.
 - `trusted-preferred` and `open`: keep them. They are ordered after every block that meets the
   policy, so one is chosen only when nothing better exists. Under `trusted-preferred` that
   choice comes with a warning.
@@ -94,12 +104,13 @@ differ decides.
 3. The higher trusted level comes first, in the order proven, audited, fuzzed, tested, asserted.
 4. The higher first-hand level comes first.
 5. The higher stated level comes first.
-6. `released` comes before `pre-release`.
-7. The block with fewer capabilities beyond the request comes first.
-8. The name that sorts first as bytes comes first.
-9. The newer version comes first (below).
+6. The higher part level comes first.
+7. `released` comes before `pre-release`.
+8. The block with fewer capabilities beyond the request comes first.
+9. The name that sorts first as bytes comes first.
+10. The newer version comes first (below).
 
-Lines 8 and 9 cannot tie, because a name and version identify one block. So the order is total,
+Lines 9 and 10 cannot tie, because a name and version identify one block. So the order is total,
 and **the first block in it is the choice.**
 
 ### Which version is newer
@@ -134,9 +145,12 @@ These are judgment calls. They can change while the format is `v0`.
   third party confirmed.
 - **Version is last.** An older version that is attested beats a newer one that is not. A
   project gets the newest version only among versions that are otherwise equal.
-- **A block's level is its best claim**, as in `bricsen verify`. One strong claim on a narrow
-  property can lift a block. Scoring only the claims that bear on the requested capability
-  would be better, and needs claims to say which capability they are about.
+- **A block's level comes from claims about the whole of a capability.** A proof of one function
+  does not make a library proven, so a claim about a part never sets the level. It still breaks
+  a tie between blocks that are otherwise equal on evidence, below everything a claim about the
+  whole decides.
+- **The weakest capability asked for decides.** A request for two capabilities is one need. A
+  block that is proven for one and untested for the other is untested for that need.
 
 ## The record in the lockfile
 
@@ -153,10 +167,12 @@ selection:
 
 The policy's digest is already in the lockfile, so the record holds all four inputs.
 
-The entry relies on the claims that earned the block its place: those at its best trusted level
-and those at its best first-hand level, which can be different claims. When no trusted attestor
-backs any claim, it relies on those at the publisher's best stated level. An entry written this
-way meets, in `bricsen verify`, every rule the block met when it was chosen.
+The entry relies on the claims that earned the block its place. For each capability of the
+request, and each capability of the block that a `require` rule matches, those are the claims
+that count for it at its trusted level and at its first-hand level, which can be different
+claims. When no trusted attestor backs any claim that counts for a capability, it relies on
+those at the publisher's stated level for it. An entry written this way meets, in
+`bricsen verify`, every rule the block met when it was chosen.
 
 ### Overrides
 

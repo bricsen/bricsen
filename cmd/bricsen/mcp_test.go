@@ -345,7 +345,7 @@ func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
 	}
 	req := doc.Request{Capabilities: []string{"serialization.json.parse"}}
 	without := choose(w, req, accepting{}, &notes)
-	if without.err != "" || without.origin.Shown || !strings.Contains(notes.String(), "origin not shown: no build provenance covers this manifest") {
+	if without.err != "" || without.origin.Shown || !strings.Contains(notes.String(), "origin not shown: no signed statement by a build of ") {
 		t.Fatalf("without provenance: %+v %s\n%s", without.origin, without.err, notes.String())
 	}
 

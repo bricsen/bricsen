@@ -501,3 +501,112 @@ func TestEntryNamesOnlyTheAttestationsThatStillCount(t *testing.T) {
 		t.Errorf("backing = %v, want only %s", got, stands.Source)
 	}
 }
+
+// claimWord is a trusted attestor's confirmation of one named claim.
+func claimWord(m doc.IndexedManifest, claim, level string) doc.Attestation {
+	a := word(m, "curator", "confirmed", level, "first-hand", "")
+	a.Source += "-" + claim
+	a.Predicate.Claims[0].ID = claim
+	return a
+}
+
+// A proof of one part of what a block does never makes the block proven.
+// The block ranks by what is shown for the whole of the capability asked
+// for, and the proof of the part only breaks a tie.
+func TestAProofOfAPartDoesNotSetTheBlocksLevel(t *testing.T) {
+	// partly: fuzzed as a whole, with one function proven.
+	// wholly: audited as a whole.
+	// plain:  fuzzed as a whole, and nothing more.
+	partly := block("partly", "1.0.0", "released", "fuzzed", parse)
+	partly.Claims = append(partly.Claims, doc.Claim{ID: "one-function", Evidence: "proven", Extent: "part"})
+	wholly := block("wholly", "1.0.0", "released", "audited", parse)
+	plain := block("plain", "1.0.0", "released", "fuzzed", parse)
+	in := fixture("trusted-only")
+	in.Index = []doc.IndexedManifest{plain, partly, wholly}
+	in.Attestations = []doc.Attestation{
+		claimWord(partly, "main", "fuzzed"), claimWord(partly, "one-function", "proven"),
+		claimWord(wholly, "main", "audited"), claimWord(plain, "main", "fuzzed"),
+	}
+	res := Select(in, doc.Request{Capabilities: []string{parse}})
+	ranked, excluded := refs(res)
+	if got := strings.Join(ranked, " "); got != "wholly@1.0.0 partly@1.0.0 plain@1.0.0" || len(excluded) != 0 {
+		t.Fatalf("ranked %v, excluded %v", ranked, excluded)
+	}
+	p := &res.Ranked[1]
+	if p.Trusted != "fuzzed" || p.Stated != "fuzzed" || p.Part != "proven" {
+		t.Errorf("partly: trusted %s, stated %s, part %s", p.Trusted, p.Stated, p.Part)
+	}
+	// The entry relies on the claim that earned the place, not on the proof of a part.
+	entry := Entry(in, p, doc.Request{Capabilities: []string{parse}}, "sha256:snapshot")
+	if relied := entry["relied_on"].([]any); len(relied) != 1 || relied[0].(map[string]any)["claim"] != "main" {
+		t.Errorf("relied on %v", relied)
+	}
+
+	// Were the proof all the block had, nobody trusted would back the whole
+	// of what was asked, and a project that takes only what it trusts would
+	// not take the block.
+	partly.Claims[0].Evidence = "asserted"
+	in.Index = []doc.IndexedManifest{partly}
+	in.Attestations = []doc.Attestation{claimWord(partly, "one-function", "proven")}
+	res = Select(in, doc.Request{Capabilities: []string{parse}})
+	if len(res.Ranked) != 0 || len(res.Excluded) != 1 || !strings.Contains(res.Excluded[0].Why, "the whole of") {
+		t.Errorf("only a part proven: ranked %d, excluded %+v", len(res.Ranked), res.Excluded)
+	}
+}
+
+// A claim that names its capabilities counts for those alone, and a block
+// is as good for a request as for the capability it covers least well.
+func TestABlockIsRankedByTheCapabilityAskedFor(t *testing.T) {
+	two := block("two", "1.0.0", "released", "proven", parse, ijson)
+	two.Claims[0].Capabilities = []string{ijson}
+	two.Claims = append(two.Claims, doc.Claim{ID: "parses", Evidence: "tested", Capabilities: []string{parse}})
+	in := fixture("open")
+	in.Policy.Require = nil
+	in.Index = []doc.IndexedManifest{two}
+	in.Attestations = []doc.Attestation{claimWord(two, "main", "proven"), claimWord(two, "parses", "tested")}
+	for name, tc := range map[string]struct {
+		capabilities []string
+		want         string
+		relied       string
+	}{
+		"the capability its proof is about": {[]string{ijson}, "proven", "main"},
+		"the other capability":              {[]string{parse}, "tested", "parses"},
+		"both":                              {[]string{parse, ijson}, "tested", "main parses"},
+	} {
+		req := doc.Request{Capabilities: tc.capabilities}
+		res := Select(in, req)
+		c := res.Chosen()
+		if c == nil || c.Trusted != tc.want || c.Stated != tc.want {
+			t.Fatalf("%s: %+v", name, c)
+		}
+		var relied []string
+		for _, r := range Entry(in, c, req, "sha256:snapshot")["relied_on"].([]any) {
+			relied = append(relied, r.(map[string]any)["claim"].(string))
+		}
+		if got := strings.Join(relied, " "); got != tc.relied {
+			t.Errorf("%s: relied on %q, want %q", name, got, tc.relied)
+		}
+	}
+
+	// A rule names a capability, and only a claim about the whole of that
+	// capability can meet it. The entry relies on what met the rule, so
+	// verify finds the same.
+	in.Policy.Require = append(in.Policy.Require, struct {
+		Capability  string `json:"capability"`
+		MinEvidence string `json:"min_evidence"`
+		Basis       string `json:"basis"`
+	}{parse, "fuzzed", ""})
+	again := Select(in, doc.Request{Capabilities: []string{ijson}})
+	c := again.Chosen()
+	if c == nil || c.Meets || !strings.Contains(c.Why, "back tested for the whole of "+parse) {
+		t.Errorf("a rule on the weaker capability: %+v", c)
+	}
+	in.Policy.Require[0].MinEvidence = "tested"
+	req := doc.Request{Capabilities: []string{ijson}}
+	again = Select(in, req)
+	c = again.Chosen()
+	entry := Entry(in, c, req, "sha256:snapshot")
+	if relied := entry["relied_on"].([]any); !c.Meets || len(relied) != 2 {
+		t.Errorf("meets %v, relied on %v", c.Meets, relied)
+	}
+}

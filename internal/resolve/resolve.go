@@ -56,10 +56,15 @@ type Candidate struct {
 	Why string
 	// Preferred is the block's place in the policy's prefer list, or -1.
 	Preferred int
-	// Trusted and FirstHand are the best levels a trusted attestor backs.
+	// Trusted and FirstHand are the levels a trusted attestor backs for what
+	// was asked: for each capability of the request, the best level among
+	// the claims about the whole of it, and of those the lowest.
 	Trusted, FirstHand string
-	// Stated is the best level the publisher states.
+	// Stated is the same from the levels the publisher states.
 	Stated string
+	// Part is the best level a trusted attestor backs among the claims
+	// that are about one part only of a capability asked for.
+	Part string
 	// Extra counts the capabilities the block has beyond the request.
 	Extra int
 	// Levels holds each claim's effective level, and FirstHandLevels the
@@ -172,42 +177,64 @@ func Select(in *gate.Input, req doc.Request) Result {
 
 		// Step 3: what the block's claims are worth to this project.
 		disputed := ""
-		for _, claim := range m.Claims {
+		c.Part = "asserted"
+		for j := range m.Claims {
+			claim := &m.Claims[j]
 			l := gate.EffectiveLevel(in, m, c.Artifact, claim.ID, claim.Evidence)
 			c.Levels[claim.ID] = l.Any
 			c.FirstHandLevels[claim.ID] = l.FirstHand
 			if l.Disputed != "" && disputed == "" {
 				disputed = fmt.Sprintf("attestor %q disputes its claim %q", l.Disputed, claim.ID)
 			}
-			if rank[l.Any] > rank[c.Trusted] {
-				c.Trusted = l.Any
+			if !claim.Whole() && rank[l.Any] > rank[c.Part] {
+				for _, capability := range req.Capabilities {
+					if claim.About(capability) {
+						c.Part = l.Any
+					}
+				}
 			}
-			if rank[l.FirstHand] > rank[c.FirstHand] {
-				c.FirstHand = l.FirstHand
+		}
+		// A block is as good for a request as for the capability it covers
+		// least well, and only a claim about the whole of a capability says
+		// how well that is.
+		c.Trusted, c.FirstHand, c.Stated = "", "", ""
+		for _, capability := range req.Capabilities {
+			t, f, s := c.For(capability)
+			if c.Trusted == "" || rank[t] < rank[c.Trusted] {
+				c.Trusted = t
 			}
-			if rank[claim.Evidence] > rank[c.Stated] {
-				c.Stated = claim.Evidence
+			if c.FirstHand == "" || rank[f] < rank[c.FirstHand] {
+				c.FirstHand = f
 			}
+			if c.Stated == "" || rank[s] < rank[c.Stated] {
+				c.Stated = s
+			}
+		}
+		if len(req.Capabilities) == 0 {
+			c.Trusted, c.FirstHand, c.Stated = "asserted", "asserted", "asserted"
 		}
 		c.Meets, c.Why = true, ""
 		switch {
 		case disputed != "":
 			c.Meets, c.Why = false, disputed
 		default:
+		rules:
 			for _, rule := range in.Policy.Require {
-				applies := false
 				for _, capability := range b.Capabilities {
-					applies = applies || matches(rule.Capability, capability)
-				}
-				have, how := c.Trusted, ""
-				if rule.Basis == "first-hand" {
-					have, how = c.FirstHand, " first-hand"
-				}
-				if applies && rank[have] < rank[rule.MinEvidence] {
-					c.Meets = false
-					c.Why = fmt.Sprintf("the policy requires %s%s evidence for %s, and trusted attestors back %s",
-						rule.MinEvidence, how, rule.Capability, have)
-					break
+					if !matches(rule.Capability, capability) {
+						continue
+					}
+					have, first, _ := c.For(capability)
+					how := ""
+					if rule.Basis == "first-hand" {
+						have, how = first, " first-hand"
+					}
+					if rank[have] < rank[rule.MinEvidence] {
+						c.Meets = false
+						c.Why = fmt.Sprintf("the policy requires %s%s evidence for %s, and trusted attestors back %s for the whole of %s",
+							rule.MinEvidence, how, rule.Capability, have, capability)
+						break rules
+					}
 				}
 			}
 		}
@@ -215,7 +242,7 @@ func Select(in *gate.Input, req doc.Request) Result {
 		// and a trusted attestor backs at least one of its claims.
 		if in.Policy.Trust == "trusted-only" {
 			if c.Meets && c.Trusted == "asserted" {
-				c.Meets, c.Why = false, "no trusted attestor backs any of its claims"
+				c.Meets, c.Why = false, "no trusted attestor backs a claim about the whole of what was asked"
 			}
 			if !c.Meets {
 				res.Excluded = append(res.Excluded, Excluded{ref, c.Why})
@@ -245,6 +272,9 @@ func Select(in *gate.Input, req doc.Request) Result {
 		}
 		if a.Stated != b.Stated {
 			return rank[a.Stated] > rank[b.Stated]
+		}
+		if a.Part != b.Part {
+			return rank[a.Part] > rank[b.Part]
 		}
 		if am, bm := a.Block.Block.Maturity == "released", b.Block.Block.Maturity == "released"; am != bm {
 			return am
@@ -406,26 +436,69 @@ func comparePre(a, b []string) int {
 	return 0
 }
 
+// For gives what the block is worth for one capability: the best level a
+// trusted attestor backs among the claims about the whole of it, the same
+// from first-hand work alone, and the best level the publisher states.
+func (c *Candidate) For(capability string) (trusted, firstHand, stated string) {
+	trusted, firstHand, stated = "asserted", "asserted", "asserted"
+	for i := range c.Block.Claims {
+		claim := &c.Block.Claims[i]
+		if !claim.Whole() || !claim.About(capability) {
+			continue
+		}
+		if l := c.Levels[claim.ID]; rank[l] > rank[trusted] {
+			trusted = l
+		}
+		if l := c.FirstHandLevels[claim.ID]; rank[l] > rank[firstHand] {
+			firstHand = l
+		}
+		if rank[claim.Evidence] > rank[stated] {
+			stated = claim.Evidence
+		}
+	}
+	return trusted, firstHand, stated
+}
+
 // Entry builds the lockfile entry for a candidate. It relies on the claims
-// that earned the block its place: those at its best trusted level and those
-// at its best first-hand level, which can be different claims, or, when no
-// trusted attestor backs any, those at the publisher's best stated level.
-// Relying on both is what lets verify find again every level the policy was
+// that earned the block its place. For each capability asked for, and each
+// capability of the block that a policy rule names, those are the claims
+// about the whole of it at its best trusted level and at its best
+// first-hand level, which can be different claims, or, when no trusted
+// attestor backs any, those at the publisher's best stated level. Relying
+// on all of them is what lets verify find again every level the policy was
 // checked against.
 func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[string]any {
 	m := c.Block
+	counted := append([]string(nil), req.Capabilities...)
+	for _, capability := range m.Block.Capabilities {
+		for _, rule := range in.Policy.Require {
+			if matches(rule.Capability, capability) {
+				counted = append(counted, capability)
+				break
+			}
+		}
+	}
+	earned := map[string]bool{}
+	for _, capability := range counted {
+		trusted, firstHand, stated := c.For(capability)
+		for i := range m.Claims {
+			claim := &m.Claims[i]
+			if !claim.Whole() || !claim.About(capability) {
+				continue
+			}
+			if trusted == "asserted" {
+				earned[claim.ID] = earned[claim.ID] || claim.Evidence == stated
+				continue
+			}
+			earned[claim.ID] = earned[claim.ID] || c.Levels[claim.ID] == trusted ||
+				(firstHand != "asserted" && c.FirstHandLevels[claim.ID] == firstHand)
+		}
+	}
 	var relied []any
 	for _, claim := range m.Claims {
-		level := c.Levels[claim.ID]
-		best := level == c.Trusted ||
-			(c.FirstHand != "asserted" && c.FirstHandLevels[claim.ID] == c.FirstHand)
-		if c.Trusted != "asserted" && !best {
-			continue
+		if earned[claim.ID] {
+			relied = append(relied, Relied(in, c, claim.ID))
 		}
-		if c.Trusted == "asserted" && claim.Evidence != c.Stated {
-			continue
-		}
-		relied = append(relied, Relied(in, c, claim.ID))
 	}
 	return map[string]any{
 		"name":            m.Block.Name,

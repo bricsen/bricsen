@@ -356,6 +356,23 @@
           "description": "The publisher's stated level. It counts for a project only once an attestor that project trusts backs it.",
           "$ref": "#/$defs/evidence"
         },
+        "capabilities": {
+          "description": "Which of the block's capabilities the claim is about. Left out: all of them. A block's level for a capability counts only the claims about it.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+          }
+        },
+        "extent": {
+          "description": "whole: the claim holds for everything the block does under those capabilities. part: it holds for one part only, such as some functions, some algorithms or some processors, which the statement names. A claim about a part is shown and never sets the block's level. Left out: whole.",
+          "enum": [
+            "whole",
+            "part"
+          ]
+        },
         "proof": {
           "oneOf": [
             {
@@ -491,6 +508,67 @@
               "items": {
                 "type": "string",
                 "format": "uri"
+              },
+              "description": "Links to audit reports. Use audits instead, which also says what each audit covered."
+            },
+            "audits": {
+              "description": "The audits the claim rests on, each with what it covered. An audit says nothing about a version it did not look at, so a reader must be able to compare.",
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "report",
+                  "by",
+                  "covers"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "report": {
+                    "description": "Where the report can be read.",
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "by": {
+                    "description": "Who did the audit.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "from": {
+                    "description": "The day the work began.",
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "to": {
+                    "description": "The day the work ended, or the day of the report.",
+                    "type": "string",
+                    "format": "date"
+                  },
+                  "covers": {
+                    "description": "What was audited: the version, the commit, or both, as the report names them. When neither is this block's own, the audit is of other code than the block's.",
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": false,
+                    "properties": {
+                      "version": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "commit": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{40}$"
+                      }
+                    }
+                  },
+                  "scope": {
+                    "description": "What the audit looked at and what it left out, in a sentence.",
+                    "type": "string"
+                  },
+                  "findings": {
+                    "description": "What it found, in a sentence, and whether the findings were fixed in this block's version.",
+                    "type": "string"
+                  }
+                }
               }
             },
             "spec_review": {
