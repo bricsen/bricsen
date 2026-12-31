@@ -10,9 +10,11 @@ name: Re-run proofs and attest
 # small result file.
 #
 # The "statement" and "sign" jobs never run anything from a manifest or an
-# archive. They read the result as data and write the attestation it
-# supports. "statement" writes it unsigned, on every run. "sign" signs it
-# with Sigstore, and is the only job with a signing identity.
+# archive. They go on only when GitHub records that the block's own "rerun"
+# job succeeded, read the result as data, and write the attestation, which
+# follows from the index alone. "statement" writes it unsigned, on every
+# run. "sign" signs it with Sigstore, and is the only job with a signing
+# identity.
 #
 # A signature goes into a public log, names this workflow, and cannot be
 # removed. So "sign" runs only when someone starts the workflow by hand on
@@ -30,6 +32,7 @@ on:
       - "index/**"
       - "scripts/rerun.py"
       - "scripts/rerun_statement.py"
+      - "scripts/rerun_job.py"
       - "scripts/rerun_statement.requirements.txt"
       - ".github/workflows/attest.yml"
 
@@ -105,12 +108,13 @@ jobs:
     name: Statement for ${{ matrix.block }}
     needs: [list, rerun]
     # Also when another block's re-run failed: each block stands by itself.
-    # A block whose own re-run failed gets no statement, because its result
-    # is refused below.
+    # A block whose own re-run failed gets no statement: the first step
+    # after setup asks GitHub how that job ended.
     if: ${{ !cancelled() && needs.list.result == 'success' && needs.list.outputs.blocks != '[]' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read # to ask how this block's re-run job ended
     strategy:
       fail-fast: false
       matrix:
@@ -131,6 +135,16 @@ jobs:
         with:
           python-version: "3.13"
       - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
+      - name: Go on only if this block's own re-run passed
+        # GitHub's record of the job decides, not a file: a job that runs
+        # one publisher's commands could leave a result under another
+        # block's name, and cannot change how another job ended.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # Two commands, so that a refusal ends the step.
+        run: |
+          job=$(python scripts/rerun_job.py "$BLOCK")
+          echo "RERUN_JOB=$job" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: result-${{ matrix.block }}
@@ -143,7 +157,7 @@ jobs:
           python scripts/rerun_statement.py "$RUNNER_TEMP/result/result.json" "$BLOCK" > "$RUNNER_TEMP/args"
           go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
           xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
-            -evidence "ci-run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -evidence "ci-run=$RERUN_JOB" \
             > "$RUNNER_TEMP/statement.json"
           cat "$RUNNER_TEMP/statement.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -164,6 +178,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read # to ask how this block's re-run job ended
       id-token: write # the identity Sigstore turns into a signing certificate
     strategy:
       fail-fast: false
@@ -185,6 +200,16 @@ jobs:
         with:
           python-version: "3.13"
       - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
+      - name: Go on only if this block's own re-run passed
+        # GitHub's record of the job decides, not a file: a job that runs
+        # one publisher's commands could leave a result under another
+        # block's name, and cannot change how another job ended.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # Two commands, so that a refusal ends the step.
+        run: |
+          job=$(python scripts/rerun_job.py "$BLOCK")
+          echo "RERUN_JOB=$job" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: result-${{ matrix.block }}
@@ -197,7 +222,7 @@ jobs:
           go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
           mkdir "$RUNNER_TEMP/signed"
           xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
-            -evidence "ci-run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            -evidence "ci-run=$RERUN_JOB" \
             -expires "$(date -u -d '+1 year' +%F)" \
             -sign -out "$RUNNER_TEMP/signed/${BLOCK%@*}-${BLOCK#*@}.re-runner.sigstore.json"
       - name: Keep the signed attestation

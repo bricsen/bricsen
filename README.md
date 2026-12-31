@@ -249,8 +249,11 @@ Those steps are commands the publisher wrote, so run them only where they can
 do no harm. The workflow `.github/workflows/attest.yml` runs them in a job
 that holds no secrets, can only read this repository and has no signing
 identity. Two other jobs, which run nothing from a manifest or an archive,
-read the result as data and write the attestation it supports with
-`bricsen attest`. One writes it unsigned on every run. The other signs it
+write the attestation with `bricsen attest`. They go on for a block only when
+GitHub records that the block's own re-run job succeeded, because a job that
+runs one publisher's commands cannot change how another job ended, and they
+read the result as data that must agree with the index. One writes the
+attestation unsigned on every run. The other signs it
 with Sigstore, and runs only when someone starts the workflow by hand on
 `main` and asks for a signature, because a signature's log entry is public
 and permanent. The signed bundle is kept with the run. Nothing is written

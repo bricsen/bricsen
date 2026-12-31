@@ -6,9 +6,14 @@
 Prints one argument per line. The result file comes from a job that ran a
 publisher's commands, so nothing in it is trusted: every value used must have
 the exact form expected, the result must be about the manifest in this index,
-byte for byte, it must be about the block asked for, and the claims it calls
-reproduced must be exactly the claims that manifest marks proven. Nothing
-from it is run.
+byte for byte, it must be about the block asked for and the archive that
+manifest pins, and the claims it calls reproduced must be exactly the claims
+that manifest marks proven. So an accepted result adds nothing the index does
+not already say, and what is printed follows from the index alone. Nothing
+from the result is run.
+
+The result is not what shows that the proofs passed: scripts/rerun_job.py
+asks GitHub whether the block's own re-run job succeeded.
 """
 import hashlib
 import json
@@ -50,9 +55,11 @@ def main():
     here = "sha256:" + hashlib.sha256(held).hexdigest()
     if r.get("manifest_digest") != here:
         fail(f"the result is about manifest {r.get('manifest_digest')}, and the index holds {here}")
-    artifact = (r.get("artifact") or {}).get("digest")
-    if not isinstance(artifact, str) or not DIGEST.fullmatch(artifact):
-        fail("the result names no artifact digest")
+    m = yaml.safe_load(held)
+    archives = [a.get("digest") for a in m.get("artifacts", []) if a.get("type") == "archive"]
+    artifact = (r.get("artifact") or {}).get("digest") if isinstance(r.get("artifact"), dict) else None
+    if not isinstance(artifact, str) or not DIGEST.fullmatch(artifact) or archives != [artifact]:
+        fail(f"the result is about archive {artifact!r}, and the manifest pins {archives}")
     reproduced, missed = r.get("reproduced"), r.get("not_reproduced")
     if not isinstance(reproduced, list) or not reproduced or missed != []:
         fail("the result does not say that every proven claim was reproduced")
@@ -61,7 +68,7 @@ def main():
             fail(f"{claim!r} is not a claim id")
     # A re-run confirms the claims the manifest marks proven, all of them and
     # no other: a result cannot add a claim that no proof was run for.
-    proven = sorted(c["id"] for c in yaml.safe_load(held).get("claims", []) if c.get("evidence") == "proven")
+    proven = sorted(c["id"] for c in m.get("claims", []) if c.get("evidence") == "proven")
     if len(set(reproduced)) != len(reproduced) or sorted(reproduced) != proven:
         fail(f"the result calls {sorted(reproduced)} reproduced, and the manifest's proven claims are {proven}")
 

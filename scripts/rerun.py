@@ -100,12 +100,35 @@ def stop(proc, patience=30):
     proc.wait()
     until = time.monotonic() + patience
     while time.monotonic() < until:
-        try:
-            os.killpg(proc.pid, 0)  # raises once no process is left in the group
-        except ProcessLookupError:
+        if not running(proc.pid):
             return
         time.sleep(0.1)
     fail("processes started by the steps did not end after being killed")
+
+
+def running(group):
+    """Whether any process in the group can still run.
+
+    A killed process that nothing has collected yet stays listed, and does no
+    more work, so it does not count.
+    """
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        entries = [e for e in os.listdir("/proc") if e.isdigit()]
+    except OSError:
+        return True  # no /proc to look closer in
+    for entry in entries:
+        try:
+            # After the name, which may hold anything: state, parent, group.
+            state, _, pgrp = Path("/proc", entry, "stat").read_text().rsplit(")", 1)[1].split()[:3]
+        except (OSError, ValueError, IndexError):
+            continue
+        if pgrp == str(group) and state not in "ZX":
+            return True
+    return False
 
 
 def main():
