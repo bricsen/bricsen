@@ -43,7 +43,7 @@ conditions and what it still rests on.
 
 | Path | Contents |
 |---|---|
-| `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms and "still trusted" terms |
+| `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
 | `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
