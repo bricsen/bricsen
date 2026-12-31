@@ -1,0 +1,95 @@
+# Releases this project as a Bricsen block when a version tag is pushed.
+#
+# It builds the release archive, fills in bricsen/block.yaml with the commit
+# and the archive's digest, signs one build provenance statement for both
+# files, and attaches them to the release with the signature bundle.
+#
+# The signature goes through Sigstore's public services. Its log entry names
+# this repository and cannot be removed.
+name: Bricsen release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+env:
+  # The block's name, as bricsen/block.yaml has it.
+  BLOCK: NAME
+  # The commit of github.com/bricsen/bricsen to build the checker from.
+  BRICSEN_COMMIT: FORTY-CHARACTER-COMMIT
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      id-token: write # the signing identity
+      attestations: write # keep the statement with GitHub too
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Build the checker
+        run: go install "github.com/bricsen/bricsen/cmd/bricsen@${BRICSEN_COMMIT}"
+
+      - name: Build the archive
+        id: archive
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          name="${BLOCK}-${version}"
+          mkdir dist
+          git archive --format=tar.gz --prefix="${name}/" -o "dist/${name}.tar.gz" "${GITHUB_SHA}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          echo "name=${name}" >> "${GITHUB_OUTPUT}"
+
+      - name: Fill in the manifest and check it
+        env:
+          VERSION: ${{ steps.archive.outputs.version }}
+          NAME: ${{ steps.archive.outputs.name }}
+        run: |
+          set -euo pipefail
+          digest="sha256:$(sha256sum "dist/${NAME}.tar.gz" | cut -d' ' -f1)"
+          zeros40="$(printf '0%.0s' $(seq 40))"
+          zeros64="$(printf '0%.0s' $(seq 64))"
+          # The one placeholder digest is the archive's. Any other artifact's
+          # digest must be in the manifest before this step.
+          left="$(grep -o "sha256:${zeros64}" bricsen/block.yaml | wc -l || true)"
+          if [ "${left}" -ne 1 ]; then
+            echo "expected one placeholder digest, for the archive, and found ${left}" >&2
+            exit 1
+          fi
+          sed -e "s/sha256:${zeros64}/${digest}/g" -e "s/${zeros40}/${GITHUB_SHA}/g" \
+            bricsen/block.yaml > dist/block.yaml
+          # The manifest must pin this archive, at the address this release
+          # will serve it from.
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}.tar.gz"
+          bricsen check -release -commit "${GITHUB_SHA}" -version "${VERSION}" \
+            -file "dist/${NAME}.tar.gz=${url}" dist/block.yaml
+
+      - name: Sign the archive and the manifest together
+        id: sign
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/${{ steps.archive.outputs.name }}.tar.gz
+            dist/block.yaml
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.archive.outputs.name }}
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          cp "${BUNDLE}" "dist/${NAME}.sigstore.json"
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
+            "dist/${NAME}.tar.gz" dist/block.yaml "dist/${NAME}.sigstore.json"

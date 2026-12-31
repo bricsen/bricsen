@@ -28,6 +28,7 @@ Usage:
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen mcp [flags]        serve search, describe and resolve to an agent, as an MCP server on stdin and stdout
   bricsen index push [flags] publish the index to a registry
+  bricsen check FILE...      check block.yaml files one at a time, as their publisher has them before a release
   bricsen digest FILE...     print the sha256 digest the formats use for a file
 
 Run a command with -h for its flags.
@@ -102,6 +103,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return attestCmd(args[1:], stdout, stderr)
 	case "index":
 		return indexCmd(args[1:], stdout, stderr)
+	case "check":
+		return checkCmd(args[1:], stdout, stderr)
 	case "mcp":
 		return mcpCmd(args[1:], os.Stdin, keepOpen{stdout}, stderr)
 	case "digest":

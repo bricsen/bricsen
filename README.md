@@ -74,6 +74,7 @@ project that trusts that attestor.
 | `internal/registry/` | Packs the index into one registry artifact, pushes it and fetches it back |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 | `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
+| `skills/publish-block/` | A skill for a coding agent that sets up a repository to publish itself as a block |
 | `action.yml` | A GitHub Action that runs `bricsen verify` in a project's own workflow |
 
 ## The gate
@@ -419,6 +420,38 @@ Only the statement's subjects and its certificate are read, never its
 predicate. The build is taken to belong to a repository when the certificate
 names that repository as the source, or when GitHub Actions issued the
 certificate and the workflow sits in the repository.
+
+## Publishing a block
+
+A publisher keeps its manifest in its own repository, at `bricsen/block.yaml`,
+and releases it with the code. The commit and the archive's digest are
+placeholders of zeros there, since a manifest names the commit it is released
+from. The release fills them in and signs the manifest and the archive in one
+statement, which is what shows a block's origin.
+
+`bricsen check` checks a manifest by itself, before it is in any index:
+
+```
+bricsen check bricsen/block.yaml
+bricsen check -release -commit COMMIT -version VERSION -file NAME-VERSION.tar.gz=URL dist/block.yaml
+```
+
+It applies the schema, the term lists and the rules that tie claims
+together, and notes what will limit the block: every claim asserted, an
+audited claim that lists no audit. With `-release` a placeholder is an
+error and the manifest must name the commit and version given, in its
+source and in its git artifact. Each `-file` must be a file an artifact
+pins by its digest and, when a URL follows it, an archive served from
+exactly that address.
+
+`skills/publish-block/` is a skill that has a coding agent do the whole
+setup in a publisher's repository: draft the manifest from what the
+repository can show, add the release workflow, and check the result. Copy
+the folder into the repository's `.claude/skills/`, or into
+`~/.claude/skills/`, and ask the agent to publish the repository to
+Bricsen. The skill claims a level only where it finds the evidence for it,
+and it never tags, pushes or releases: a release signs in a public log, so
+that step is the maintainer's.
 
 ## Re-running proofs
 
