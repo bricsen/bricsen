@@ -87,6 +87,27 @@ def listed(index):
     return out
 
 
+def stop(proc, patience=30):
+    """Kill everything in the process group proc leads, and wait until it is gone.
+
+    This also ends what a finished shell left running, so the next list of
+    steps starts with nothing of this one still at work.
+    """
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
+    until = time.monotonic() + patience
+    while time.monotonic() < until:
+        try:
+            os.killpg(proc.pid, 0)  # raises once no process is left in the group
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    fail("processes started by the steps did not end after being killed")
+
+
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--list":
         print(json.dumps(listed(Path(sys.argv[2]))))
@@ -195,11 +216,7 @@ def main():
         except subprocess.TimeoutExpired:
             run["outcome"] = f"no end after {args.timeout} seconds"
         finally:
-            try:  # also what a finished shell left running
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
+            stop(proc)
         run["seconds"] = round(time.monotonic() - began)
         result["reproduced" if run["outcome"] == "passed" else "not_reproduced"] += claims
         result["runs"].append(run)
