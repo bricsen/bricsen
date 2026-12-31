@@ -92,15 +92,35 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 	if *indexDir == "" {
 		// The lockfile pins the index its blocks came from. The same name
 		// with no digest is whatever that registry serves today.
-		locked, err := lockedIndex(lock)
-		if err != nil {
-			return fail(err)
+		// Blocks chosen from different snapshots under one name all move
+		// to what that name serves now.
+		names := map[string]bool{}
+		for _, b := range lock.Blocks {
+			if b.Selection == nil || b.Selection.Source == "" {
+				continue
+			}
+			_, source, err := registry.Pinned(b.Selection.Source)
+			if err != nil {
+				return fail(b.Name+" "+b.Version+":", err)
+			}
+			name, _, _ := strings.Cut(source, "@")
+			names[name] = true
 		}
-		if locked == "" {
+		var all []string
+		for name := range names {
+			all = append(all, name)
+		}
+		sort.Strings(all)
+		switch len(all) {
+		case 0:
 			return fail("-index is required, since the lockfile names no registry index: " +
 				"give a folder, or oci://REGISTRY/NAME for an index in a registry")
+		case 1:
+			*indexDir = registry.Scheme + all[0]
+		default:
+			return fail("the lockfile's blocks were chosen from indexes under " + strings.Join(all, " and ") +
+				", so name the one to move to with -index")
 		}
-		*indexDir, _, _ = strings.Cut(locked, "@")
 	}
 	w, err := loadWorld(sources{*policyPath, *indexDir, *signedDir, *rootPath, *unsignedDir}, *today, stderr)
 	if err != nil {
@@ -330,7 +350,6 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 		if c.err != "" {
 			return moved{err: c.err}
 		}
-		onlyRecorded(c.entry, old)
 	}
 
 	// Entries made on different days for the same thing are the same entry,
@@ -459,16 +478,14 @@ func recorded(entry map[string]any) string {
 	for _, id := range locked.AcknowledgedLimitations {
 		b.WriteString(" -acknowledge " + quote(id))
 	}
-	through := map[string]bool{}
 	for _, r := range locked.ReliedOn {
 		for _, id := range r.CallerEnsures {
 			b.WriteString(" -ensure " + quote(r.Claim+"="+id))
 		}
+		// For the one condition it is recorded for: the claim alone would
+		// also take on every other condition it can meet.
 		for _, met := range r.MetBy {
-			if !through[met.Claim] {
-				through[met.Claim] = true
-				b.WriteString(" -through " + quote(met.Claim))
-			}
+			b.WriteString(" -through " + quote(r.Claim+"="+met.Condition+":"+met.Claim))
 		}
 	}
 	return b.String()
@@ -493,28 +510,33 @@ func carried(m *doc.Manifest, old *doc.LockedBlock, on []string) accepting {
 			}
 		}
 	}
-	// A claim is gone through again when the old entry went through it for
-	// a condition of a claim that is still relied on. Such a claim is then
-	// relied on too, so what it was itself met through follows.
-	active, via := map[string]bool{}, map[string]bool{}
+	// Going through a claim is kept for the very condition the old entry
+	// records it for, while the claim that condition belongs to is still
+	// relied on. The claim gone through is then relied on too, so what it
+	// was itself met through follows.
+	active := map[string]bool{}
 	for _, id := range on {
 		active[id] = true
 	}
+	var acc accepting
+	kept := map[[3]string]bool{}
 	for grew := true; grew; {
 		grew = false
 		for _, r := range old.ReliedOn {
 			for _, met := range r.MetBy {
-				if active[r.Claim] && named[[2]string{r.Claim, met.Condition}][met.Claim] && !via[met.Claim] {
-					via[met.Claim], active[met.Claim], grew = true, true, true
+				key := [3]string{r.Claim, met.Condition, met.Claim}
+				if active[r.Claim] && named[[2]string{r.Claim, met.Condition}][met.Claim] && !kept[key] {
+					kept[key], active[met.Claim], grew = true, true, true
+					acc.through = append(acc.through, r.Claim+"="+met.Condition+":"+met.Claim)
 				}
 			}
 		}
 	}
+	sort.Strings(acc.through)
 	hazards := map[string]bool{}
 	for _, l := range m.Limitations {
 		hazards[l.ID] = l.Kind == "hazard"
 	}
-	var acc accepting
 	for _, id := range old.AcknowledgedLimitations {
 		if hazards[id] {
 			acc.acknowledge = append(acc.acknowledge, id)
@@ -527,43 +549,7 @@ func carried(m *doc.Manifest, old *doc.LockedBlock, on []string) accepting {
 			}
 		}
 	}
-	for id := range via {
-		acc.through = append(acc.through, id)
-	}
-	sort.Strings(acc.through)
 	return acc
-}
-
-// onlyRecorded cuts an entry's met_by records down to those the old entry
-// held. Going through a claim is told to resolve by the claim alone, and
-// resolve then counts it for every condition that claim can meet, among
-// them conditions of claims the old entry did not rely on. Nobody accepted
-// those, so they must stay open.
-func onlyRecorded(entry map[string]any, old *doc.LockedBlock) {
-	had := map[[3]string]bool{}
-	for _, r := range old.ReliedOn {
-		for _, met := range r.MetBy {
-			had[[3]string{r.Claim, met.Condition, met.Claim}] = true
-		}
-	}
-	for _, r := range anys(entry["relied_on"]) {
-		r, _ := r.(map[string]any)
-		claim, _ := r["claim"].(string)
-		var keep []any
-		for _, met := range anys(r["met_by"]) {
-			one, _ := met.(map[string]any)
-			condition, _ := one["condition"].(string)
-			through, _ := one["claim"].(string)
-			if had[[3]string{claim, condition, through}] {
-				keep = append(keep, met)
-			}
-		}
-		if len(keep) > 0 {
-			r["met_by"] = keep
-		} else {
-			delete(r, "met_by")
-		}
-	}
 }
 
 // claims reports how the claims relied on, and what each is worth, differ

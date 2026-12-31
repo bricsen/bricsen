@@ -455,7 +455,7 @@ func TestUpdateKeepsGoingThroughAClaimOnlyWhereItWasRecorded(t *testing.T) {
 		"condition input-length of claim json-parse-bounded-work: NOT accepted. The entry did not rely on this claim before.",
 		"kept: 2 hazard(s) and condition(s)",
 		"not accepted: 1.",
-		" -today 2027-01-15 -unsigned-attestations " + both + " -capability serialization.json.parse -acknowledge deep-values-overflow-on-drop -through json-strict-exact",
+		" -today 2027-01-15 -unsigned-attestations " + both + " -capability serialization.json.parse -acknowledge deep-values-overflow-on-drop -through json-parse-exact=input-length:json-strict-exact",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report lacks %q", want)
@@ -465,9 +465,66 @@ func TestUpdateKeepsGoingThroughAClaimOnlyWhereItWasRecorded(t *testing.T) {
 	if code != 0 || strings.Count(after, "met_by") != 1 || !strings.Contains(after, "claim: json-parse-bounded-work") {
 		t.Fatalf("exit %d\n%s%s\n%s", code, out, errs, after)
 	}
-	code, out, errs = cli("verify", "-lock", lock, "-index", index, "-unsigned-attestations", both)
-	if code != 0 || strings.Count(out, "condition-not-ensured") != 1 {
-		t.Errorf("verify reports the one open condition: exit %d\n%s%s", code, out, errs)
+	open := func(when string) {
+		t.Helper()
+		code, out, errs := cli("verify", "-lock", lock, "-index", index, "-unsigned-attestations", both)
+		if code != 0 || strings.Count(out, "condition-not-ensured") != 1 || strings.Count(read(t, lock), "met_by") != 1 {
+			t.Errorf("%s, verify reports the one open condition: exit %d\n%s%s\n%s", when, code, out, errs, read(t, lock))
+		}
+	}
+	open("after the move")
+
+	// The command the report suggests records again what the entry holds,
+	// and nothing more: the open condition is not taken on by running it.
+	lockJSON(t, lock, index, "-unsigned-attestations", both, "-acknowledge", "deep-values-overflow-on-drop",
+		"-through", "json-parse-exact=input-length:json-strict-exact")
+	open("after the suggested command")
+
+	for name, value := range map[string]string{
+		"a claim that does not meet it":   "json-parse-exact=input-length:json-no-panics",
+		"a condition the claim lacks":     "json-parse-exact=no-such:json-strict-exact",
+		"a claim the block does not make": "json-parse-exact=input-length:nowhere",
+		"half a value":                    "json-parse-exact:json-strict-exact",
+	} {
+		code, _, errs := cli("resolve", "-index", index, "-unsigned-attestations", both, "-capability", "serialization.json.parse", "-through", value)
+		if code != 2 || !strings.Contains(errs, "-through") {
+			t.Errorf("%s: exit %d\n%s", name, code, errs)
+		}
+	}
+}
+
+// Blocks chosen from different snapshots of one registry name all move to
+// what that name serves now, with no -index.
+func TestUpdateFollowsOneNameAcrossSnapshots(t *testing.T) {
+	s := httptest.NewServer(gcr.New())
+	t.Cleanup(s.Close)
+	t.Setenv("BRICSEN_CACHE", t.TempDir())
+	tag := "oci://" + strings.TrimPrefix(s.URL, "http://") + "/bricsen/index"
+	push := func(manifests map[string]string) {
+		t.Helper()
+		var out, errs bytes.Buffer
+		if code := run([]string{"index", "push", "-index", indexOf(t, manifests), "-to", tag + ":latest"}, &out, &errs); code != 0 {
+			t.Fatalf("index push: exit %d\n%s", code, errs.String())
+		}
+	}
+	manifest := callerManifest(t)
+	toml := change(t, renamed(t, manifest, "other-toml"),
+		"capabilities: [serialization.json.parse, serialization.json.ijson-check]", "capabilities: [serialization.toml.parse]")
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	push(map[string]string{pruvoAt: manifest})
+	lockJSON(t, lock, tag)
+	push(map[string]string{pruvoAt: manifest, "other-toml/" + fixtureVersion: toml})
+	if code, out, errs := cli("resolve", "-index", tag, "-lock", lock, "-capability", "serialization.toml.parse"); code != 0 {
+		t.Fatalf("resolve: exit %d\n%s%s", code, out, errs)
+	}
+	if code, _, errs := cli("verify", "-lock", lock); code != 2 || !strings.Contains(errs, "different indexes") {
+		t.Fatalf("two snapshots in one lockfile: exit %d\n%s", code, errs)
+	}
+	if code, out, errs := cli("update", "-lock", lock); code != 0 {
+		t.Fatalf("update: exit %d\n%s%s", code, out, errs)
+	}
+	if code, out, errs := cli("verify", "-lock", lock); code != 0 || strings.Contains(errs, "not replayed") {
+		t.Errorf("verify after the move: exit %d\n%s%s", code, out, errs)
 	}
 }
 

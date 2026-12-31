@@ -42,7 +42,8 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&acknowledge, "acknowledge", "a known hazard of the chosen block that the project accepts, by its id (repeatable)")
 	fs.Var(&ensure, "ensure", "a condition the project's own code meets, as CLAIM=CONDITION (repeatable)")
 	var through list
-	fs.Var(&through, "through", "a claim of the chosen block whose subject the project calls, so that the conditions it sees to are met by it (repeatable)")
+	fs.Var(&through, "through", "a claim of the chosen block whose subject the project calls, so that the conditions it sees to are met by it; "+
+		"or CLAIM=CONDITION:THAT-CLAIM, for one condition of one claim only (repeatable)")
 	lockPath := fs.String("lock", "", "write the entry into this lockfile, in place of an entry for the same block or request (default: print the entry)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
@@ -324,7 +325,8 @@ func checkRequest(req doc.Request) string {
 // A condition is accepted in one of two ways. With -ensure, the project says
 // its own code meets it. With -through, the project says it goes through the
 // subject of another claim, which the manifest names as seeing to the
-// condition. The entry then relies on that claim as well, so its level and
+// condition: for every condition that claim sees to, or, written
+// CLAIM=CONDITION:THAT-CLAIM, for one condition of one claim. The entry then relies on that claim as well, so its level and
 // attestations are recorded and checked like any other: rely builds that
 // record.
 func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through []string,
@@ -341,20 +343,42 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 	for _, c := range m.Claims {
 		made[c.ID] = true
 	}
-	via := map[string]bool{}
-	for _, id := range through {
-		if !made[id] {
-			return fmt.Sprintf("-through %q: the chosen block makes no claim by that id", id)
+	// -through takes a claim, for every condition that claim can meet, or
+	// CLAIM=CONDITION:VIA, for that one condition of that one claim. via
+	// holds the first kind, scoped the second, and gone both in the order
+	// given.
+	via, scoped := map[string]bool{}, map[[2]string]string{}
+	var gone []string
+	for _, v := range through {
+		id := v
+		if at, by, found := strings.Cut(v, ":"); found {
+			claim, condition, ok := strings.Cut(at, "=")
+			if !ok || claim == "" || condition == "" || by == "" {
+				return fmt.Sprintf("-through %q: write CLAIM, or CLAIM=CONDITION:CLAIM for one condition of one claim", v)
+			}
+			scoped[[2]string{claim, condition}], id = by, by
+		} else {
+			via[id] = true
 		}
-		if !via[id] && !on[id] {
+		if !made[id] && id == v {
+			return fmt.Sprintf("-through %q: the chosen block makes no claim by that id", v)
+		}
+		if !made[id] {
+			return fmt.Sprintf("-through %q: the chosen block makes no claim by the id %q", v, id)
+		}
+		known := on[id]
+		for _, other := range gone {
+			known = known || other == id
+		}
+		if !known {
 			claims = append(claims, id)
 		}
-		via[id] = true
+		gone = append(gone, id)
 	}
 	// The claims gone through are relied on too, so their own conditions
 	// and what they in turn can be met by are among the duties.
 	duties := gate.Duties(m, claims)
-	for _, id := range through {
+	for id := range via {
 		useful := false
 		for _, d := range duties {
 			for _, other := range d.MetBy {
@@ -365,7 +389,21 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 			return fmt.Sprintf("-through %q: the manifest does not name that claim as meeting a condition of a claim the entry relies on", id)
 		}
 	}
-	for _, id := range through {
+	for key, by := range scoped {
+		named := false
+		for _, d := range duties {
+			for _, c := range d.Claims {
+				for _, other := range d.MetBy {
+					named = named || (c == key[0] && d.ID == key[1] && other == by)
+				}
+			}
+		}
+		if !named || by == key[0] {
+			return fmt.Sprintf("-through %q: the manifest does not name claim %s as meeting condition %s of claim %s, or the entry does not rely on that claim",
+				key[0]+"="+key[1]+":"+by, by, key[1], key[0])
+		}
+	}
+	for _, id := range gone {
 		if !on[id] {
 			relied = append(relied, rely(id))
 			on[id] = true
@@ -435,19 +473,27 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 		// The first claim named for the condition that the project goes
 		// through, in the manifest's sorted order, so the entry does not
 		// depend on the order of the flags.
-		other := ""
+		all := ""
 		for _, id := range d.MetBy {
-			if via[id] && other == "" {
-				other = id
+			if via[id] && all == "" {
+				all = id
 			}
 		}
 		missing, byOther := 0, 0
 		var weaker []string
+		other := ""
 		for _, c := range d.Claims {
+			// What was said for this very condition comes before what was
+			// said for all of them.
+			by := all
+			if one := scoped[[2]string{c, d.ID}]; one != "" {
+				by = one
+			}
 			switch {
 			case taken[[2]string{"", d.ID}] || taken[[2]string{c, d.ID}]:
 				ensured[c] = append(ensured[c], d.ID)
-			case other != "" && other != c:
+			case by != "" && by != c:
+				other = by
 				met[c] = append(met[c], map[string]any{"condition": d.ID, "claim": other})
 				byOther++
 				if gate.Weaker(level[other], level[c]) {

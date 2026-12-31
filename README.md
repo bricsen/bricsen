@@ -255,6 +255,9 @@ that claim says so with `-through CLAIM`:
 bricsen resolve ... -through checked-entry
 ```
 
+`-through CLAIM` covers every condition that claim is named for. To say it for one condition of
+one claim only, write `-through CLAIM=CONDITION:THAT-CLAIM`.
+
 The entry records that the condition is met by that claim, and relies on the claim as well, so
 its level and attestations are pinned and checked like any other. The condition is only as sure
 as that claim. When it is weaker than the claim it protects, say a tested wrapper in front of a
@@ -286,7 +289,8 @@ listed as not accepted, with what it says now and whether that is worded as befo
 of wording needs the old manifest, which is at hand when the lockfile names a registry index.
 
 Going through a claim (`-through`) is kept for the conditions the old entry recorded it for,
-and for no others. If the entry now relies on a further claim whose condition the same claim
+and for no others. `resolve` takes that narrower form too, as
+`-through CLAIM=CONDITION:THAT-CLAIM`, and the commands the report suggests use it. If the entry now relies on a further claim whose condition the same claim
 could meet, that condition is listed as not accepted.
 
 An override is kept only while it answers the same question: the block taken can still be
