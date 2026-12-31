@@ -112,6 +112,11 @@ func Statement(r Request) ([]byte, error) {
 		if name == "" {
 			name = r.Artifact.Ref
 		}
+		if name == "" {
+			// A manifest need not name an artifact it pins by digest, and a
+			// subject needs a name, so the digest stands in for one.
+			name = r.Artifact.Digest
+		}
 		subject["name"] = name
 		subject["digest"] = map[string]any{"sha256": strings.TrimPrefix(r.Artifact.Digest, "sha256:")}
 	default:
