@@ -505,7 +505,7 @@ type resolveArgs struct {
 	Reason       string   `json:"reason,omitempty" jsonschema:"why pick is right. It goes in the lockfile for a person to review."`
 	Acknowledge  []string `json:"acknowledge,omitempty" jsonschema:"ids of the chosen block's hazards that the project's code already handles"`
 	Ensure       []string `json:"ensure,omitempty" jsonschema:"conditions the project's own code already meets, as CONDITION or CLAIM=CONDITION"`
-	Through      []string `json:"through,omitempty" jsonschema:"claims of the chosen block whose subject the project calls, so that the conditions they see to are met by it"`
+	Through      []string `json:"through,omitempty" jsonschema:"claims of the chosen block whose subject the project calls, so that the conditions they see to are met by it. Write CLAIM=CONDITION:THAT-CLAIM to record it for one condition of one claim only."`
 	WriteLock    bool     `json:"write_lock,omitempty" jsonschema:"write the entry into the project's lockfile. Only where the server was started with a lockfile."`
 }
 

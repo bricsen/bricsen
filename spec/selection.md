@@ -212,6 +212,31 @@ A choice made from an older snapshot is not replayed because the files it was ma
 at hand. Pinning the index to a commit, in the project or in CI, is what makes every choice
 replayable.
 
+## Choosing again from a newer index
+
+`bricsen update` runs the rule again for every record in a lockfile, against another snapshot
+or under a changed policy, and writes the new records with the new snapshot and date.
+
+- A block is the same block only when its manifest's digest and its pinned artifact are both
+  unchanged. Only then are `acknowledged_limitations`, `caller_ensures` and `met_by` kept, and
+  only for claims the new entry still relies on. For any other block they are left out, and
+  `verify` reports each hazard and condition until it is accepted again.
+- An override is kept when the block it takes is still among those left after step 4 and the
+  rule still chooses the override's `instead_of`. It is dropped when the rule chooses the
+  block itself. In every other case nothing is written.
+- A `met_by` record is kept only for the claim and condition the old entry held it for. A
+  condition of a claim the entry newly relies on is not accepted, even when a claim the
+  project already goes through could meet it.
+- Nothing is written either when no block qualifies for a record's request, or when two
+  records would come to hold the same block. A block named with `-drop` is left out of the new
+  lockfile, so that the rest can move and the block be chosen by hand afterwards.
+- Under an unchanged policy, an entry whose record would differ only in its date is left as it
+  is, with its old date. Under a changed policy every record is written with the new date,
+  because a replay uses the record's date and the lockfile's policy.
+- An entry with no record is left as it is under an unchanged policy. Under a changed policy
+  nothing is written until it is dropped: the new policy's digest must not cover a choice that
+  was not made under it.
+
 ## What still varies
 
 - Two agents may turn the same plain-language goal into different capabilities. The rule starts
