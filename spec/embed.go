@@ -5,5 +5,5 @@ import "embed"
 
 // FS holds every schema and term list in this folder.
 //
-//go:embed *.schema.json capabilities.yaml trusted-terms.yaml
+//go:embed *.schema.json capabilities.yaml trusted-terms.yaml uses.yaml
 var FS embed.FS
