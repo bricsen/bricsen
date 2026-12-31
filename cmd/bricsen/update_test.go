@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	gcr "github.com/google/go-containerregistry/pkg/registry"
+
+	"github.com/bricsen/bricsen/internal/doc"
 )
 
 const fixtureVersion = "0.0.0+git.b240538"
@@ -171,7 +173,7 @@ func TestUpdateCarriesNothingOverToAChangedBlock(t *testing.T) {
 			"condition input-length of claim json-parse-exact: NOT accepted. It was accepted for the block as it was",
 			"condition input-length of claim json-parse-bounded-work: NOT accepted.",
 			"not accepted: 3.",
-			"bricsen resolve -lock " + lock + " -index " + second + " -capability serialization.json.parse",
+			"bricsen resolve -lock " + lock + " -index " + second + " -policy " + fixturePolicy() + " -today 2027-01-15 -capability serialization.json.parse",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: the report lacks %q:\n%s", name, want, out)
@@ -233,6 +235,28 @@ func TestUpdateKeepsAnOverrideOnlyWhileTheQuestionIsTheSame(t *testing.T) {
 		if code != 1 || !strings.Contains(out, "needs a decision") || !strings.Contains(out, c.says) || read(t, lock) != before {
 			t.Errorf("%s: exit %d\n%s%s", name, code, out, errs)
 		}
+	}
+
+	// The way out is to move the rest without the block and choose it by hand.
+	gone := indexOf(t, map[string]string{pruvoAt: manifest})
+	code, out, errs = cli("update", "-lock", lock, "-index", gone)
+	if code != 1 || !strings.Contains(out, "bricsen update -lock "+lock+" -index "+gone+" -policy "+fixturePolicy()+" -today 2027-01-15 -drop zeta-json") {
+		t.Fatalf("the report names the way out: exit %d\n%s%s", code, out, errs)
+	}
+	scratch = filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(scratch, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = cli("update", "-lock", scratch, "-index", gone, "-drop", "zeta-json")
+	if code != 0 || !strings.Contains(out, "left out, as -drop says") || !strings.Contains(read(t, scratch), "blocks: []") {
+		t.Fatalf("-drop: exit %d\n%s%s\n%s", code, out, errs, read(t, scratch))
+	}
+	lockJSON(t, scratch, gone)
+	if !strings.Contains(read(t, scratch), "name: pruvo-json") {
+		t.Errorf("resolve adds the block afterwards:\n%s", read(t, scratch))
+	}
+	if code, _, errs := cli("update", "-lock", lock, "-index", gone, "-drop", "no-such"); code != 2 || !strings.Contains(errs, "holds no block by that name") {
+		t.Errorf("-drop of a block that is not there: exit %d\n%s", code, errs)
 	}
 
 	// Once the rule gives the block by itself, no override is left to record.
@@ -332,3 +356,131 @@ func TestUpdateFollowsTheRegistryAndComparesTheWording(t *testing.T) {
 		t.Errorf("verify after the move: exit %d\n%s%s", code, out, errs)
 	}
 }
+
+// Under a changed policy every record is made anew, with today's date:
+// verify replays a record on its own date, under the policy the lockfile
+// names. An entry that cannot be chosen again must not get the new policy's
+// digest written over it, and a lockfile with no blocks moves too.
+func TestUpdateUnderAChangedPolicyRenewsEveryRecord(t *testing.T) {
+	manifest := callerManifest(t)
+	index := indexOf(t, map[string]string{pruvoAt: manifest})
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	var out, errs bytes.Buffer
+	if code := run([]string{"resolve", "-policy", fixturePolicy(), "-today", "2026-06-01", "-index", index, "-lock", lock,
+		"-capability", "serialization.json.parse"}, &out, &errs); code != 0 {
+		t.Fatalf("resolve: exit %d\n%s", code, errs.String())
+	}
+	chosen := read(t, lock)
+
+	policy := filepath.Join(t.TempDir(), "bricsen.policy.yaml")
+	if err := os.WriteFile(policy, []byte(change(t, read(t, fixturePolicy()), "trust: trusted-preferred", "trust: open")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	update := func(lock string) (int, string) {
+		var out, errs bytes.Buffer
+		code := run([]string{"update", "-policy", policy, "-today", "2027-01-15", "-lock", lock, "-index", index}, &out, &errs)
+		return code, out.String() + errs.String()
+	}
+	if code, said := update(lock); code != 0 || !strings.Contains(read(t, lock), "date: \"2027-01-15\"") && !strings.Contains(read(t, lock), "date: 2027-01-15") {
+		t.Fatalf("the record is made anew: exit %d\n%s\n%s", code, said, read(t, lock))
+	}
+
+	// The same entry with no record of how it was chosen.
+	at, end := strings.Index(chosen, "      selection:"), strings.Index(chosen, "      version:")
+	if at < 0 || end < at {
+		t.Fatalf("the lockfile has no selection record to cut:\n%s", chosen)
+	}
+	unrecorded := chosen[:at] + chosen[end:]
+	bare := filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(bare, []byte(unrecorded), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, said := update(bare); code != 1 || !strings.Contains(said, "cannot be chosen again under the changed policy") || read(t, bare) != unrecorded {
+		t.Errorf("an entry with no record, under a changed policy: exit %d\n%s", code, said)
+	}
+	if code, out, errs := cli("update", "-lock", bare, "-index", index); code != 0 || !strings.Contains(out, "left as it is") || read(t, bare) != unrecorded {
+		t.Errorf("an entry with no record, under the same policy: exit %d\n%s%s", code, out, errs)
+	}
+
+	empty := filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(empty, []byte("schema: bricsen/lock/v0\npolicy_digest: sha256:"+strings.Repeat("0", 64)+"\nblocks: []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, said := update(empty); code != 0 || !strings.Contains(read(t, empty), "blocks: []") || strings.Contains(read(t, empty), strings.Repeat("0", 64)) {
+		t.Errorf("a lockfile with no blocks: exit %d\n%s\n%s", code, said, read(t, empty))
+	}
+}
+
+// Going through a claim was accepted for the conditions the old entry
+// records, and for no others. When the entry comes to rely on another claim
+// whose condition the same claim could meet, that condition stays open, and
+// the command the report suggests keeps what the entry already holds.
+func TestUpdateKeepsGoingThroughAClaimOnlyWhereItWasRecorded(t *testing.T) {
+	const condition = "      - id: input-length\n        text: The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is.\n"
+	manifest := change(t, callerManifest(t), "  - id: json-parse-bounded-work\n    conditions:\n"+condition+"        enforced: caller\n",
+		"  - id: json-parse-bounded-work\n    conditions:\n"+condition+"        enforced: caller\n        met_by: [json-strict-exact]\n")
+	manifest = change(t, manifest, condition+"        enforced: caller\n    trusted:", condition+"        enforced: caller\n        met_by: [json-strict-exact]\n    trusted:")
+	index := indexOf(t, map[string]string{pruvoAt: manifest})
+	raw, err := os.ReadFile(filepath.Join(index, filepath.FromSlash(pruvoAt), "block.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attested := func(claims ...string) string {
+		t.Helper()
+		text := "signer:\n  identity: https://github.com/bricsen/bricsen/.github/workflows/attest.yml@refs/heads/main\n" +
+			"  issuer: https://token.actions.githubusercontent.com\n" +
+			"subject:\n  type: git\n  repo: https://github.com/thepolytheist/pruvo\n  commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f\n" +
+			"predicate:\n  manifest_digest: " + digestOf(raw) + "\n  role: re-runner\n  basis: first-hand\n  claims:\n"
+		for _, id := range claims {
+			text += "    - {id: " + id + ", verdict: confirmed, level: proven}\n"
+		}
+		text += "  issued: 2027-01-12\n  expires: 2028-01-12\n"
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "re-runner.yaml"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	lockJSON(t, lock, index, "-unsigned-attestations", attested("json-parse-exact"),
+		"-acknowledge", "deep-values-overflow-on-drop", "-through", "json-strict-exact")
+	if before := read(t, lock); strings.Count(before, "met_by") != 1 || strings.Contains(before, "claim: json-parse-bounded-work") {
+		t.Fatalf("the entry relies on one parse claim, met through the strict one:\n%s", before)
+	}
+
+	both := attested("json-parse-exact", "json-parse-bounded-work")
+	code, out, errs := cli("update", "-lock", lock, "-index", index, "-unsigned-attestations", both)
+	for _, want := range []string{
+		"claim json-parse-bounded-work: now relied on, as proven",
+		"condition input-length of claim json-parse-bounded-work: NOT accepted. The entry did not rely on this claim before.",
+		"kept: 2 hazard(s) and condition(s)",
+		"not accepted: 1.",
+		" -today 2027-01-15 -unsigned-attestations " + both + " -capability serialization.json.parse -acknowledge deep-values-overflow-on-drop -through json-strict-exact",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the report lacks %q", want)
+		}
+	}
+	after := read(t, lock)
+	if code != 0 || strings.Count(after, "met_by") != 1 || !strings.Contains(after, "claim: json-parse-bounded-work") {
+		t.Fatalf("exit %d\n%s%s\n%s", code, out, errs, after)
+	}
+	code, out, errs = cli("verify", "-lock", lock, "-index", index, "-unsigned-attestations", both)
+	if code != 0 || strings.Count(out, "condition-not-ensured") != 1 {
+		t.Errorf("verify reports the one open condition: exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// A value with a space or a quote in it is one word of a suggested command.
+func TestSuggestedCommandsQuoteTheirValues(t *testing.T) {
+	for in, want := range map[string]string{
+		"bricsen.lock": "bricsen.lock", "my project/bricsen.lock": "'my project/bricsen.lock'",
+		"it's": `'it'\''s'`, "": "''", "oci://host:5000/a@sha256:ab": "oci://host:5000/a@sha256:ab",
+	} {
+		if got := quote(in); got != want {
+			t.Errorf("quote(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func digestOf(raw []byte) string { return doc.Digest(raw) }

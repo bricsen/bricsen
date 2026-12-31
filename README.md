@@ -285,12 +285,28 @@ listed as not accepted, with what it says now and whether that is worded as befo
 `verify` reports it until someone records it again with `bricsen resolve -lock`. The comparison
 of wording needs the old manifest, which is at hand when the lockfile names a registry index.
 
+Going through a claim (`-through`) is kept for the conditions the old entry recorded it for,
+and for no others. If the entry now relies on a further claim whose condition the same claim
+could meet, that condition is listed as not accepted.
+
 An override is kept only while it answers the same question: the block taken can still be
 chosen, and the rule still gives the block it was taken instead of. When the rule now gives the
 block by itself, the override is dropped. Anything else needs a person, and so does a request
 that no block answers any more. The command then says which blocks need a decision, exits 1,
-and leaves the lockfile as it was. An entry with no selection record cannot be chosen again and
-is left as it is.
+and leaves the lockfile as it was. The way on is to move the rest without that block and then
+choose it by hand, and the report prints both commands:
+
+```
+bricsen update -drop NAME        # leave the block out of the updated lockfile
+bricsen resolve -lock bricsen.lock -capability ... [-pick NAME@VERSION -reason "..."]
+```
+
+An entry with no selection record cannot be chosen again. Under the same policy it is left as
+it is. Under a changed policy it needs a decision like the others, because writing the new
+policy's digest over it would pass it off as chosen under that policy.
+
+Under a changed policy every record is written anew with today's date, since `verify` replays
+a record on its own date under the policy the lockfile names.
 
 ## For agents: the MCP server
 

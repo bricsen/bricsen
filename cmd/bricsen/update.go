@@ -41,6 +41,8 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 		"read attestations from plain YAML files in this folder, WITHOUT checking who signed them")
 	today := fs.String("today", "", "the date to choose for, as YYYY-MM-DD (default: today, UTC)")
 	dryRun := fs.Bool("dry-run", false, "say what would change, and leave the lockfile as it is")
+	var drop list
+	fs.Var(&drop, "drop", "leave this block out of the updated lockfile, by its name, to choose it by hand afterwards (repeatable)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -48,6 +50,16 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, append([]any{"bricsen update:"}, v...)...)
 		return 2
 	}
+	// The flags that say what to read, for the commands the report suggests.
+	// A suggested command that read another policy or other attestations
+	// would not be about the choice this report describes.
+	var common string
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "policy", "attestations", "trusted-root", "unsigned-attestations", "today":
+			common += " -" + f.Name + " " + quote(f.Value.String())
+		}
+	})
 	if *today == "" {
 		*today = time.Now().UTC().Format("2006-01-02")
 	} else if _, err := time.Parse("2006-01-02", *today); err != nil {
@@ -103,18 +115,33 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "the policy changed: %s was %s\n", w.in.PolicyDigest, wasPolicy)
 	}
 
-	var blocks []any
-	changed, stuck := 0, 0
+	// What a person runs next to decide or to accept. It names the index
+	// this report is about: until the lockfile is written it names the old one.
+	target := *indexDir
+	if w.pinned != "" {
+		target = registry.Scheme + w.pinned
+	}
+	common = " -lock " + quote(*lockPath) + " -index " + quote(target) + common
+	dropped := map[string]bool{}
+	for _, name := range drop {
+		dropped[name] = false
+	}
+	// An empty list, not none: a lockfile may hold no blocks.
+	blocks := []any{}
+	changed, stuck, left := 0, 0, 0
 	names := map[string]string{}
 	for i := range lock.Blocks {
 		old, oldPlain := &lock.Blocks[i], entries[i].(map[string]any)
-		// What a person runs next to decide or to accept. An index in a
-		// registry needs no naming: the lockfile will say which it is.
-		again := "bricsen resolve -lock " + *lockPath
-		if w.pinned == "" {
-			again += " -index " + *indexDir
+		if _, out := dropped[old.Name]; out {
+			dropped[old.Name] = true
+			left++
+			fmt.Fprintf(stdout, "%s %s: left out, as -drop says. Choose it again with \"bricsen resolve -lock\".\n", old.Name, old.Version)
+			continue
 		}
-		m := move(w, old, oldPlain, before.manifest(old, stderr), again)
+		m := move(w, old, oldPlain, before.manifest(old, stderr), suggested{
+			resolve: "bricsen resolve" + common,
+			drop:    "bricsen update" + common + dropFlags(drop) + " -drop " + quote(old.Name),
+		}, wasPolicy != w.in.PolicyDigest)
 		if m.err != "" {
 			return fail(old.Name+" "+old.Version+":", m.err)
 		}
@@ -131,7 +158,7 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 		name, _ := m.entry["name"].(string)
 		if other, taken := names[name]; taken {
 			fmt.Fprintf(stdout, "%s is now the choice for two requests (the one %s was locked for, and the one %s was). "+
-				"A lockfile holds a block once, so settle these two by hand with \"bricsen resolve -lock\".\n",
+				"A lockfile holds a block once, so leave one of the two out with -drop.\n",
 				name, other, old.Name+" "+old.Version)
 			stuck++
 			continue
@@ -140,6 +167,12 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 		blocks = append(blocks, m.entry)
 	}
 
+	for _, name := range drop {
+		if !dropped[name] {
+			return fail("-drop " + name + ": the lockfile holds no block by that name")
+		}
+	}
+	changed += left
 	switch {
 	case stuck > 0:
 		fmt.Fprintf(stderr, "bricsen update: %d block(s) need a decision, so %s was left as it is\n", stuck, *lockPath)
@@ -154,7 +187,7 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 	if err := saveLock(*lockPath, w.in.PolicyDigest, blocks, plain["unvetted"]); err != nil {
 		return fail(err)
 	}
-	fmt.Fprintf(stderr, "updated %s: %d of %d block(s) changed\n", *lockPath, changed, len(blocks))
+	fmt.Fprintf(stderr, "updated %s: %d block(s) changed or left out, %d kept in all\n", *lockPath, changed, len(blocks))
 	return 0
 }
 
@@ -206,25 +239,44 @@ type moved struct {
 	err    string
 }
 
+// suggested holds the commands a report tells a person to run next, with
+// the flags that make them read what this run read.
+type suggested struct {
+	// resolve writes an entry to the same lockfile. The request is added.
+	resolve string
+	// drop runs this update again without the block at hand.
+	drop string
+}
+
 // move makes the choice of one lockfile entry again. was is the manifest
-// the entry was made from, or nil when it is not at hand. again is the
-// start of the resolve command that writes to the same lockfile.
-func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Manifest, again string) moved {
+// the entry was made from, or nil when it is not at hand. newPolicy says
+// the lockfile was written under another policy than the one in force.
+func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Manifest, next suggested, newPolicy bool) moved {
 	ref := old.Name + "@" + old.Version
 	sel := old.Selection
+	// A choice that needs a person is made with resolve, which adds to a
+	// lockfile only under the policy it was written for. So the rest is
+	// moved first, without this block, and resolve then adds it.
+	halt := func(why, request string) moved {
+		return moved{stuck: true, report: []string{
+			old.Name + " " + old.Version + ": needs a decision. " + why,
+			"  move the rest without it: " + next.drop,
+			"  and then choose it: " + next.resolve + request + " (with -pick NAME@VERSION -reason WHY to take another block than the rule's)"}}
+	}
 	if sel == nil {
+		if newPolicy {
+			// Writing the new policy's digest over it would pass it off as
+			// chosen under that policy.
+			return halt("The lockfile does not say what it was chosen for, so it cannot be chosen again under the changed policy.",
+				" -capability CAPABILITY")
+		}
 		return moved{entry: oldPlain, report: []string{
 			old.Name + " " + old.Version + ": left as it is. The lockfile does not say what it was chosen for, so the choice cannot be made again."}}
 	}
 	req := sel.Request
-	again += requestFlags(req)
-	halt := func(why string) moved {
-		return moved{stuck: true, report: []string{
-			old.Name + " " + old.Version + ": needs a decision. " + why,
-			"  decide with: " + again + " (and -pick NAME@VERSION -reason WHY to take another block than the rule's)"}}
-	}
+	again := next.resolve + requestFlags(req)
 	if msg := checkRequest(req); msg != "" {
-		return halt("Its request is no longer one the index can answer: " + msg + ".")
+		return halt("Its request is no longer one the index can answer: "+msg+".", requestFlags(req))
 	}
 
 	// First with nothing accepted, to see which block it is.
@@ -248,17 +300,17 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 			choosable = choosable || c.result.Ranked[i].Ref() == ref
 		}
 		if !choosable {
-			return halt("It was taken by hand instead of " + sel.Override.InsteadOf + ", and it can no longer be chosen for its request. The rule chooses " + rule + ".")
+			return halt("It was taken by hand instead of "+sel.Override.InsteadOf+", and it can no longer be chosen for its request. The rule chooses "+rule+".", requestFlags(req))
 		}
 		if rule != sel.Override.InsteadOf {
-			return halt("It was taken by hand instead of " + sel.Override.InsteadOf + ", and the rule now chooses " + rule + ". The reason given was: " + sel.Override.Reason)
+			return halt("It was taken by hand instead of "+sel.Override.InsteadOf+", and the rule now chooses "+rule+". The reason given was: "+sel.Override.Reason, requestFlags(req))
 		}
 		c = choose(w, req, accepting{pick: ref, reason: sel.Override.Reason}, io.Discard)
 		if c.err != "" {
 			return moved{err: c.err}
 		}
 	case c.entry == nil:
-		return halt("No block qualifies for its request any more.")
+		return halt("No block qualifies for its request any more.", requestFlags(req))
 	}
 
 	now := &c.used.Block.Manifest
@@ -278,9 +330,13 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 		if c.err != "" {
 			return moved{err: c.err}
 		}
+		onlyRecorded(c.entry, old)
 	}
 
-	// Entries made on different days for the same thing are the same entry.
+	// Entries made on different days for the same thing are the same entry,
+	// and the old one is kept with its date. Not under a changed policy:
+	// verify replays a record on its own date, and the new policy was only
+	// asked about today.
 	var oldSame, newSame map[string]any
 	if err := recode(oldPlain, &oldSame); err != nil {
 		return moved{err: err.Error()}
@@ -289,7 +345,7 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 		return moved{err: err.Error()}
 	}
 	newSame["selection"].(map[string]any)["date"] = sel.Date
-	if reflect.DeepEqual(oldSame, newSame) {
+	if !newPolicy && reflect.DeepEqual(oldSame, newSame) {
 		return moved{entry: oldPlain, report: []string{old.Name + " " + old.Version + ": unchanged"}}
 	}
 
@@ -321,7 +377,9 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 	claims(old, c.entry, say)
 	open := duties(now, was, old, c.entry, same, say)
 	if open > 0 {
-		say("not accepted: %d. Read each, make the project's code handle it, and then record it with: %s", open, again)
+		// resolve writes the whole entry anew, so the command carries what
+		// the entry holds already: its override and what was kept.
+		say("not accepted: %d. Read each, make the project's code handle it, and then record it with: %s", open, again+recorded(c.entry))
 		say("  adding -acknowledge ID for a hazard, and -ensure CLAIM=CONDITION or -through CLAIM for a condition. Until then verify reports them.")
 	}
 	return out
@@ -341,16 +399,16 @@ func recode(from, to any) error {
 func requestFlags(req doc.Request) string {
 	var b strings.Builder
 	for _, v := range req.Capabilities {
-		b.WriteString(" -capability " + v)
+		b.WriteString(" -capability " + quote(v))
 	}
 	for _, v := range req.Languages {
-		b.WriteString(" -language " + v)
+		b.WriteString(" -language " + quote(v))
 	}
 	for _, v := range req.Targets {
-		b.WriteString(" -target " + v)
+		b.WriteString(" -target " + quote(v))
 	}
 	if req.Kind != "" {
-		b.WriteString(" -kind " + req.Kind)
+		b.WriteString(" -kind " + quote(req.Kind))
 	}
 	return b.String()
 }
@@ -367,56 +425,94 @@ func relied(entry map[string]any) []string {
 	return out
 }
 
+// quote writes a value as one word of a shell command.
+func quote(v string) string {
+	plain := v != ""
+	for _, r := range v {
+		plain = plain && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:@=+,", r))
+	}
+	if plain {
+		return v
+	}
+	return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'"
+}
+
+func dropFlags(names []string) string {
+	var b strings.Builder
+	for _, name := range names {
+		b.WriteString(" -drop " + quote(name))
+	}
+	return b.String()
+}
+
+// recorded writes what an entry holds beside its request as the flags that
+// make resolve record it again: its override, and what it accepts.
+func recorded(entry map[string]any) string {
+	var locked doc.LockedBlock
+	if recode(entry, &locked) != nil {
+		return ""
+	}
+	var b strings.Builder
+	if sel := locked.Selection; sel != nil && sel.Override != nil {
+		b.WriteString(" -pick " + quote(locked.Name+"@"+locked.Version) + " -reason " + quote(sel.Override.Reason))
+	}
+	for _, id := range locked.AcknowledgedLimitations {
+		b.WriteString(" -acknowledge " + quote(id))
+	}
+	through := map[string]bool{}
+	for _, r := range locked.ReliedOn {
+		for _, id := range r.CallerEnsures {
+			b.WriteString(" -ensure " + quote(r.Claim+"="+id))
+		}
+		for _, met := range r.MetBy {
+			if !through[met.Claim] {
+				through[met.Claim] = true
+				b.WriteString(" -through " + quote(met.Claim))
+			}
+		}
+	}
+	return b.String()
+}
+
 // carried is what an old entry accepted that a new entry for the very same
 // block can still accept, given the claims the new entry relies on. An
 // acceptance for a claim that is no longer relied on has nothing to attach
 // to, and resolve would refuse it.
 func carried(m *doc.Manifest, old *doc.LockedBlock, on []string) accepting {
-	made := map[string]bool{}
+	// The claims each condition names as meeting it.
+	named := map[[2]string]map[string]bool{}
 	for _, c := range m.Claims {
-		made[c.ID] = true
-	}
-	// The claims gone through, least first so the result has one order.
-	via := map[string]bool{}
-	for _, r := range old.ReliedOn {
-		for _, met := range r.MetBy {
-			if made[met.Claim] {
-				via[met.Claim] = true
+		for _, cond := range c.Conditions {
+			if cond.Enforced != "caller" {
+				continue
+			}
+			key := [2]string{c.ID, cond.ID}
+			named[key] = map[string]bool{}
+			for _, id := range cond.MetBy {
+				named[key][id] = true
 			}
 		}
 	}
-	var duties []gate.Duty
-	for {
-		claims := append([]string(nil), on...)
-		for id := range via {
-			claims = append(claims, id)
-		}
-		duties = gate.Duties(m, claims)
-		useful := map[string]bool{}
-		for _, d := range duties {
-			for _, id := range d.MetBy {
-				useful[id] = true
+	// A claim is gone through again when the old entry went through it for
+	// a condition of a claim that is still relied on. Such a claim is then
+	// relied on too, so what it was itself met through follows.
+	active, via := map[string]bool{}, map[string]bool{}
+	for _, id := range on {
+		active[id] = true
+	}
+	for grew := true; grew; {
+		grew = false
+		for _, r := range old.ReliedOn {
+			for _, met := range r.MetBy {
+				if active[r.Claim] && named[[2]string{r.Claim, met.Condition}][met.Claim] && !via[met.Claim] {
+					via[met.Claim], active[met.Claim], grew = true, true, true
+				}
 			}
-		}
-		dropped := false
-		for id := range via {
-			if !useful[id] {
-				delete(via, id)
-				dropped = true
-			}
-		}
-		if !dropped {
-			break
 		}
 	}
-	hazards, conditions := map[string]bool{}, map[[2]string]bool{}
-	for _, d := range duties {
-		if d.Claims == nil {
-			hazards[d.ID] = true
-		}
-		for _, c := range d.Claims {
-			conditions[[2]string{c, d.ID}] = true
-		}
+	hazards := map[string]bool{}
+	for _, l := range m.Limitations {
+		hazards[l.ID] = l.Kind == "hazard"
 	}
 	var acc accepting
 	for _, id := range old.AcknowledgedLimitations {
@@ -426,7 +522,7 @@ func carried(m *doc.Manifest, old *doc.LockedBlock, on []string) accepting {
 	}
 	for _, r := range old.ReliedOn {
 		for _, id := range r.CallerEnsures {
-			if conditions[[2]string{r.Claim, id}] {
+			if _, asked := named[[2]string{r.Claim, id}]; asked && active[r.Claim] {
 				acc.ensure = append(acc.ensure, r.Claim+"="+id)
 			}
 		}
@@ -436,6 +532,38 @@ func carried(m *doc.Manifest, old *doc.LockedBlock, on []string) accepting {
 	}
 	sort.Strings(acc.through)
 	return acc
+}
+
+// onlyRecorded cuts an entry's met_by records down to those the old entry
+// held. Going through a claim is told to resolve by the claim alone, and
+// resolve then counts it for every condition that claim can meet, among
+// them conditions of claims the old entry did not rely on. Nobody accepted
+// those, so they must stay open.
+func onlyRecorded(entry map[string]any, old *doc.LockedBlock) {
+	had := map[[3]string]bool{}
+	for _, r := range old.ReliedOn {
+		for _, met := range r.MetBy {
+			had[[3]string{r.Claim, met.Condition, met.Claim}] = true
+		}
+	}
+	for _, r := range anys(entry["relied_on"]) {
+		r, _ := r.(map[string]any)
+		claim, _ := r["claim"].(string)
+		var keep []any
+		for _, met := range anys(r["met_by"]) {
+			one, _ := met.(map[string]any)
+			condition, _ := one["condition"].(string)
+			through, _ := one["claim"].(string)
+			if had[[3]string{claim, condition, through}] {
+				keep = append(keep, met)
+			}
+		}
+		if len(keep) > 0 {
+			r["met_by"] = keep
+		} else {
+			delete(r, "met_by")
+		}
+	}
 }
 
 // claims reports how the claims relied on, and what each is worth, differ
@@ -502,8 +630,10 @@ func duties(now, was *doc.Manifest, old *doc.LockedBlock, entry map[string]any, 
 	}
 	before, after := acceptedBy(old.AcknowledgedLimitations, old.ReliedOn), acceptedBy(locked.AcknowledgedLimitations, locked.ReliedOn)
 	var oldRelied []string
+	reliedBefore := map[string]bool{}
 	for _, r := range old.ReliedOn {
 		oldRelied = append(oldRelied, r.Claim)
+		reliedBefore[r.Claim] = true
 	}
 	// What each duty said in the old manifest, by hazard id or by claim and
 	// condition id.
@@ -548,6 +678,8 @@ func duties(now, was *doc.Manifest, old *doc.LockedBlock, entry map[string]any, 
 		case acceptedBefore:
 			say("%s: NOT accepted. It was accepted for the block as it was, and that is not carried over. %s Now: %s",
 				what, compare(key, sentence), sentence)
+		case same && key[0] != "" && !reliedBefore[key[0]]:
+			say("%s: NOT accepted. The entry did not rely on this claim before. It says: %s", what, sentence)
 		case same:
 			say("%s: NOT accepted, as before: %s", what, sentence)
 		default:
@@ -569,7 +701,7 @@ func duties(now, was *doc.Manifest, old *doc.LockedBlock, entry map[string]any, 
 	var gone []string
 	for id := range before.hazards {
 		if !seen[[2]string{"", id}] {
-			gone = append(gone, "hazard "+id+": was accepted, and the block no longer lists it")
+			gone = append(gone, "limitation "+id+": was acknowledged, and the block lists no hazard by that id, so the record is dropped")
 		}
 	}
 	for key := range before.met {
