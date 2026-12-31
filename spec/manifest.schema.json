@@ -35,6 +35,13 @@
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$" }
         },
+        "used_for": {
+          "description": "Where the block fits, as terms from spec/uses.yaml. Search matches on it. Policy does not read it.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+        },
         "languages": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
         "interfaces": {
           "type": "array",

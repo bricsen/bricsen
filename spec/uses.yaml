@@ -1,0 +1,8 @@
+# The terms a manifest's used_for field may use. They say where a block fits,
+# which helps search: "config" finds the TOML and YAML parsers although their
+# capability is serialization. They never affect policy, which reads
+# capabilities only. A block may list several.
+# Adding a term is a pull request to this file.
+uses:
+  config: Reading or writing configuration files and settings
+  messaging: Data exchanged between services, as requests, responses or events

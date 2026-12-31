@@ -9,6 +9,7 @@ block:
     Parsing untrusted JSON between services without crashes, hangs,
     or disagreement about what a text means.
   capabilities: [serialization.json.parse, serialization.json.ijson-check]
+  used_for: [messaging, config]
   languages: [rust]
   interfaces:
     - {type: rust-crate, name: pruvo-json}

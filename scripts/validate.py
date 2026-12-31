@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Validate every manifest in index/ and every example against its schema.
 
-Beyond the schemas it checks what they cannot say: that capability and trusted
-terms come from the shared lists, that ids are unique, that references between
+Beyond the schemas it checks what they cannot say: that capability, use and
+trusted terms come from the shared lists, that ids are unique, that references between
 claims, lockfiles and attestations resolve, and that a manifest sits in the
 folder its name and version give.
 """
@@ -60,6 +60,7 @@ def duplicates(ids):
 
 capabilities = set(load_yaml(SPEC / "capabilities.yaml")["capabilities"])
 trusted_terms = set(load_yaml(SPEC / "trusted-terms.yaml")["trusted"])
+uses = set(load_yaml(SPEC / "uses.yaml")["uses"])
 
 manifests = {}
 for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
@@ -73,6 +74,9 @@ for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
     for cap in block["capabilities"]:
         if cap not in capabilities:
             fail(where, f"capability {cap!r} is not in spec/capabilities.yaml")
+    for use in block.get("used_for", []):
+        if use not in uses:
+            fail(where, f"used_for {use!r} is not in spec/uses.yaml")
     claim_ids = [c["id"] for c in doc["claims"]]
     for dup in duplicates(claim_ids):
         fail(where, f"claim id {dup!r} is used twice")
