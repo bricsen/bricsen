@@ -6,3 +6,4 @@
 uses:
   config: Reading or writing configuration files and settings
   messaging: Data exchanged between services, as requests, responses or events
+  web: Web pages and the pieces of HTML that go into them

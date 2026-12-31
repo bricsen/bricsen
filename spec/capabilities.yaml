@@ -15,6 +15,7 @@ capabilities:
   serialization.toml.parse: Turn TOML text into a value
   serialization.yaml.parse: Turn YAML text into a value
   serialization.xml.parse: Turn XML text into a document
+  serialization.html.parse: Turn HTML text into a document
   config.load: Load settings from files, the environment and flags, and layer them
   config.validate: Check settings against a schema before they are used
   transport.tls: TLS between two services
