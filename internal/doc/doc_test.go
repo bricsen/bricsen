@@ -256,4 +256,16 @@ func TestMetByMustNameAnotherClaimWithASubject(t *testing.T) {
 			t.Errorf("met_by %q was accepted", bad)
 		}
 	}
+	// Claims that meet each other's conditions rest on nothing, however
+	// long the way round.
+	loop := build("checked")
+	loop.Claims[1].Conditions = []Condition{{ID: "open", Enforced: "caller", MetBy: []string{"third"}}}
+	loop.Claims = append(loop.Claims, Claim{ID: "third", Subjects: []string{"open"}})
+	if msg := loop.checkMetBy(); msg != "" {
+		t.Errorf("a chain that ends was refused: %s", msg)
+	}
+	loop.Claims[3].Conditions = []Condition{{ID: "size", Enforced: "caller", MetBy: []string{"exact"}}}
+	if loop.checkMetBy() == "" {
+		t.Error("claims that meet each other's conditions in a ring were accepted")
+	}
 }

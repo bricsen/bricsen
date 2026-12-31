@@ -528,6 +528,17 @@ func TestAConditionMetThroughAnotherClaim(t *testing.T) {
 	if fs := Evaluate(in); codes(fs) != "FAIL condition-not-ensured, WARN unknown-condition" {
 		t.Fatalf("met by a claim the manifest does not name: %v", fs)
 	}
+	// Two claims named for one condition: the wrong one is reported
+	// whichever comes first, and the right one still meets the condition.
+	for _, both := range [][]doc.Met{
+		{{Condition: "size-limit", Claim: "other"}, {Condition: "size-limit", Claim: "checked"}},
+		{{Condition: "size-limit", Claim: "checked"}, {Condition: "size-limit", Claim: "other"}},
+	} {
+		b.ReliedOn[0].MetBy = both
+		if fs := Evaluate(in); codes(fs) != "WARN unknown-condition" {
+			t.Fatalf("two claims named for one condition, %v: %v", both, fs)
+		}
+	}
 	// A condition the claim does not have.
 	b.ReliedOn[0].MetBy = []doc.Met{{Condition: "size-limit", Claim: "checked"}, {Condition: "no-such", Claim: "checked"}}
 	if fs := Evaluate(in); codes(fs) != "WARN unknown-condition" {

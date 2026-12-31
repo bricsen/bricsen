@@ -321,14 +321,15 @@ func Evaluate(in *Input) []Finding {
 		// the project relies on it too. The condition is then as sure as
 		// that claim, so a weaker one is said out loud.
 		relied, ensured := []string{}, map[[2]string]bool{}
-		through := map[[2]string]string{}
+		through := map[[2]string][]string{}
 		for _, r := range b.ReliedOn {
 			relied = append(relied, r.Claim)
 			for _, id := range r.CallerEnsures {
 				ensured[[2]string{r.Claim, id}] = true
 			}
 			for _, met := range r.MetBy {
-				through[[2]string{r.Claim, met.Condition}] = met.Claim
+				key := [2]string{r.Claim, met.Condition}
+				through[key] = append(through[key], met.Claim)
 			}
 		}
 		for _, d := range Duties(&m.Manifest, relied) {
@@ -342,23 +343,26 @@ func Evaluate(in *Input) []Finding {
 			var open []string
 			for _, claim := range d.Claims {
 				key := [2]string{claim, d.ID}
-				other, named := through[key]
-				_, reliedOn := now[other]
-				switch {
-				case ensured[key]:
-				case named && contains(d.MetBy, other) && reliedOn:
-					if rank[now[other]] < rank[now[claim]] {
+				// Every claim the lockfile names for the condition is looked
+				// at, so a wrong one is reported wherever it stands in the list.
+				met := false
+				for _, other := range through[key] {
+					_, reliedOn := now[other]
+					if !contains(d.MetBy, other) || !reliedOn {
+						add(Warn, "unknown-condition", name,
+							"the lockfile says claim %q meets %q for claim %q, and the manifest does not name it for that, or the lockfile does not rely on it",
+							other, d.ID, claim)
+						continue
+					}
+					met = true
+					if !ensured[key] && rank[now[other]] < rank[now[claim]] {
 						add(Warn, "condition-met-by-weaker-claim", name,
 							"claim %q is %s, and its condition %q is met by going through %s, which claim %q backs only as %s",
 							claim, now[claim], d.ID, Subjects(&m.Manifest, other), other, now[other])
 					}
-				default:
-					open = append(open, claim)
 				}
-				if named && (!contains(d.MetBy, other) || !reliedOn) {
-					add(Warn, "unknown-condition", name,
-						"the lockfile says claim %q meets %q for claim %q, and the manifest does not name it for that, or the lockfile does not rely on it",
-						other, d.ID, claim)
+				if !ensured[key] && !met {
+					open = append(open, claim)
 				}
 				delete(ensured, key)
 				delete(through, key)

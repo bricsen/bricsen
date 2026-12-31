@@ -139,6 +139,9 @@ conditions:
     met_by: [checked-entry]   # a claim about parse_checked, which refuses larger input
 ```
 
+The claim named must be another claim of the manifest that has a subject, and claims may not
+meet each other's conditions in a ring.
+
 `resolve` then offers that way beside `-ensure`. A project that goes through the subject of
 that claim says so with `-through CLAIM`:
 

@@ -101,6 +101,24 @@ for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
                 target = by_id.get(other)
                 if target is None or other == claim["id"] or not target["subjects"]:
                     fail(where, f"claim {claim['id']}: condition {cond['id']!r}: met_by must name another claim that has a subject")
+    leads = {c["id"]: [o for cond in c.get("conditions", []) for o in cond.get("met_by", [])] for c in doc["claims"]}
+    state = {}
+
+    def loops(cid):
+        if state.get(cid) == 1:
+            return True
+        if state.get(cid) == 2:
+            return False
+        state[cid] = 1
+        if any(loops(n) for n in leads.get(cid, [])):
+            return True
+        state[cid] = 2
+        return False
+
+    for claim in doc["claims"]:
+        if loops(claim["id"]):
+            fail(where, f"claim {claim['id']}: its conditions are met by claims whose own conditions lead back to it through met_by")
+            break
     manifests[(block["name"], block["version"])] = doc
     digests[(block["name"], block["version"])] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 

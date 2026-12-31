@@ -115,19 +115,46 @@ type Condition struct {
 
 // checkMetBy returns what is wrong with the claims a manifest's conditions
 // name in met_by, or "". Each must be another claim, about something a
-// caller can go through.
+// caller can go through, and the claims must not lead back to where they
+// started: two claims that meet each other's conditions rest on nothing.
 func (m *Manifest) checkMetBy() string {
 	subjects := map[string]int{}
 	for _, c := range m.Claims {
 		subjects[c.ID] = len(c.Subjects)
 	}
+	leads := map[string][]string{}
 	for _, c := range m.Claims {
 		for _, cond := range c.Conditions {
 			for _, other := range cond.MetBy {
 				if n, ok := subjects[other]; !ok || other == c.ID || n == 0 {
 					return fmt.Sprintf("claim %q: condition %q: met_by must name another claim that has a subject, and %q is not one", c.ID, cond.ID, other)
 				}
+				leads[c.ID] = append(leads[c.ID], other)
 			}
+		}
+	}
+	// 1 is a claim on the path being followed, 2 one that is done.
+	seen := map[string]int{}
+	var loop func(id string) bool
+	loop = func(id string) bool {
+		switch seen[id] {
+		case 1:
+			return true
+		case 2:
+			return false
+		}
+		seen[id] = 1
+		for _, next := range leads[id] {
+			if loop(next) {
+				return true
+			}
+		}
+		seen[id] = 2
+		return false
+	}
+	for _, c := range m.Claims {
+		if loop(c.ID) {
+			return fmt.Sprintf("claim %q: its conditions are met by claims whose own conditions lead back to it through met_by, so none of them rests on anything", c.ID)
 		}
 	}
 	return ""
