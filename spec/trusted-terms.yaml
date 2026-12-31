@@ -1,11 +1,11 @@
 # What a claim may say it still rests on. Shared terms let an agent compare blocks.
-# The first six follow Pruvo's list of what is still trusted.
 trusted:
   specification: The formal specification the proof is against. Nothing formal exists to compare it with
+  formal-statements: That the formal statements say what the claim says in words
   result-mapping: The definition that connects the code's result to the specification's outcome
   verus-z3: The Verus verifier and the Z3 solver
-  rustc-vstd: The Rust compiler, its standard library, and Verus's model of it
-  loop-step-counts: That every loop counts its steps, which the proof takes at its word
+  rustc-vstd: The Rust compiler, its standard library, and Verus's library and model of them
+  loop-step-counts: That every loop and allocation counts its steps, which the proof takes at its word
   allocator: The memory allocator
   foreign-interface: Code between the proven function and its callers, such as a C interface
   test-harness: The test or fuzzing harness

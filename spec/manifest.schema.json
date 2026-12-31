@@ -4,25 +4,65 @@
   "title": "Bricsen block manifest, v0",
   "description": "One block.yaml per block version, written by the block's publisher.",
   "type": "object",
-  "required": ["schema", "block", "source", "artifacts", "claims", "limitations"],
+  "required": [
+    "schema",
+    "block",
+    "source",
+    "artifacts",
+    "claims",
+    "limitations"
+  ],
   "additionalProperties": false,
-  "patternProperties": { "^x-": {} },
+  "patternProperties": {
+    "^x-": {}
+  },
   "properties": {
-    "schema": { "const": "bricsen/manifest/v0" },
+    "schema": {
+      "const": "bricsen/manifest/v0"
+    },
     "block": {
       "type": "object",
-      "required": ["name", "version", "maturity", "kind", "summary", "solves", "capabilities"],
+      "required": [
+        "name",
+        "version",
+        "maturity",
+        "kind",
+        "summary",
+        "solves",
+        "capabilities"
+      ],
       "additionalProperties": false,
-      "patternProperties": { "^x-": {} },
+      "patternProperties": {
+        "^x-": {}
+      },
       "properties": {
-        "name": { "$ref": "#/$defs/id" },
-        "version": { "type": "string", "minLength": 1 },
-        "maturity": {
-          "description": "What the publisher itself says about readiness.",
-          "enum": ["pre-release", "released", "deprecated"]
+        "name": {
+          "$ref": "#/$defs/id"
         },
-        "kind": { "enum": ["library", "container", "microvm-image"] },
-        "summary": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maturity": {
+          "description": "What the publisher itself says about readiness. pre-release: not supported for production use.",
+          "enum": [
+            "pre-release",
+            "released",
+            "deprecated"
+          ]
+        },
+        "kind": {
+          "enum": [
+            "library",
+            "container",
+            "microvm-image"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
         "solves": {
           "description": "The problem in plain words. Search matches on it.",
           "type": "string",
@@ -33,25 +73,44 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$" }
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$"
+          }
         },
         "used_for": {
           "description": "Where the block fits, as terms from spec/uses.yaml. Search matches on it. Policy does not read it.",
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "items": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" }
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          }
         },
-        "languages": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "languages": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
         "interfaces": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["type", "name"],
+            "required": [
+              "type",
+              "name"
+            ],
             "additionalProperties": false,
             "properties": {
-              "type": { "type": "string" },
-              "name": { "type": "string" }
+              "type": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
             }
           }
         },
@@ -62,12 +121,19 @@
             "targets": {
               "type": "array",
               "uniqueItems": true,
-              "items": { "enum": ["container", "microvm"] }
+              "items": {
+                "enum": [
+                  "container",
+                  "microvm"
+                ]
+              }
             },
             "requires": {
               "description": "What the block needs around it: kernel features, ports, sidecars.",
               "type": "array",
-              "items": { "type": "string" }
+              "items": {
+                "type": "string"
+              }
             }
           }
         }
@@ -75,77 +141,187 @@
     },
     "source": {
       "type": "object",
-      "required": ["repo", "commit"],
+      "required": [
+        "repo",
+        "commit"
+      ],
       "additionalProperties": false,
       "properties": {
-        "repo": { "type": "string", "format": "uri" },
-        "commit": { "$ref": "#/$defs/gitCommit" },
-        "path": { "type": "string" }
+        "repo": {
+          "type": "string",
+          "format": "uri"
+        },
+        "commit": {
+          "$ref": "#/$defs/gitCommit"
+        },
+        "path": {
+          "type": "string"
+        }
       }
     },
     "artifacts": {
       "description": "What a project pins and the gate checks.",
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "#/$defs/artifact" }
+      "items": {
+        "$ref": "#/$defs/artifact"
+      }
     },
     "claims": {
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "#/$defs/claim" }
+      "items": {
+        "$ref": "#/$defs/claim"
+      }
     },
     "limitations": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "text"],
+        "required": [
+          "id",
+          "text"
+        ],
         "additionalProperties": false,
         "properties": {
-          "id": { "$ref": "#/$defs/id" },
-          "text": { "type": "string", "minLength": 1 },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          },
           "caller_must": {
             "description": "What the code around the block has to do.",
             "type": "string"
+          },
+          "kind": {
+            "description": "hazard: a caller can come to harm without knowing it. scope: the standard has it and the block does not. behavior: a choice callers may not expect. missing: a feature that does not exist. unproven: a property nothing is claimed about.",
+            "enum": [
+              "hazard",
+              "scope",
+              "behavior",
+              "missing",
+              "unproven"
+            ]
           }
         }
       }
     },
-    "pins_ref": { "type": "string" }
+    "pins_ref": {
+      "type": "string"
+    }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
-    "gitCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
-    "evidence": { "enum": ["proven", "audited", "fuzzed", "tested", "asserted"] },
+    "id": {
+      "description": "Lower-case words joined by hyphens.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "gitCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "evidence": {
+      "enum": [
+        "proven",
+        "audited",
+        "fuzzed",
+        "tested",
+        "asserted"
+      ]
+    },
     "artifact": {
       "type": "object",
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": { "enum": ["git", "crate", "go-module", "npm", "oci-image"] },
-        "repo": { "type": "string", "format": "uri" },
-        "commit": { "$ref": "#/$defs/gitCommit" },
-        "name": { "type": "string" },
-        "version": { "type": "string" },
-        "ref": { "type": "string" },
-        "digest": { "$ref": "#/$defs/digest" }
+        "type": {
+          "enum": [
+            "git",
+            "crate",
+            "go-module",
+            "npm",
+            "oci-image"
+          ]
+        },
+        "repo": {
+          "type": "string",
+          "format": "uri"
+        },
+        "commit": {
+          "$ref": "#/$defs/gitCommit"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        },
+        "digest": {
+          "$ref": "#/$defs/digest"
+        }
       },
-      "if": { "properties": { "type": { "const": "git" } } },
-      "then": { "required": ["repo", "commit"] },
-      "else": { "required": ["digest"] }
+      "if": {
+        "properties": {
+          "type": {
+            "const": "git"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "repo",
+          "commit"
+        ]
+      },
+      "else": {
+        "required": [
+          "digest"
+        ]
+      }
     },
     "claim": {
       "type": "object",
-      "required": ["id", "subject", "kind", "statement", "evidence"],
+      "required": [
+        "id",
+        "subjects",
+        "kind",
+        "statement",
+        "evidence"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
-        "subject": {
-          "description": "The function, binary or image the claim is about. Never a whole crate or format.",
-          "type": "string",
-          "minLength": 1
+        "id": {
+          "$ref": "#/$defs/id"
         },
-        "kind": { "enum": ["functional", "safety", "resource", "security", "compatibility"] },
+        "subjects": {
+          "description": "The functions, binaries or images the claim is about. Never a whole crate or format. Empty for a claim about a specification alone.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "kind": {
+          "enum": [
+            "functional",
+            "safety",
+            "resource",
+            "security",
+            "compatibility"
+          ]
+        },
         "statement": {
           "description": "One checkable sentence that names the property and what it is measured against.",
           "type": "string",
@@ -159,23 +335,61 @@
           "oneOf": [
             {
               "type": "object",
-              "required": ["same_as"],
+              "required": [
+                "same_as"
+              ],
               "additionalProperties": false,
-              "properties": { "same_as": { "$ref": "#/$defs/id" } }
+              "properties": {
+                "same_as": {
+                  "$ref": "#/$defs/id"
+                }
+              }
             },
             {
               "type": "object",
-              "required": ["tool", "statements", "reproduce"],
+              "required": [
+                "tool",
+                "reproduce"
+              ],
               "additionalProperties": false,
               "properties": {
-                "tool": { "type": "string" },
-                "libraries": { "type": "array", "items": { "type": "string" } },
+                "tool": {
+                  "type": "string"
+                },
+                "libraries": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "spec_digest": {
                   "description": "Hash of the specification the proof is against.",
                   "$ref": "#/$defs/digest"
                 },
-                "statements": { "type": "string" },
-                "reproduce": { "type": "string" }
+                "statements": {
+                  "description": "The files that hold the formal statements.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reproduce": {
+                  "description": "Commands that re-run the proof. Run them in order in one shell, from the top of the source. Each must exit with 0.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "checked_by": {
+                  "description": "Scripts or tests that check the claim beside the proof tool.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               }
             }
           ]
@@ -185,14 +399,26 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "text", "runtime_checked"],
+            "required": [
+              "id",
+              "text",
+              "enforced"
+            ],
             "additionalProperties": false,
             "properties": {
-              "id": { "$ref": "#/$defs/id" },
-              "text": { "type": "string" },
-              "runtime_checked": {
-                "description": "Whether the subject enforces this condition itself.",
-                "type": "boolean"
+              "id": {
+                "$ref": "#/$defs/id"
+              },
+              "text": {
+                "type": "string"
+              },
+              "enforced": {
+                "description": "always: no caller can break it. run-time: the subject refuses a call that breaks it. caller: nothing checks it, so the code around the block must.",
+                "enum": [
+                  "always",
+                  "run-time",
+                  "caller"
+                ]
               }
             }
           }
@@ -201,21 +427,50 @@
           "description": "What the claim still rests on. Terms from spec/trusted-terms.yaml.",
           "type": "array",
           "uniqueItems": true,
-          "items": { "$ref": "#/$defs/id" }
+          "items": {
+            "$ref": "#/$defs/id"
+          }
         },
         "review": {
           "description": "Human review, kept apart from proof and tests.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "spec_reviewed_by": { "type": "array", "items": { "type": "string" } },
-            "audit_reports": { "type": "array", "items": { "type": "string", "format": "uri" } }
+            "spec_reviewed_by": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "audit_reports": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uri"
+              }
+            }
           }
         },
-        "refs": { "type": "array", "items": { "type": "string" } }
+        "refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       },
-      "if": { "properties": { "evidence": { "const": "proven" } } },
-      "then": { "required": ["proof", "trusted"] }
+      "if": {
+        "properties": {
+          "evidence": {
+            "const": "proven"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "proof",
+          "trusted"
+        ]
+      }
     }
   }
 }
