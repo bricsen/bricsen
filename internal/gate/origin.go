@@ -170,6 +170,12 @@ func OriginOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) Origin {
 // about. Of several, the one whose id sorts first is named, and of that
 // attestor's statements the one whose digest sorts first, so the answer
 // never depends on the order files are read in.
+//
+// A curator who no longer stands behind a description says so by
+// withdrawing or disputing its claims in a newer attestation, in any role.
+// Their newest word on a claim cancels the older one, as it does for a
+// claim's level, and a curator whose newest word confirms none of the
+// manifest's claims is not counted.
 func curatorOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) (id, statement string) {
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
@@ -181,7 +187,7 @@ func curatorOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) (id, st
 			continue
 		}
 		t := attestorFor(in.Policy, a)
-		if t == nil {
+		if t == nil || !standsBehind(in, m, artifact, t.ID) {
 			continue
 		}
 		if id == "" || t.ID < id || (t.ID == id && a.Source < statement) {
@@ -189,4 +195,16 @@ func curatorOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) (id, st
 		}
 	}
 	return id, statement
+}
+
+// standsBehind says whether an attestor's newest word on at least one of the
+// manifest's claims is a confirmation.
+func standsBehind(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, attestor string) bool {
+	for i := range m.Claims {
+		latest, _ := latestWords(in, m, artifact, m.Claims[i].ID)
+		if w, ok := latest[attestor]; ok && w.verdict == "confirmed" {
+			return true
+		}
+	}
+	return false
 }

@@ -494,7 +494,9 @@ func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[s
 				(firstHand != "asserted" && c.FirstHandLevels[claim.ID] == firstHand)
 		}
 	}
-	var relied []any
+	// Never nil: a block chosen with no claim about the whole of what was
+	// asked relies on none, and the lockfile says so with an empty list.
+	relied := []any{}
 	for _, claim := range m.Claims {
 		if earned[claim.ID] {
 			relied = append(relied, Relied(in, c, claim.ID))

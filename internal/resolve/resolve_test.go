@@ -554,6 +554,26 @@ func TestAProofOfAPartDoesNotSetTheBlocksLevel(t *testing.T) {
 	}
 }
 
+// A project that takes blocks nobody it trusts has backed can be given one
+// with no claim about the whole of what it asked for. The lockfile entry then
+// relies on no claim, and says so with an empty list, as its schema requires.
+func TestABlockWithOnlyAPartClaimedReliesOnNothing(t *testing.T) {
+	part := block("part", "1.0.0", "released", "proven", parse)
+	part.Claims[0].Extent = "part"
+	in := fixture("open")
+	in.Index = []doc.IndexedManifest{part}
+	req := doc.Request{Capabilities: []string{parse}}
+	res := Select(in, req)
+	if len(res.Ranked) != 1 || res.Ranked[0].Stated != "asserted" {
+		t.Fatalf("ranked %+v, excluded %+v", res.Ranked, res.Excluded)
+	}
+	entry := Entry(in, &res.Ranked[0], req, "sha256:snapshot")
+	raw, err := json.Marshal(entry["relied_on"])
+	if err != nil || string(raw) != "[]" {
+		t.Errorf("relied_on is written as %s (%v), want an empty list", raw, err)
+	}
+}
+
 // A claim that names its capabilities counts for those alone, and a block
 // is as good for a request as for the capability it covers least well.
 func TestABlockIsRankedByTheCapabilityAskedFor(t *testing.T) {

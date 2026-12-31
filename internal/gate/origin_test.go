@@ -20,6 +20,7 @@ const (
 func released() (*doc.IndexedManifest, doc.Artifact) {
 	m := &doc.IndexedManifest{Digest: manifest}
 	m.Source.Repo, m.Source.Commit = pruvo, built
+	m.Claims = []doc.Claim{{ID: "main", Evidence: "audited"}, {ID: "other", Evidence: "tested"}}
 	return m, doc.Artifact{Type: "archive", URL: pruvo + "/releases/download/x/x.tar.gz", Digest: archive}
 }
 
@@ -120,7 +121,58 @@ func described(m *doc.IndexedManifest, a doc.Artifact, signer string) doc.Attest
 	at.Predicate.ManifestDigest = m.Digest
 	at.Predicate.Role, at.Predicate.Basis = "curator", "recorded"
 	at.Predicate.Issued, at.Predicate.Expires = "2027-01-01", "2027-12-31"
+	at.Predicate.Claims = said("main", "confirmed")
 	return at
+}
+
+// said is one word on one claim, as an attestation's list of claims.
+func said(claim, verdict string) []struct {
+	ID      string `json:"id"`
+	Verdict string `json:"verdict"`
+	Level   string `json:"level"`
+} {
+	var at doc.Attestation
+	at.Predicate.Claims = append(at.Predicate.Claims, struct {
+		ID      string `json:"id"`
+		Verdict string `json:"verdict"`
+		Level   string `json:"level"`
+	}{claim, verdict, "audited"})
+	return at.Predicate.Claims
+}
+
+// A curator disowns a description by withdrawing or disputing what they
+// confirmed in it, in a newer attestation and in any role. The origin is
+// then not shown. Confirming again later, or still confirming another claim,
+// keeps them behind it.
+func TestACuratorWhoWithdrawsNoLongerStandsBehindTheDescription(t *testing.T) {
+	m, a := released()
+	files := []doc.Provenance{by(release, actions, archive)}
+	first := described(m, a, "registry@example.test")
+	later := func(issued, role, claim, verdict string) doc.Attestation {
+		at := described(m, a, "registry@example.test")
+		at.Source = "sha256:" + issued + role + claim + verdict
+		at.Predicate.Issued, at.Predicate.Role = issued, role
+		at.Predicate.Claims = said(claim, verdict)
+		return at
+	}
+	for name, tc := range map[string]struct {
+		atts  []doc.Attestation
+		shown bool
+	}{
+		"withdrawn as curator":               {[]doc.Attestation{first, later("2027-01-05", "curator", "main", "withdrawn")}, false},
+		"withdrawn, read in the other order": {[]doc.Attestation{later("2027-01-05", "curator", "main", "withdrawn"), first}, false},
+		"disputed in another role":           {[]doc.Attestation{first, later("2027-01-05", "auditor", "main", "disputed")}, false},
+		"a withdrawal not yet issued":        {[]doc.Attestation{first, later("2027-02-01", "curator", "main", "withdrawn")}, true},
+		"withdrawn, then confirmed again":    {[]doc.Attestation{first, later("2027-01-05", "curator", "main", "withdrawn"), later("2027-01-08", "curator", "main", "confirmed")}, true},
+		"one claim withdrawn, one confirmed": {[]doc.Attestation{first, later("2027-01-05", "curator", "main", "withdrawn"), later("2027-01-05", "curator", "other", "confirmed")}, true},
+		"only ever a dispute":                {[]doc.Attestation{later("2027-01-05", "curator", "main", "disputed")}, false},
+		"a word on no claim of the manifest": {[]doc.Attestation{later("2027-01-05", "curator", "gone", "confirmed")}, false},
+	} {
+		o := OriginOf(trusting(files, tc.atts...), m, a)
+		if o.Shown != tc.shown || (tc.shown && o.Curator != "registry") || (!tc.shown && !strings.Contains(o.Why, "signed neither")) {
+			t.Errorf("%s: origin = %+v", name, o)
+		}
+	}
 }
 
 func trusting(ps []doc.Provenance, atts ...doc.Attestation) *Input {

@@ -54,9 +54,10 @@ the block does.
 
 A claim that rests on an audit lists it under `review.audits`, with who did
 it, when, and the version or commit it covered. An audit says nothing about
-code it did not look at. When no audit of a claim stated as `audited` covers
-the block's own version or commit, `verify` warns `audit-of-other-code` and
-says what was audited instead. The level is not changed. Whether an old
+code it did not look at. When the project relies on a claim stated as
+`audited` and no listed audit covers the block's own version or commit,
+`verify` warns `audit-of-other-code`. It says what was audited instead, or
+that the manifest does not say. The level is not changed. Whether an old
 audit still counts is for the attestor who confirms the claim and the
 project that trusts that attestor.
 
@@ -343,6 +344,10 @@ statement:
 - An attestation in the role `curator`, about that artifact and that
   manifest, by an attestor the project's policy trusts. It names who answers
   for the description.
+
+A curator stops answering for a description by withdrawing or disputing its
+claims in a newer attestation. Once their newest word confirms none of the
+manifest's claims, they no longer count as its curator.
 
 The publisher's signature on its files is not its agreement with a
 description it did not write. Bricsen keeps the two apart everywhere. The
