@@ -163,9 +163,6 @@ unchecked word that its own code keeps the limit.
 
 `verify` reports each one the lockfile does not record, at every trust level.
 
-It does not write `bricsen.lock` itself yet. It prints the entry to add.
-
-
 ## For agents: the MCP server
 
 `bricsen mcp` serves the index to an agent over the Model Context Protocol, on stdin and

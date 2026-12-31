@@ -70,6 +70,25 @@ func TestResolveWritesAndUpdatesTheLockfile(t *testing.T) {
 		t.Fatalf("another block for the same request: %s", got)
 	}
 
+	// The same capabilities in another order are the same request.
+	two := func(name string, capabilities ...any) map[string]any {
+		e := lockEntry(name, "1.0.0", "")
+		e["selection"].(map[string]any)["request"].(map[string]any)["capabilities"] = capabilities
+		return e
+	}
+	put(two("both", "serialization.json.parse", "serialization.json.ijson-check"))
+	put(two("both-again", "serialization.json.ijson-check", "serialization.json.parse"))
+	if got := lockedNames(t, path); got != "alpha@2.0.0 beta@1.0.0 both-again@1.0.0" {
+		t.Fatalf("the same request in another order: %s", got)
+	}
+	put(lockEntry("beta", "1.0.0", "serialization.json.parse"))
+	if _, err := writeLock(path, policyA, lockEntry("both-again", "0.9.0", "serialization.msgpack.parse")); err != nil {
+		t.Fatal(err)
+	}
+	if got := lockedNames(t, path); got != "alpha@2.0.0 beta@1.0.0 both-again@0.9.0" {
+		t.Fatalf("after replacing by name: %s", got)
+	}
+
 	// What the file says besides its blocks is kept.
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -84,7 +103,7 @@ func TestResolveWritesAndUpdatesTheLockfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lock.Unvetted) != 1 || lock.Unvetted[0].Dependency != "some-crate" || len(lock.Blocks) != 3 {
+	if len(lock.Unvetted) != 1 || lock.Unvetted[0].Dependency != "some-crate" || len(lock.Blocks) != 4 {
 		t.Errorf("the unvetted list was not kept: %+v", lock)
 	}
 
