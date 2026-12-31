@@ -76,3 +76,15 @@ jobs:
       - name: Sign out
         if: always()
         run: docker logout ghcr.io
+
+      - name: Read it back as anyone would
+        # Signed out, with an empty cache and no credentials to find: this
+        # fails if the package is not public.
+        working-directory: examples
+        env:
+          PINNED: ${{ steps.push.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/no-credentials"
+          mkdir -p "$DOCKER_CONFIG"
+          BRICSEN_CACHE="$RUNNER_TEMP/cache-public" "$RUNNER_TEMP/bricsen" verify -index "$PINNED"
