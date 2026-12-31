@@ -52,7 +52,7 @@ func block(t *testing.T) *doc.IndexedManifest {
 	return nil
 }
 
-// request says what examples/attestations/pruvo-json.re-runner.yaml says.
+// request says what the fixture attestation pruvo-json.re-runner.yaml says.
 func request(t *testing.T) Request {
 	b := block(t)
 	artifact, err := PickArtifact(b, "")
