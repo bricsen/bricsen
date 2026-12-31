@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -531,5 +533,40 @@ func TestTheSnapshotCountsBothKindsInOneFolder(t *testing.T) {
 		if snap(dir, dir) != both {
 			t.Fatal("the snapshot of the same folder changed")
 		}
+	}
+}
+
+// Two claims may give one condition id different wordings. Accepting the id
+// alone would accept a wording nobody read against the code.
+func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
+	var m doc.Manifest
+	m.Claims = []doc.Claim{
+		{ID: "one", Evidence: "proven", Conditions: []doc.Condition{{ID: "input", Text: "The input is UTF-8.", Enforced: "caller"}}},
+		{ID: "two", Evidence: "proven", Conditions: []doc.Condition{{ID: "input", Text: "The input is under 1 MiB.", Enforced: "caller"}}},
+		{ID: "three", Evidence: "proven", Conditions: []doc.Condition{{ID: "same", Text: "No other thread writes.", Enforced: "caller"}}},
+		{ID: "four", Evidence: "proven", Conditions: []doc.Condition{{ID: "same", Text: "No other thread writes.", Enforced: "caller"}}},
+	}
+	entry := func() map[string]any {
+		var relied []any
+		for _, c := range m.Claims {
+			relied = append(relied, map[string]any{"claim": c.ID})
+		}
+		return map[string]any{"relied_on": relied}
+	}
+	var errs strings.Builder
+	if msg := takeOn(&m, entry(), nil, []string{"input"}, &errs); !strings.Contains(msg, "CLAIM=CONDITION") {
+		t.Errorf("the id alone was taken for both wordings: %q", msg)
+	}
+	e := entry()
+	if msg := takeOn(&m, e, nil, []string{"one=input", "same"}, &errs); msg != "" {
+		t.Fatal(msg)
+	}
+	var got []string
+	for _, r := range e["relied_on"].([]any) {
+		r := r.(map[string]any)
+		got = append(got, fmt.Sprint(r["claim"], r["caller_ensures"]))
+	}
+	if want := []string{"one[input]", "two<nil>", "three[same]", "four[same]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

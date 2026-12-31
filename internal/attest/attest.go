@@ -109,6 +109,9 @@ func Statement(r Request) ([]byte, error) {
 		if name == "" {
 			name = r.Artifact.Ref
 		}
+		if name == "" {
+			name = r.Artifact.URL
+		}
 		subject["name"] = name
 		subject["digest"] = map[string]any{"sha256": strings.TrimPrefix(r.Artifact.Digest, "sha256:")}
 	default:

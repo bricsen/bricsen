@@ -121,7 +121,8 @@ bricsen resolve ... -acknowledge deep-values-overflow-on-drop -ensure input-size
 
 `-ensure CONDITION` covers every claim that states the condition, and `-ensure CLAIM=CONDITION`
 only one. Claims that state the same condition in the same words share one line here and one
-finding in `verify`.
+finding in `verify`. When claims word one condition differently, each wording is a line of its
+own and has to be accepted as `CLAIM=CONDITION`.
 
 `verify` reports each one the lockfile does not record, at every trust level.
 

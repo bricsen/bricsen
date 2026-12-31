@@ -338,3 +338,18 @@ func TestSigningNeedsADateBeforeItLogs(t *testing.T) {
 		t.Errorf("a version 1 log dates its own entries and needs none: %v", err)
 	}
 }
+
+// An archive has a url and a digest and nothing else to be named by.
+func TestAnArchiveIsNamedByItsURL(t *testing.T) {
+	r := request(t)
+	hex := strings.Repeat("cd", 32)
+	r.Artifact = doc.Artifact{Type: "archive", URL: "https://example.com/proxy-1.0.0.tar.gz", Digest: "sha256:" + hex}
+	body, err := Statement(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"sha256": "`+hex+`"`) ||
+		!strings.Contains(string(body), `"name": "https://example.com/proxy-1.0.0.tar.gz"`) {
+		t.Errorf("statement = %s", body)
+	}
+}
