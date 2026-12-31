@@ -579,3 +579,34 @@ func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+// A signed entry that links to nothing is reported as rejected when the
+// folder is loaded. It must not also stop the snapshot, or verify would end
+// before printing what it found. An unsigned one still stops it, as loading
+// that folder does.
+func TestTheSnapshotLeavesOutASignedLinkToNothing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.sigstore.json"), []byte("signed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshotOf(nil, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "b.sigstore.json")); err != nil {
+		t.Skip("cannot make a link here:", err)
+	}
+	after, err := snapshotOf(nil, dir, "")
+	if err != nil {
+		t.Fatalf("a signed link to nothing stopped the snapshot: %v", err)
+	}
+	if after != before {
+		t.Error("a link to nothing changed the snapshot")
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "c.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := snapshotOf(nil, "", dir); err == nil {
+		t.Error("an unsigned link to nothing was passed over")
+	}
+}

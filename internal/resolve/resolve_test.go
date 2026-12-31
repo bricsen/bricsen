@@ -462,3 +462,35 @@ func TestVersionNumbersOfAnySizeCompare(t *testing.T) {
 		}
 	}
 }
+
+// The attestations an entry names are the ones its level rests on. A
+// confirmation that its attestor later withdrew, and one made at a level the
+// policy does not trust its attestor for, back nothing.
+func TestEntryNamesOnlyTheAttestationsThatStillCount(t *testing.T) {
+	in := fixture("trusted-only")
+	in.Policy.Attestors = append(in.Policy.Attestors,
+		doc.Attestor{ID: "fuzzer", Identity: "fuzzer", Levels: []string{"fuzzed"}})
+	two := block("two", "1.0.0", "released", "audited", parse)
+	stands := word(two, "auditor", "confirmed", "audited", "recorded", "")
+	earlier := word(two, "curator", "confirmed", "audited", "first-hand", "")
+	withdrawn := word(two, "curator", "withdrawn", "", "first-hand", "")
+	withdrawn.Predicate.Issued = "2027-01-15"
+	tooHigh := word(two, "fuzzer", "confirmed", "audited", "first-hand", "")
+	in.Index = []doc.IndexedManifest{two}
+	in.Attestations = []doc.Attestation{earlier, tooHigh, stands, withdrawn}
+
+	req := doc.Request{Capabilities: []string{parse}}
+	res := Select(in, req)
+	chosen := res.Chosen()
+	if chosen == nil || chosen.Trusted != "audited" {
+		t.Fatalf("chosen = %+v", chosen)
+	}
+	relied := Entry(in, chosen, req, "sha256:snapshot")["relied_on"].([]any)
+	if len(relied) != 1 {
+		t.Fatalf("relied on %v", relied)
+	}
+	got := relied[0].(map[string]any)["attestations"]
+	if !reflect.DeepEqual(got, []any{stands.Source}) {
+		t.Errorf("backing = %v, want only %s", got, stands.Source)
+	}
+}
