@@ -367,3 +367,19 @@ func TestSameDayStatementsDoNotDependOnOrder(t *testing.T) {
 		}
 	}
 }
+
+// An image that says which commit it was built from is still pinned by its
+// digest: evidence about the commit is not evidence about the image.
+func TestAnImageIsPinnedByItsDigest(t *testing.T) {
+	image := doc.Artifact{Type: "oci-image", Ref: "ghcr.io/x/y", Commit: "c0ffee", Digest: "sha256:aa"}
+	if image.Pin() != "sha256:aa" {
+		t.Errorf("pin = %q", image.Pin())
+	}
+	source := doc.Artifact{Type: "git", Repo: "https://example.test/repo", Commit: "c0ffee"}
+	if source.Is(image) || image.Is(source) {
+		t.Error("the source and the image built from it were taken for one artifact")
+	}
+	if !image.Is(image) || !source.Is(source) {
+		t.Error("an artifact is not itself")
+	}
+}
