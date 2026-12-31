@@ -1,9 +1,9 @@
 # An example lockfile. Its digests are those of the files in this repository:
-# examples/bricsen.policy.yaml, the manifest in index/, and the attestation in
-# examples/attestations/. "bricsen digest FILE" prints one, and the tests fail
+# examples/bricsen.policy.yaml, the manifest in index/, and the signed
+# attestation in signed/. "bricsen digest FILE" prints one, and the tests fail
 # when a file changes without its digest here.
-# The index snapshot counts the bundles in provenance/ too, so verify replays
-# the choice when it is given them: -attestations ../provenance
+# The index snapshot counts every bundle in signed/, so verify replays the
+# choice when it is given them: -attestations ../signed
 schema: bricsen/lock/v0
 policy_digest: sha256:328c0f49da65d12f08af04ccb2f131781cddbd2980381e41b9bfd1b72615e67a
 blocks:
@@ -17,10 +17,10 @@ blocks:
     relied_on:
       - claim: json-parse-exact
         effective_level: proven
-        attestations: [sha256:8850d3ed765dc7fa1e1cdd6aa62eb05138ee0498651a05dc690e740f57f8196d]
+        attestations: [sha256:cb81016c17812a4ad1e23dcc3780c969536dc741f6346b7c1ad2ec6e3cd23d21]
       - claim: json-parse-bounded-work
         effective_level: proven
-        attestations: [sha256:8850d3ed765dc7fa1e1cdd6aa62eb05138ee0498651a05dc690e740f57f8196d]
+        attestations: [sha256:cb81016c17812a4ad1e23dcc3780c969536dc741f6346b7c1ad2ec6e3cd23d21]
     acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]
     # How the block was chosen. "bricsen verify" replays it when it is given the
     # same index snapshot, and fails if the rule would choose another block.
@@ -28,8 +28,8 @@ blocks:
       request:
         capabilities: [serialization.json.parse]
         languages: [rust]
-      index: sha256:caa8d222445f378238b31a95df3d9bd55cd1d2f96494293c90f961fd031994c6
-      date: 2027-01-15
+      index: sha256:7c0a9e3fc1373ea7f86d45f676568722e3ac18de96d460dad53f416381d6d726
+      date: 2026-12-31
 unvetted:
   - dependency: some-crate
     version: 1.4.2

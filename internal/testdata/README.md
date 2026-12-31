@@ -14,6 +14,6 @@ digest here stops matching its file.
 `sigstore/trusted_root.json` is a copy of Sigstore's public trusted root, taken
 on 2026-12-31 from `targets/trusted_root.json` in
 github.com/sigstore/root-signing. With it the tests check the real signatures
-in `provenance/` without the network. It was not fetched through Sigstore's
+in `signed/` without the network. It was not fetched through Sigstore's
 update framework, which is what the tool itself uses, so treat it as test
 data only.

@@ -47,8 +47,8 @@ conditions and what it still rests on.
 |---|---|
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. Each is the file its publisher released, unchanged |
-| `provenance/` | The signed build provenance of each release in the index, as its publisher released it |
-| `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
+| `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), and the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`) |
+| `examples/` | An example project: its policy and its lockfile |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
@@ -65,14 +65,20 @@ go on, 1 when it may not, and 2 when it could not run.
 ```bash
 go build -o bricsen ./cmd/bricsen
 cd examples
-../bricsen verify -index ../index -today 2027-01-15
-../bricsen verify -index ../index -today 2027-01-15 -attestations ../provenance -unsigned-attestations attestations
+../bricsen verify -index ../index -today 2026-12-31
+../bricsen verify -index ../index -today 2026-12-31 -attestations ../signed
 ```
 
-`-today` is given because the example attestation is dated in January 2027.
-The first warns that nothing backs the example's claims and that its origin is
-not shown. The second reads the release's signed build provenance and the
-example attestation, and passes without a word about either.
+`-today` gives the date to check on, so that the example reads the same on any
+day. Without it `verify` uses the current date. The first warns that nothing backs the example's claims and that its origin is
+not shown. The second reads the signed files, checks each signature against
+Sigstore's public root, and passes without a word: the release's build
+provenance shows where the files came from, and the registry's attestation
+backs the claims. That attestation is real. The registry's workflow re-ran
+the proofs from the released archive and signed what it reproduced. It
+expires on 2027-12-31. On a later date the example warns again unless the
+proofs are re-run, and from 2027-07-01 it warns that the policy's exception
+for `some-crate` has run out.
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
 statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
@@ -86,8 +92,8 @@ transparency log, and that its predicate fits the schema. The signer is the iden
 certificate proves, and the gate compares that with the policy's attestors. A bundle that fails
 any check is reported and never counts.
 
-It cannot yet fetch bundles from a registry, and no signed Bricsen attestation has been made so
-far. `-unsigned-attestations` reads plain files for trying things out, and proves nothing about
+It cannot yet fetch bundles from a registry. The signed attestations made so far are in
+`signed/`. `-unsigned-attestations` reads plain files for trying things out, and proves nothing about
 who wrote them.
 
 What a finding does depends on the project's trust level:
@@ -206,7 +212,7 @@ of the release.
 
 Put a release's provenance bundle in the folder given as `-attestations`,
 beside the signed attestations. Those of the blocks in this index are in
-`provenance/`. Bricsen checks its signature the same way
+`signed/`. Bricsen checks its signature the same way
 and then asks one question. Does one statement tie this block to its
 publisher? It does when the statement:
 
@@ -257,7 +263,10 @@ attestation unsigned on every run. The other signs it
 with Sigstore, and runs only when someone starts the workflow by hand on
 `main` and asks for a signature, because a signature's log entry is public
 and permanent. The signed bundle is kept with the run. Nothing is written
-back to the repository.
+back to the repository by the workflow: a signed bundle is added to `signed/`
+by a pull request, like any other change. A project that trusts this
+workflow, as the example policy does, then sees the block's proven claims as
+proven first-hand.
 
 ## Attesting
 
@@ -279,8 +288,10 @@ that log entry, which names the signer, is public and cannot be removed**, so si
 happens unless `-sign` is given. The identity comes from the GitHub Actions job it runs in (the
 job needs the `id-token: write` permission), or from a token in `SIGSTORE_ID_TOKEN`.
 
-After signing, the bundle is read back exactly as `bricsen verify` reads it. Signing against real
-services has not been run yet: the tests sign with a throwaway certificate authority.
+After signing, the bundle is read back exactly as `bricsen verify` reads it. The tests of
+signing use a throwaway certificate authority, so they leave nothing in a public log. The
+bundles in `signed/` were signed with Sigstore's public services, and the tests check those
+signatures against a copy of Sigstore's public root.
 
 ## Check your changes
 
