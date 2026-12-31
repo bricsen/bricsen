@@ -178,3 +178,26 @@ func TestIndexPushRefusesAnIndexItCannotRead(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, errs.String())
 	}
 }
+
+// One index kept in two places, or named in two spellings, is one index.
+func TestTheSameIndexInTwoPlacesIsOneIndex(t *testing.T) {
+	d := "sha256:" + strings.Repeat("a", 64)
+	other := "sha256:" + strings.Repeat("b", 64)
+	lock := func(sources ...string) *doc.Lock {
+		l := &doc.Lock{}
+		for _, s := range sources {
+			l.Blocks = append(l.Blocks, doc.LockedBlock{Selection: &doc.Selection{Source: s}})
+		}
+		return l
+	}
+	got, err := lockedIndex(lock("mirror.example/index@"+d, "ghcr.io/bricsen/index:v1@"+d, "ghcr.io/bricsen/index@"+d))
+	if err != nil || got != "oci://ghcr.io/bricsen/index@"+d {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if _, err := lockedIndex(lock("ghcr.io/bricsen/index@"+d, "ghcr.io/bricsen/index@"+other)); err == nil {
+		t.Error("two indexes were taken as one")
+	}
+	if got, err := lockedIndex(lock("", "")); got != "" || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+}

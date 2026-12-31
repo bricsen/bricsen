@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -232,5 +233,101 @@ func TestPushRefusesADigest(t *testing.T) {
 	d, _ := img.Digest()
 	if _, err := Push(context.Background(), "localhost:1/i@"+d.String(), img, Options{}); err == nil {
 		t.Error("a push to a digest was tried")
+	}
+}
+
+// A registry, or something between it and the reader, that serves other
+// bytes of the same size under a layer's digest is found out before
+// anything is kept, even when those bytes are a tar file that ends early.
+func TestFetchRefusesALayerThatIsNotItsDigest(t *testing.T) {
+	ctx := context.Background()
+	// An index whose tar file is followed by more bytes, as a tar file may be.
+	whole := append(layer(t, tar.Header{Typeflag: tar.TypeReg, Name: "index/a/1.0.0/block.yaml"}), make([]byte, 4096)...)
+	base := mutate.ConfigMediaType(mutate.MediaType(empty.Image, types.OCIManifestSchema1), ConfigType)
+	good, err := mutate.AppendLayers(base, static.NewLayer(whole, LayerType))
+	if err != nil {
+		t.Fatal(err)
+	}
+	layers, _ := good.Layers()
+	want, _ := layers[0].Digest()
+	// The same bytes with one changed after the tar file's end, where a
+	// reader of tar files never looks.
+	altered := append([]byte(nil), whole...)
+	altered[len(altered)-1] ^= 1
+
+	inner := gcr.New()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/blobs/"+want.String()) {
+			w.Write(altered)
+			return
+		}
+		inner.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	host := strings.TrimPrefix(s.URL, "http://")
+	pinned, err := Push(ctx, host+"/i:latest", good, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	if _, err := Fetch(ctx, pinned, cache, Options{}); err == nil {
+		t.Fatal("altered bytes were taken as the index")
+	}
+	if left, _ := os.ReadDir(cache); len(left) != 0 {
+		t.Errorf("a refused fetch left %d entries in the cache", len(left))
+	}
+}
+
+func TestPlainHTTPIsOnlyForThisMachine(t *testing.T) {
+	reached := false
+	rt := httpsOnly{roundTrip(func(*http.Request) (*http.Response, error) {
+		reached = true
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	})}
+	for url, allowed := range map[string]bool{
+		"http://10.23.45.67:5000/v2/":  false,
+		"http://registry.local/v2/":    false,
+		"http://ghcr.io/v2/":           false,
+		"http://localhost.example/v2/": false,
+		"http://127.0.0.1:5000/v2/":    true,
+		"http://localhost:5000/v2/":    true,
+		"http://[::1]:5000/v2/":        true,
+		"https://10.23.45.67:5000/v2/": true,
+		"https://ghcr.io/v2/":          true,
+	} {
+		reached = false
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = rt.RoundTrip(req)
+		if (err == nil) != allowed || reached != allowed {
+			t.Errorf("%s: allowed %v, want %v", url, err == nil, allowed)
+		}
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestPackRefusesAPathAFetchWouldRefuse(t *testing.T) {
+	index, signed := folders(t)
+	write(t, index, map[string]string{"notes:extra": "x"})
+	if _, err := Pack(index, signed); err == nil {
+		t.Error("a file was packed that no fetch would unpack")
+	}
+}
+
+func TestPinnedGivesOneSpelling(t *testing.T) {
+	d := "sha256:" + strings.Repeat("a", 64)
+	for _, ref := range []string{"ghcr.io/bricsen/index@" + d, "ghcr.io/bricsen/index:v1@" + d, Scheme + "ghcr.io/bricsen/index@" + d} {
+		digest, plain, err := Pinned(ref)
+		if err != nil || digest != d || plain != "ghcr.io/bricsen/index@"+d {
+			t.Errorf("Pinned(%q) = %q, %q, %v", ref, digest, plain, err)
+		}
+	}
+	if _, _, err := Pinned("ghcr.io/bricsen/index:v1"); err == nil {
+		t.Error("a tag was taken as pinned")
 	}
 }

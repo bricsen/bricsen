@@ -83,25 +83,33 @@ func cacheDir() (string, error) {
 // different indexes give no single answer, and that is an error: the caller
 // must then say which index to read.
 func lockedIndex(lock *doc.Lock) (string, error) {
-	seen := map[string]bool{}
+	// An index is its digest, wherever it is kept and however the
+	// reference is spelled. Of several places for one index, the first in
+	// order is read, so the answer does not depend on the lockfile's order.
+	seen := map[string]string{}
 	for _, b := range lock.Blocks {
-		if b.Selection != nil && b.Selection.Source != "" {
-			seen[b.Selection.Source] = true
+		if b.Selection == nil || b.Selection.Source == "" {
+			continue
 		}
-	}
-	switch len(seen) {
-	case 0:
-		return "", nil
-	case 1:
-		for source := range seen {
-			return registry.Scheme + source, nil
+		digest, source, err := registry.Pinned(b.Selection.Source)
+		if err != nil {
+			return "", fmt.Errorf("%s %s: %w", b.Name, b.Version, err)
+		}
+		if was, ok := seen[digest]; !ok || source < was {
+			seen[digest] = source
 		}
 	}
 	var all []string
-	for source := range seen {
+	for _, source := range seen {
 		all = append(all, source)
 	}
 	sort.Strings(all)
+	switch len(all) {
+	case 0:
+		return "", nil
+	case 1:
+		return registry.Scheme + all[0], nil
+	}
 	return "", fmt.Errorf("the lockfile's blocks were chosen from %d different indexes (%s), so name the one to read with -index",
 		len(all), strings.Join(all, ", "))
 }

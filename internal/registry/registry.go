@@ -16,6 +16,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -45,9 +47,10 @@ const (
 	IndexDir  = "index"
 	SignedDir = "signed"
 
-	// maxBytes and maxFiles bound what a fetch will unpack. The index is
-	// small text files; an artifact past these is not an index.
-	maxBytes = 256 << 20
+	// maxBytes and maxFiles bound what is packed and what a fetch will
+	// unpack. The index is small text files; an artifact past these is not
+	// an index. A fetched layer is held in memory while it is checked.
+	maxBytes = 64 << 20
 	maxFiles = 100_000
 
 	done = ".complete"
@@ -86,15 +89,26 @@ func Pack(indexDir, signedDir string) (v1.Image, error) {
 			if err != nil {
 				return err
 			}
+			// Nothing is packed that a fetch would then refuse.
+			name := as + "/" + filepath.ToSlash(rel)
+			if !validPath(name) {
+				return fmt.Errorf("%s cannot go in the index: its path has a part that not every system can hold", p)
+			}
 			total++
+			if total > maxFiles {
+				return fmt.Errorf("more than %d files, which is more than an index may hold", maxFiles)
+			}
 			if err := tw.WriteHeader(&tar.Header{
-				Typeflag: tar.TypeReg, Name: path.Join(as, filepath.ToSlash(rel)),
+				Typeflag: tar.TypeReg, Name: name,
 				Mode: 0o644, Size: int64(len(data)), Format: tar.FormatPAX,
 			}); err != nil {
 				return err
 			}
 			if _, err := tw.Write(data); err != nil {
 				return err
+			}
+			if buf.Len() > maxBytes {
+				return fmt.Errorf("more than %d bytes, which is more than an index may hold", maxBytes)
 			}
 		}
 		return nil
@@ -113,6 +127,9 @@ func Pack(indexDir, signedDir string) (v1.Image, error) {
 	if err := tw.Close(); err != nil {
 		return nil, err
 	}
+	if buf.Len() > maxBytes {
+		return nil, fmt.Errorf("more than %d bytes, which is more than an index may hold", maxBytes)
+	}
 	img := mutate.ConfigMediaType(mutate.MediaType(empty.Image, types.OCIManifestSchema1), ConfigType)
 	return mutate.AppendLayers(img, static.NewLayer(buf.Bytes(), LayerType))
 }
@@ -126,7 +143,28 @@ type Options struct {
 func (o Options) remote(ctx context.Context) []remote.Option {
 	return append([]remote.Option{
 		remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain),
+		remote.WithTransport(httpsOnly{remote.DefaultTransport}),
 	}, o.Remote...)
+}
+
+// httpsOnly refuses plain http to any host but this machine. The registry
+// client falls back to http for hosts on a private network when https
+// fails, and would then send credentials and take an index unprotected.
+type httpsOnly struct{ next http.RoundTripper }
+
+func (t httpsOnly) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme != "https" && !loopback(req.URL.Hostname()) {
+		return nil, fmt.Errorf("refusing to talk to %s without https", req.URL.Host)
+	}
+	return t.next.RoundTrip(req)
+}
+
+func loopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // Parse reads a registry reference, with or without the oci:// in front.
@@ -136,6 +174,20 @@ func Parse(ref string) (name.Reference, error) {
 		return nil, fmt.Errorf("%q is not a registry reference: %w", ref, err)
 	}
 	return r, nil
+}
+
+// Pinned reads a reference that must carry a digest. It returns the digest,
+// and the reference in its one plain spelling, with no tag.
+func Pinned(ref string) (digest, plain string, err error) {
+	r, err := Parse(ref)
+	if err != nil {
+		return "", "", err
+	}
+	d, ok := r.(name.Digest)
+	if !ok {
+		return "", "", fmt.Errorf("%q does not pin an index by its digest", ref)
+	}
+	return d.DigestStr(), d.Context().Digest(d.DigestStr()).String(), nil
 }
 
 // Push sends the artifact to ref, which names a tag, and returns the
@@ -176,7 +228,10 @@ func Fetch(ctx context.Context, ref, cacheDir string, o Options) (*Fetched, erro
 		return nil, err
 	}
 	pinned, ok := r.(name.Digest)
-	if !ok {
+	if ok {
+		// In its one plain spelling, without any tag that came with it.
+		pinned = r.Context().Digest(pinned.DigestStr())
+	} else {
 		d, err := remote.Head(r, o.remote(ctx)...)
 		if err != nil {
 			return nil, fmt.Errorf("could not find %s: %w", r, err)
@@ -236,7 +291,17 @@ func download(ref name.Digest, dir string, opts []remote.Option) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	if err := unpack(io.LimitReader(rc, maxBytes+1), tmp); err != nil {
+	// The layer's digest is checked only when it has been read to its end,
+	// and a tar file can end before its bytes do. So all of it is read, and
+	// checked, before any of it is unpacked.
+	layer, err := io.ReadAll(io.LimitReader(rc, maxBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(layer) > maxBytes {
+		return fmt.Errorf("it is larger than %d bytes", maxBytes)
+	}
+	if err := unpack(bytes.NewReader(layer), tmp); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(tmp, IndexDir)); err != nil {
@@ -254,6 +319,15 @@ func download(ref name.Digest, dir string, opts []remote.Option) error {
 		return err
 	}
 	return nil
+}
+
+// validPath says whether name may be a file in the artifact: a clean path
+// inside index/ or signed/, with nothing in it that would mean another
+// place on some system.
+func validPath(name string) bool {
+	top, _, inside := strings.Cut(name, "/")
+	return inside && (top == IndexDir || top == SignedDir) && path.Clean(name) == name &&
+		fs.ValidPath(name) && !strings.ContainsAny(name, `\:`)
 }
 
 // unpack writes the tar file's plain files under dir. It takes nothing but
@@ -276,10 +350,8 @@ func unpack(r io.Reader, dir string) error {
 		if h.Typeflag != tar.TypeReg {
 			return fmt.Errorf("%q is not a plain file", h.Name)
 		}
-		clean := path.Clean(h.Name)
-		top, _, inside := strings.Cut(clean, "/")
-		if clean != h.Name || !inside || (top != IndexDir && top != SignedDir) || !fs.ValidPath(clean) ||
-			strings.ContainsAny(clean, `\:`) {
+		clean := h.Name
+		if !validPath(clean) {
 			return fmt.Errorf("%q is not a path inside index/ or signed/", h.Name)
 		}
 		files++

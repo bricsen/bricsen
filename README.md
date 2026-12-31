@@ -153,7 +153,8 @@ run.
 
 ## The index in a registry
 
-Every command that takes `-index` takes a folder or a registry reference:
+`resolve`, `verify` and `mcp` take a folder or a registry reference as
+`-index`. (`attest` and `index push` read a folder only.)
 
 ```bash
 bricsen resolve -index oci://REGISTRY/NAME -capability serialization.json.parse -lock bricsen.lock
