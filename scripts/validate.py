@@ -132,17 +132,18 @@ for path in sorted(EXAMPLES.glob("*.lock")):
             if lim not in limits:
                 fail(where, f"{key[0]}: limitation {lim!r} is not in the manifest")
 
-for path in sorted(EXAMPLES.glob("attestation.*.yaml")):
+for path in sorted((EXAMPLES / "attestations").glob("*.yaml")):
     where = str(path.relative_to(ROOT))
     doc = load_yaml(path)
     if not check("attestation.schema.json", doc.get("predicate"), where):
         continue
-    key = (doc["block"]["name"], doc["block"]["version"])
-    manifest = manifests.get(key)
-    if manifest is None:
-        fail(where, f"{key[0]} {key[1]} is not in index/")
+    if not (doc.get("signer") or {}).get("identity"):
+        fail(where, "signer.identity is missing")
+    about = [m for m in manifests.values() if doc.get("subject") in m["artifacts"]]
+    if not about:
+        fail(where, "subject is not an artifact of any manifest in index/")
         continue
-    claims = {c["id"] for c in manifest["claims"]}
+    claims = {c["id"] for m in about for c in m["claims"]}
     for claim in doc["predicate"]["claims"]:
         if claim["id"] not in claims:
             fail(where, f"claim {claim['id']!r} is not in the manifest")

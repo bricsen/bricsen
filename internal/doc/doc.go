@@ -1,0 +1,367 @@
+// Package doc reads Bricsen's YAML documents and checks them against the schemas.
+package doc
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"gopkg.in/yaml.v3"
+
+	"github.com/bricsen/bricsen/spec"
+)
+
+// Schema names, as the files in spec/ are called.
+const (
+	ManifestSchema    = "manifest.schema.json"
+	AttestationSchema = "attestation.schema.json"
+	PolicySchema      = "policy.schema.json"
+	LockSchema        = "lock.schema.json"
+)
+
+// Artifact is what a project pins. Two artifacts are the same when every field matches.
+type Artifact struct {
+	Type    string `json:"type"`
+	Repo    string `json:"repo,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Version string `json:"version,omitempty"`
+	Ref     string `json:"ref,omitempty"`
+	Digest  string `json:"digest,omitempty"`
+}
+
+// Manifest is the part of block.yaml the gate reads.
+type Manifest struct {
+	Block struct {
+		Name         string   `json:"name"`
+		Version      string   `json:"version"`
+		Capabilities []string `json:"capabilities"`
+	} `json:"block"`
+	Artifacts []Artifact `json:"artifacts"`
+	Claims    []struct {
+		ID       string `json:"id"`
+		Evidence string `json:"evidence"`
+	} `json:"claims"`
+	Limitations []struct {
+		ID string `json:"id"`
+	} `json:"limitations"`
+}
+
+// Attestor is one entry of a policy's list of whose attestations count.
+type Attestor struct {
+	ID       string   `json:"id"`
+	Identity string   `json:"identity"`
+	Issuer   string   `json:"issuer"`
+	Levels   []string `json:"levels"`
+}
+
+// Policy is bricsen.policy.yaml.
+type Policy struct {
+	Trust     string     `json:"trust"`
+	Attestors []Attestor `json:"attestors"`
+	Require   []struct {
+		Capability  string `json:"capability"`
+		MinEvidence string `json:"min_evidence"`
+		Basis       string `json:"basis"`
+	} `json:"require"`
+	Exceptions []struct {
+		Dependency string `json:"dependency"`
+		Reason     string `json:"reason"`
+		Expires    string `json:"expires"`
+	} `json:"exceptions"`
+}
+
+// LockedBlock is one pinned block in a lockfile.
+type LockedBlock struct {
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Artifact       Artifact `json:"artifact"`
+	ManifestDigest string   `json:"manifest_digest"`
+	ReliedOn       []struct {
+		Claim          string   `json:"claim"`
+		EffectiveLevel string   `json:"effective_level"`
+		Attestations   []string `json:"attestations"`
+	} `json:"relied_on"`
+	AcknowledgedLimitations []string `json:"acknowledged_limitations"`
+}
+
+// Lock is bricsen.lock.
+type Lock struct {
+	PolicyDigest string        `json:"policy_digest"`
+	Blocks       []LockedBlock `json:"blocks"`
+	Unvetted     []struct {
+		Dependency string `json:"dependency"`
+		Version    string `json:"version"`
+		Reason     string `json:"reason"`
+	} `json:"unvetted"`
+}
+
+// Attestation is an attestation as the gate uses it: who signed, about which
+// artifact, and the predicate.
+type Attestation struct {
+	Signer struct {
+		Identity string `json:"identity"`
+		Issuer   string `json:"issuer"`
+	} `json:"signer"`
+	Subject   Artifact `json:"subject"`
+	Predicate struct {
+		ManifestDigest string `json:"manifest_digest"`
+		Role           string `json:"role"`
+		Basis          string `json:"basis"`
+		Claims         []struct {
+			ID      string `json:"id"`
+			Verdict string `json:"verdict"`
+			Level   string `json:"level"`
+		} `json:"claims"`
+		Issued  string `json:"issued"`
+		Expires string `json:"expires"`
+	} `json:"predicate"`
+}
+
+// IndexedManifest is a manifest with the digest of the file it came from.
+type IndexedManifest struct {
+	Manifest
+	Digest string
+	Path   string
+}
+
+// Digest returns the sha256 digest of a file's bytes, as the formats write it.
+func Digest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// Parse turns YAML into plain values. Every date stays a string, as the schemas describe it.
+func Parse(raw []byte) (any, error) {
+	var node yaml.Node
+	if err := yaml.Unmarshal(raw, &node); err != nil {
+		return nil, err
+	}
+	if node.Kind == 0 {
+		return nil, fmt.Errorf("the document is empty")
+	}
+	return plain(&node)
+}
+
+func plain(n *yaml.Node) (any, error) {
+	switch n.Kind {
+	case yaml.DocumentNode:
+		return plain(n.Content[0])
+	case yaml.AliasNode:
+		return plain(n.Alias)
+	case yaml.SequenceNode:
+		out := make([]any, 0, len(n.Content))
+		for _, c := range n.Content {
+			v, err := plain(c)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	case yaml.MappingNode:
+		out := make(map[string]any, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := n.Content[i]
+			if key.Kind != yaml.ScalarNode {
+				return nil, fmt.Errorf("line %d: a key must be plain text", key.Line)
+			}
+			if _, dup := out[key.Value]; dup {
+				return nil, fmt.Errorf("line %d: key %q appears twice", key.Line, key.Value)
+			}
+			v, err := plain(n.Content[i+1])
+			if err != nil {
+				return nil, err
+			}
+			out[key.Value] = v
+		}
+		return out, nil
+	case yaml.ScalarNode:
+		switch n.Tag {
+		case "!!null":
+			return nil, nil
+		case "!!bool":
+			return strconv.ParseBool(strings.ToLower(n.Value))
+		case "!!int":
+			i, err := strconv.ParseInt(n.Value, 0, 64)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %q is not a whole number this tool reads", n.Line, n.Value)
+			}
+			return json.Number(strconv.FormatInt(i, 10)), nil
+		case "!!float":
+			f, err := strconv.ParseFloat(n.Value, 64)
+			if err != nil {
+				return nil, fmt.Errorf("line %d: %q is not a number this tool reads", n.Line, n.Value)
+			}
+			return f, nil
+		default: // text, and dates, which stay text
+			return n.Value, nil
+		}
+	}
+	return nil, fmt.Errorf("line %d: unsupported YAML", n.Line)
+}
+
+var compiled = sync.OnceValues(func() (map[string]*jsonschema.Schema, error) {
+	c := jsonschema.NewCompiler()
+	c.AssertFormat()
+	names, err := fs.Glob(spec.FS, "*.schema.json")
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]string{}
+	for _, name := range names {
+		raw, err := spec.FS.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		schema, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		id, _ := schema.(map[string]any)["$id"].(string)
+		if id == "" {
+			return nil, fmt.Errorf("%s has no $id", name)
+		}
+		if err := c.AddResource(id, schema); err != nil {
+			return nil, err
+		}
+		ids[name] = id
+	}
+	out := map[string]*jsonschema.Schema{}
+	for name, id := range ids {
+		s, err := c.Compile(id)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		out[name] = s
+	}
+	return out, nil
+})
+
+// Validate checks a parsed document against one of the schemas.
+func Validate(schema string, v any) error {
+	schemas, err := compiled()
+	if err != nil {
+		return err
+	}
+	s, ok := schemas[schema]
+	if !ok {
+		return fmt.Errorf("no schema named %s", schema)
+	}
+	// The validator wants values as its own JSON reader makes them.
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	inst, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	return s.Validate(inst)
+}
+
+// load reads a YAML file, checks pick(document) against a schema, and fills out.
+func load(path, schema string, pick func(any) any, out any) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	v, err := Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if err := Validate(schema, pick(v)); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	js, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(js, out); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return raw, nil
+}
+
+func whole(v any) any { return v }
+
+// LoadPolicy reads a policy and returns it with the file's digest.
+func LoadPolicy(path string) (*Policy, string, error) {
+	var p Policy
+	raw, err := load(path, PolicySchema, whole, &p)
+	if err != nil {
+		return nil, "", err
+	}
+	return &p, Digest(raw), nil
+}
+
+// LoadLock reads a lockfile.
+func LoadLock(path string) (*Lock, error) {
+	var l Lock
+	if _, err := load(path, LockSchema, whole, &l); err != nil {
+		return nil, err
+	}
+	return &l, nil
+}
+
+// LoadIndex reads every block.yaml under dir/<name>/<version>/.
+func LoadIndex(dir string) ([]IndexedManifest, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*", "*", "block.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(paths)
+	var out []IndexedManifest
+	for _, path := range paths {
+		var m Manifest
+		raw, err := load(path, ManifestSchema, whole, &m)
+		if err != nil {
+			return nil, err
+		}
+		folder := filepath.Dir(path)
+		if filepath.Base(folder) != m.Block.Version || filepath.Base(filepath.Dir(folder)) != m.Block.Name {
+			return nil, fmt.Errorf("%s: the folder does not match %s/%s", path, m.Block.Name, m.Block.Version)
+		}
+		out = append(out, IndexedManifest{Manifest: m, Digest: Digest(raw), Path: path})
+	}
+	return out, nil
+}
+
+// LoadAttestations reads every .yaml file in dir as an unsigned attestation:
+// a signer, a subject and a predicate, in plain YAML. Nothing proves who wrote one.
+func LoadAttestations(dir string) ([]Attestation, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(paths)
+	var out []Attestation
+	for _, path := range paths {
+		var a Attestation
+		pick := func(v any) any {
+			m, _ := v.(map[string]any)
+			return m["predicate"]
+		}
+		if _, err := load(path, AttestationSchema, pick, &a); err != nil {
+			return nil, err
+		}
+		if a.Signer.Identity == "" {
+			return nil, fmt.Errorf("%s: signer.identity is missing", path)
+		}
+		if a.Subject.Type == "" {
+			return nil, fmt.Errorf("%s: subject is missing", path)
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}

@@ -45,18 +45,51 @@ conditions and what it still rests on.
 |---|---|
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms and "still trusted" terms |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
-| `examples/` | An example policy, lockfile and attestation |
+| `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
+| `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
+| `internal/` | The tool's parts: `doc` reads and validates the formats, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 
-Planned, not here yet: the `bricsen` command-line tool with its MCP server, and a GitHub Action
-that runs `bricsen verify`.
+Planned, not here yet: signed attestations, fetching from a registry, the MCP server, and a
+GitHub Action that runs `bricsen verify`.
+
+## The gate
+
+`bricsen verify` checks a project's lockfile against its policy. It exits 0 when the build may
+go on, 1 when it may not, and 2 when it could not run.
+
+```bash
+go build -o bricsen ./cmd/bricsen
+cd examples
+../bricsen verify -index ../index
+../bricsen verify -index ../index -unsigned-attestations attestations
+```
+
+**It cannot verify signatures yet.** Without attestations every claim counts as `asserted`.
+`-unsigned-attestations` reads them from plain files for trying things out, and nothing proves
+who wrote those files, so do not gate a real build on it.
+
+What a finding does depends on the project's trust level:
+
+| Finding | `trusted-only` | `trusted-preferred` | `open` |
+|---|---|---|---|
+| The pinned manifest or artifact changed, the block is not in the index, or the policy changed after the lockfile was written | Fails | Fails | Fails |
+| A claim the project relies on is weaker than when it was pinned, or a trusted attestor disputes it | Fails | Warns | Warns |
+| A block is below the policy's minimum evidence | Fails | Warns | Passes |
+| A dependency is not a block | Fails | Warns | Passes |
+| A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
+
+A block's evidence under a policy rule is the best level among the claims the lockfile relies on.
 
 ## Check your changes
 
 ```bash
 pip install -r requirements.txt
 python scripts/validate.py
+go vet ./... && go test ./...
 ```
+
+`bricsen digest FILE` prints the digest to put in a lockfile or an attestation after a file changes.
 
 ## License
 
