@@ -52,6 +52,7 @@ conditions and what it still rests on.
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
+| `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
 
 Planned, not here yet: fetching from a registry, and a
 GitHub Action that runs `bricsen verify`.
@@ -222,6 +223,25 @@ Only the statement's subjects and its certificate are read, never its
 predicate. The build is taken to belong to a repository when the certificate
 names that repository as the source, or when GitHub Actions issued the
 certificate and the workflow sits in the repository.
+
+## Re-running proofs
+
+A publisher's "proven" is its own word until someone else runs the proof.
+`scripts/rerun.py` does that for one block: it downloads the release archive
+the manifest pins, checks its digest, unpacks it, and runs each proven
+claim's `reproduce` steps there. It writes down which claims it reproduced.
+
+```
+scripts/rerun.py index/pruvo-json/0.1.1/block.yaml --work /tmp/rerun --out result.json
+```
+
+Those steps are commands the publisher wrote, so run them only where they can
+do no harm. The workflow `.github/workflows/rerun-proofs.yml` runs them in a
+job that holds no secrets, can only read this repository and has no signing
+identity. A second job, which runs nothing from a manifest or an archive,
+reads the result as data and writes the attestation it supports with
+`bricsen attest`, unsigned. Nothing is signed yet. When signing is turned on,
+it goes in that second job only.
 
 ## Attesting
 

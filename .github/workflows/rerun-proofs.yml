@@ -1,0 +1,132 @@
+name: Re-run proofs
+
+# Re-runs each block's proofs from its released archive, with the steps the
+# block's manifest gives. It is the work an independent "proven" attestation
+# rests on. Nothing here signs or publishes anything yet.
+#
+# The "rerun" job runs commands that a publisher wrote. It therefore holds
+# nothing worth taking: no secrets, a token that can only read this public
+# repository, and no signing identity. What it finds leaves the job as a
+# small result file.
+#
+# The "statement" job never runs anything from a manifest or an archive. It
+# reads the result as data and writes the attestation it would support,
+# unsigned. Signing belongs in this second job and nowhere else: when it is
+# turned on, this job gets "id-token: write" and passes -sign, and it must
+# then run only for the main branch.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "index/**"
+      - "scripts/rerun.py"
+      - ".github/workflows/rerun-proofs.yml"
+
+permissions: {}
+
+concurrency:
+  group: rerun-proofs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    name: Blocks with proofs to re-run
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      blocks: ${{ steps.find.outputs.blocks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - id: find
+        # The manifests are only read here. A name that is not a plain
+        # NAME@VERSION is dropped before it can reach another job.
+        run: |
+          blocks=$(python scripts/rerun.py --list index |
+            jq -c '[.[] | select(test("^[a-z0-9][a-z0-9-]*@[0-9A-Za-z.+-]+$"))]')
+          echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
+          echo "$blocks"
+
+  rerun:
+    name: Re-run ${{ matrix.block }}
+    needs: list
+    if: needs.list.outputs.blocks != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        block: ${{ fromJSON(needs.list.outputs.blocks) }}
+    env:
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: Re-run the proofs from the released archive
+        # The steps need rustup and cargo, which the runner has in ~/.cargo/bin.
+        run: |
+          RERUN_PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
+            python scripts/rerun.py "index/${BLOCK%@*}/${BLOCK#*@}/block.yaml" \
+              --work "$RUNNER_TEMP/rerun" --out "$RUNNER_TEMP/result.json"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: result-${{ matrix.block }}
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  statement:
+    name: Statement for ${{ matrix.block }}
+    needs: [list, rerun]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        block: ${{ fromJSON(needs.list.outputs.blocks) }}
+    env:
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: result-${{ matrix.block }}
+          path: ${{ runner.temp }}/result
+      - name: Write the unsigned statement
+        # The result is read as data. bricsen takes the artifact and the
+        # manifest digest from the index, and refuses a claim the block does
+        # not make, so a result cannot name anything of its own.
+        run: |
+          python3 scripts/rerun_statement.py "$RUNNER_TEMP/result/result.json" "$BLOCK" > "$RUNNER_TEMP/args"
+          go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
+          xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
+            -evidence "ci-run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            > "$RUNNER_TEMP/statement.json"
+          cat "$RUNNER_TEMP/statement.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: statement-${{ matrix.block }}
+          path: ${{ runner.temp }}/statement.json
+          retention-days: 30
