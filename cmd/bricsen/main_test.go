@@ -6,16 +6,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sigstore/sigstore-go/pkg/testing/ca"
 )
 
-const root = "../.."
+const repoRoot = "../.."
 
 func verifyExamples(t *testing.T, extra ...string) (int, string, string) {
 	t.Helper()
 	args := append([]string{"verify",
-		"-policy", filepath.Join(root, "examples", "bricsen.policy.yaml"),
-		"-lock", filepath.Join(root, "examples", "bricsen.lock"),
-		"-index", filepath.Join(root, "index"),
+		"-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"),
+		"-index", filepath.Join(repoRoot, "index"),
 		"-today", "2027-01-15"}, extra...)
 	var out, errs bytes.Buffer
 	code := run(args, &out, &errs)
@@ -26,7 +29,7 @@ func verifyExamples(t *testing.T, extra ...string) (int, string, string) {
 // This fails when the policy, the manifest or the attestation changes without
 // the digests in examples/bricsen.lock: run "bricsen digest" on the changed file.
 func TestExamplesHoldWithTheirAttestation(t *testing.T) {
-	code, out, errs := verifyExamples(t, "-unsigned-attestations", filepath.Join(root, "examples", "attestations"))
+	code, out, errs := verifyExamples(t, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
 	if code != 0 || !strings.Contains(out, "0 failure(s), 0 warning(s)") {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
 	}
@@ -45,12 +48,12 @@ func TestExamplesWarnWithoutAttestations(t *testing.T) {
 
 func TestTheLockfileNamesTheAttestationByDigest(t *testing.T) {
 	var out, errs bytes.Buffer
-	path := filepath.Join(root, "examples", "attestations", "pruvo-json.re-runner.yaml")
+	path := filepath.Join(repoRoot, "examples", "attestations", "pruvo-json.re-runner.yaml")
 	if code := run([]string{"digest", path}, &out, &errs); code != 0 {
 		t.Fatal(errs.String())
 	}
 	digest := strings.Fields(out.String())[0]
-	lock, err := os.ReadFile(filepath.Join(root, "examples", "bricsen.lock"))
+	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +64,7 @@ func TestTheLockfileNamesTheAttestationByDigest(t *testing.T) {
 
 func TestVerifyFailsUnderTrustedOnly(t *testing.T) {
 	dir := t.TempDir()
-	policy, err := os.ReadFile(filepath.Join(root, "examples", "bricsen.policy.yaml"))
+	policy, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +74,8 @@ func TestVerifyFailsUnderTrustedOnly(t *testing.T) {
 	}
 	var out, errs bytes.Buffer
 	code := run([]string{"verify", "-policy", strict,
-		"-lock", filepath.Join(root, "examples", "bricsen.lock"),
-		"-index", filepath.Join(root, "index"), "-today", "2027-01-15"}, &out, &errs)
+		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"),
+		"-index", filepath.Join(repoRoot, "index"), "-today", "2027-01-15"}, &out, &errs)
 	// The policy file changed, so the lockfile is stale, and nothing backs the claims.
 	if code != 1 || !strings.Contains(out.String(), "FAIL [policy-changed]") || !strings.Contains(out.String(), "FAIL [claim-weakened]") {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
@@ -89,15 +92,61 @@ func TestBadInputIsAUsageError(t *testing.T) {
 		"no command":          {},
 		"unknown command":     {"frobnicate"},
 		"no index":            {"verify"},
-		"a bad date":          {"verify", "-index", filepath.Join(root, "index"), "-today", "soon"},
-		"a policy off schema": {"verify", "-index", filepath.Join(root, "index"), "-policy", bad},
-		"a missing lockfile": {"verify", "-index", filepath.Join(root, "index"),
-			"-policy", filepath.Join(root, "examples", "bricsen.policy.yaml"), "-lock", filepath.Join(dir, "none")},
+		"a bad date":          {"verify", "-index", filepath.Join(repoRoot, "index"), "-today", "soon"},
+		"a policy off schema": {"verify", "-index", filepath.Join(repoRoot, "index"), "-policy", bad},
+		"a missing lockfile": {"verify", "-index", filepath.Join(repoRoot, "index"),
+			"-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"), "-lock", filepath.Join(dir, "none")},
 	} {
 		var out, errs bytes.Buffer
 		if code := run(args, &out, &errs); code != 2 {
 			t.Errorf("%s: exit %d, want 2\n%s", name, code, errs.String())
 		}
+	}
+}
+
+// trustedRoot writes the trusted root of a throwaway Sigstore to a file.
+func trustedRoot(t *testing.T, dir string) string {
+	t.Helper()
+	sigstore, err := ca.NewVirtualSigstore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := root.NewTrustedRoot(root.TrustedRootMediaType01, sigstore.FulcioCertificateAuthorities(),
+		sigstore.CTLogs(), sigstore.TimestampingAuthorities(), sigstore.RekorLogs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := tr.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "trusted_root.json")
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// A bundle that does not verify is reported and never counts: the result is
+// the same as with no attestations at all.
+func TestABadBundleIsIgnoredAndReported(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "forged.sigstore.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := verifyExamples(t, "-attestations", dir, "-trusted-root", trustedRoot(t, dir))
+	if code != 0 || strings.Count(out, "WARN [claim-weakened]") != 2 {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(errs, "ignored") || !strings.Contains(errs, "0 signed attestation(s) verified, 1 ignored") {
+		t.Errorf("the rejection was not reported:\n%s", errs)
+	}
+}
+
+func TestAMissingTrustedRootIsAUsageError(t *testing.T) {
+	code, _, errs := verifyExamples(t, "-attestations", t.TempDir(), "-trusted-root", filepath.Join(t.TempDir(), "none.json"))
+	if code != 2 || !strings.Contains(errs, "trusted root") {
+		t.Errorf("exit %d\n%s", code, errs)
 	}
 }
 
@@ -108,13 +157,13 @@ func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
 // A result that could not be written must not be reported as success.
 func TestAFailedWriteIsNotSuccess(t *testing.T) {
 	var errs bytes.Buffer
-	if code := run([]string{"digest", filepath.Join(root, "README.md")}, brokenWriter{}, &errs); code != 2 ||
+	if code := run([]string{"digest", filepath.Join(repoRoot, "README.md")}, brokenWriter{}, &errs); code != 2 ||
 		!strings.Contains(errs.String(), "could not write") {
 		t.Errorf("digest: exit %d\n%s", code, errs.String())
 	}
 	errs.Reset()
-	args := []string{"verify", "-policy", filepath.Join(root, "examples", "bricsen.policy.yaml"),
-		"-lock", filepath.Join(root, "examples", "bricsen.lock"), "-index", filepath.Join(root, "index")}
+	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(repoRoot, "index")}
 	if code := run(args, brokenWriter{}, &errs); code != 2 {
 		t.Errorf("verify: exit %d\n%s", code, errs.String())
 	}
@@ -141,8 +190,8 @@ func TestAStrayArgumentIsRefused(t *testing.T) {
 
 func TestAMissingIndexIsAUsageError(t *testing.T) {
 	var out, errs bytes.Buffer
-	args := []string{"verify", "-policy", filepath.Join(root, "examples", "bricsen.policy.yaml"),
-		"-lock", filepath.Join(root, "examples", "bricsen.lock"), "-index", filepath.Join(t.TempDir(), "nowhere")}
+	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(t.TempDir(), "nowhere")}
 	if code := run(args, &out, &errs); code != 2 || out.Len() != 0 {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
 	}

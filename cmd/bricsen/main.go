@@ -9,8 +9,11 @@ import (
 	"os"
 	"time"
 
+	"github.com/sigstore/sigstore-go/pkg/root"
+
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
+	"github.com/bricsen/bricsen/internal/signed"
 )
 
 const usage = `bricsen checks a project's pinned building blocks against its policy.
@@ -105,6 +108,10 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	policyPath := fs.String("policy", "bricsen.policy.yaml", "the project's policy")
 	lockPath := fs.String("lock", "bricsen.lock", "the project's lockfile")
 	indexDir := fs.String("index", "", "a local copy of the block index (required)")
+	signedDir := fs.String("attestations", "",
+		"read signed attestations (*.sigstore.json bundles) from this folder and check their signatures")
+	rootPath := fs.String("trusted-root", "",
+		"a Sigstore trusted root file (default: fetch the public Sigstore root)")
 	unsignedDir := fs.String("unsigned-attestations", "",
 		"read attestations from plain YAML files in this folder, WITHOUT checking who signed them")
 	today := fs.String("today", "", "the date to check against, as YYYY-MM-DD (default: today, UTC)")
@@ -134,10 +141,35 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bricsen verify:", err)
 		return 2
 	}
-	if *unsignedDir != "" {
+	if *signedDir != "" {
+		var trusted *root.TrustedRoot
+		if *rootPath != "" {
+			trusted, err = root.NewTrustedRootFromPath(*rootPath)
+		} else {
+			trusted, err = root.FetchTrustedRoot()
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "bricsen verify: could not load the Sigstore trusted root:", err)
+			return 2
+		}
+		good, bad, err := signed.LoadDir(*signedDir, trusted)
+		if err != nil {
+			fmt.Fprintln(stderr, "bricsen verify:", err)
+			return 2
+		}
+		// A bundle that fails its checks never counts. It is reported, and the
+		// gate then judges the claims without it.
+		for _, r := range bad {
+			fmt.Fprintf(stderr, "ignored %s: %v\n", r.Path, r.Err)
+		}
+		in.Attestations = append(in.Attestations, good...)
+		fmt.Fprintf(stderr, "%d signed attestation(s) verified, %d ignored\n", len(good), len(bad))
+	}
+	switch {
+	case *unsignedDir != "":
 		fmt.Fprintln(stderr, "warning: attestations were read unsigned. Nothing proves who wrote them. Do not rely on this result.")
-	} else {
-		fmt.Fprintln(stderr, "note: this version cannot fetch or verify signed attestations yet, so every claim counts as asserted.")
+	case *signedDir == "":
+		fmt.Fprintln(stderr, "note: no attestations were given, so every claim counts as asserted.")
 	}
 
 	findings := gate.Evaluate(&in)
