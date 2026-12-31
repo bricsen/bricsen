@@ -38,6 +38,7 @@ type Artifact struct {
 	Name    string `json:"name,omitempty"`
 	Version string `json:"version,omitempty"`
 	Ref     string `json:"ref,omitempty"`
+	URL     string `json:"url,omitempty"`
 	Digest  string `json:"digest,omitempty"`
 }
 
@@ -66,14 +67,33 @@ type Manifest struct {
 			Targets []string `json:"targets"`
 		} `json:"deployment"`
 	} `json:"block"`
-	Artifacts []Artifact `json:"artifacts"`
-	Claims    []struct {
-		ID       string `json:"id"`
-		Evidence string `json:"evidence"`
-	} `json:"claims"`
-	Limitations []struct {
-		ID string `json:"id"`
-	} `json:"limitations"`
+	Artifacts   []Artifact   `json:"artifacts"`
+	Claims      []Claim      `json:"claims"`
+	Limitations []Limitation `json:"limitations"`
+}
+
+// Claim is the part of a manifest's claim the gate reads.
+type Claim struct {
+	ID         string      `json:"id"`
+	Evidence   string      `json:"evidence"`
+	Conditions []Condition `json:"conditions,omitempty"`
+}
+
+// Condition is something a claim needs in order to hold. Enforced says who
+// sees to it: "always", "run-time" or "caller".
+type Condition struct {
+	ID       string `json:"id"`
+	Text     string `json:"text"`
+	Enforced string `json:"enforced"`
+}
+
+// Limitation is something the block does not do, or does in a way that can
+// surprise. Kind "hazard" marks one that can harm a caller who does not know it.
+type Limitation struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind,omitempty"`
+	Text       string `json:"text"`
+	CallerMust string `json:"caller_must,omitempty"`
 }
 
 // Attestor is one entry of a policy's list of whose attestations count.
@@ -101,17 +121,22 @@ type Policy struct {
 	} `json:"exceptions"`
 }
 
+// Relied is one claim a project relies on. CallerEnsures names the claim's
+// conditions that nothing checks and that the project says its own code meets.
+type Relied struct {
+	Claim          string   `json:"claim"`
+	EffectiveLevel string   `json:"effective_level"`
+	Attestations   []string `json:"attestations"`
+	CallerEnsures  []string `json:"caller_ensures,omitempty"`
+}
+
 // LockedBlock is one pinned block in a lockfile.
 type LockedBlock struct {
-	Name           string   `json:"name"`
-	Version        string   `json:"version"`
-	Artifact       Artifact `json:"artifact"`
-	ManifestDigest string   `json:"manifest_digest"`
-	ReliedOn       []struct {
-		Claim          string   `json:"claim"`
-		EffectiveLevel string   `json:"effective_level"`
-		Attestations   []string `json:"attestations"`
-	} `json:"relied_on"`
+	Name                    string     `json:"name"`
+	Version                 string     `json:"version"`
+	Artifact                Artifact   `json:"artifact"`
+	ManifestDigest          string     `json:"manifest_digest"`
+	ReliedOn                []Relied   `json:"relied_on"`
 	AcknowledgedLimitations []string   `json:"acknowledged_limitations"`
 	Selection               *Selection `json:"selection"`
 }

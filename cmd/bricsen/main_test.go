@@ -348,3 +348,50 @@ func TestAMissingIndexIsAUsageError(t *testing.T) {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }
+
+// resolve says what the project takes on with the block, and writes into the
+// entry only what the flags accept. The rest is left for verify to report.
+func TestResolveShowsWhatTheCallerMustDo(t *testing.T) {
+	ask := []string{"-capability", "serialization.json.parse"}
+	code, out, errs := resolveExample(ask...)
+	if code != 0 || !strings.Contains(errs, "hazard deep-values-overflow-on-drop (NOT accepted)") ||
+		!strings.Contains(errs, "Pass a small max_depth") || strings.Contains(out, "acknowledged_limitations") {
+		t.Errorf("a hazard nobody accepted: exit %d\n%s%s", code, out, errs)
+	}
+	code, out, errs = resolveExample(append(ask, "-acknowledge", "deep-values-overflow-on-drop")...)
+	if code != 0 || !strings.Contains(errs, "hazard deep-values-overflow-on-drop (accepted)") ||
+		!strings.Contains(out, "acknowledged_limitations:\n    - deep-values-overflow-on-drop") {
+		t.Errorf("an accepted hazard: exit %d\n%s%s", code, out, errs)
+	}
+	for name, extra := range map[string][]string{
+		"a hazard the block does not list":    {"-acknowledge", "repeated-names-accepted"},
+		"a condition the claim does not have": {"-ensure", "json-parse-exact=input-length"},
+		"a condition with no claim":           {"-ensure", "input-length"},
+	} {
+		if code, out, errs := resolveExample(append(ask, extra...)...); code != 2 || out != "" {
+			t.Errorf("%s: exit %d\n%s%s", name, code, out, errs)
+		}
+	}
+}
+
+// The example lockfile acknowledges the block's one hazard. Without that
+// line verify says so, in the publisher's words.
+func TestVerifyReportsAHazardNobodyAcknowledged(t *testing.T) {
+	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(lock), "acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]",
+		"acknowledged_limitations: [repeated-names-accepted]", 1)
+	if edited == string(lock) {
+		t.Fatal("the example lockfile no longer acknowledges the hazard on one line")
+	}
+	path := filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := verifyExamples(t, "-lock", path, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
+	if code != 0 || !strings.Contains(out, "WARN [hazard-not-acknowledged]") || !strings.Contains(out, "Pass a small max_depth") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}

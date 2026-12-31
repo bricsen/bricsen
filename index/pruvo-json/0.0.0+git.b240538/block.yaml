@@ -51,9 +51,13 @@ claims:
       - id: input-length
         text: The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is.
         enforced: always
-    trusted: [verus-z3, rustc-vstd, specification, result-mapping, formal-statements, allocator]
+    trusted: [verus-z3, rustc, vstd, specification, result-mapping, formal-statements, allocator]
     review:
-      spec_reviewed_by: [maintainer]   # not recorded per definition, and no independent review
+      spec_review:
+        status: not-recorded
+        independent: false
+        by: [maintainer]
+        note: The maintainer wrote and read the specification. No review is recorded per definition.
   - id: json-parse-bounded-work
     subjects: ["pruvo_json::parse::parse"]
     kind: resource
@@ -62,7 +66,7 @@ claims:
       outcome. Allocating k elements counts k steps, so memory is bounded too.
     evidence: proven
     proof: {same_as: json-parse-exact}
-    trusted: [verus-z3, rustc-vstd, formal-statements, loop-step-counts, allocator]
+    trusted: [verus-z3, rustc, vstd, formal-statements, loop-step-counts, allocator]
   - id: json-strict-exact
     subjects: ["pruvo_json::strict::strict"]
     kind: functional
@@ -72,14 +76,14 @@ claims:
       when the value breaks none.
     evidence: proven
     proof: {same_as: json-parse-exact}
-    trusted: [verus-z3, rustc-vstd, specification, result-mapping, formal-statements, allocator]
+    trusted: [verus-z3, rustc, vstd, specification, result-mapping, formal-statements, allocator]
   - id: json-strict-bounded-work
     subjects: ["pruvo_json::strict::strict"]
     kind: resource
     statement: For a value of size N it takes at most 16 * N * (lg N + 1) steps.
     evidence: proven
     proof: {same_as: json-parse-exact}
-    trusted: [verus-z3, rustc-vstd, result-mapping, formal-statements, loop-step-counts, allocator]
+    trusted: [verus-z3, rustc, vstd, result-mapping, formal-statements, loop-step-counts, allocator]
   - id: json-memory-safety
     subjects: ["pruvo_json::parse::parse", "pruvo_json::strict::strict"]
     kind: safety
@@ -93,28 +97,28 @@ claims:
         - scripts/install-verus.sh && export PATH="$PWD/.verus/verus-x86-linux:$PATH"
         - scripts/check-parser.sh formats/json/parser/src
         - cargo verus verify --workspace --locked
-    trusted: [verus-z3, rustc-vstd, allocator]
+    trusted: [verus-z3, rustc, vstd, allocator]
   - id: json-no-panics
     subjects: ["pruvo_json::parse::parse", "pruvo_json::strict::strict"]
     kind: safety
     statement: "The crate's code never panics: no failed index, no arithmetic overflow and no unwrap."
     evidence: proven
     proof: {same_as: json-memory-safety}
-    trusted: [verus-z3, rustc-vstd, allocator]
+    trusted: [verus-z3, rustc, vstd, allocator]
   - id: json-termination
     subjects: ["pruvo_json::parse::parse", "pruvo_json::strict::strict"]
     kind: safety
     statement: Every function of the crate ends on every input.
     evidence: proven
     proof: {same_as: json-memory-safety}
-    trusted: [verus-z3, rustc-vstd, allocator]
+    trusted: [verus-z3, rustc, vstd, allocator]
   - id: json-spec-one-value
     subjects: []
     kind: functional
     statement: No text stands for two different values, so the specification's answer does not depend on a choice.
     evidence: proven
     proof: {same_as: json-parse-exact}
-    trusted: [verus-z3, rustc-vstd, specification, formal-statements]
+    trusted: [verus-z3, rustc, vstd, specification, formal-statements]
   - id: json-conformance-suite
     subjects: ["pruvo_json::parse::parse"]
     kind: compatibility

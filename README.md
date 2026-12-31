@@ -87,6 +87,7 @@ What a finding does depends on the project's trust level:
 |---|---|---|---|
 | The pinned manifest or artifact changed, the block is not in the index, or the policy changed after the lockfile was written | Fails | Fails | Fails |
 | A claim the project relies on is weaker than when it was pinned, or a trusted attestor disputes it | Fails | Warns | Warns |
+| The block has a known hazard the lockfile does not acknowledge, or a claim relied on has a condition left to the caller that the lockfile does not say the project ensures | Fails | Warns | Warns |
 | A block is below the policy's minimum evidence | Fails | Warns | Passes |
 | A dependency is not a block | Fails | Warns | Passes |
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
@@ -107,6 +108,18 @@ It prints the lockfile entry for the block, with a record of the request, the in
 and the date, and `bricsen verify` replays that record. An agent can take another block with
 `-pick NAME@VERSION -reason "..."`, and the lockfile then says so. The rule, its tie-breaks and
 what happens when nothing qualifies are in [spec/selection.md](spec/selection.md).
+
+**What the caller must do.** A proof holds only while its conditions do, and some conditions
+are checked by nothing: the manifest marks those `enforced: caller`. A block can also list a
+known hazard. `resolve` prints every hazard of the block it chose, and every such condition of
+the claims the entry relies on, in the publisher's words. Nothing is accepted for the project
+by default. Once the project's code handles one, say so, and the entry records it:
+
+```
+bricsen resolve ... -acknowledge deep-values-overflow-on-drop -ensure xml-parse-exact=input-limits
+```
+
+`verify` reports each one the lockfile does not record, at every trust level.
 
 It does not write `bricsen.lock` itself yet. It prints the entry to add.
 

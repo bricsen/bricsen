@@ -4,9 +4,11 @@ trusted:
   formal-statements: That the formal statements say what the claim says in words
   result-mapping: The definition that connects the code's result to the specification's outcome
   verus-z3: The Verus verifier and the Z3 solver
-  rustc-vstd: The Rust compiler, its standard library, and Verus's library and model of them
+  rustc: The Rust compiler and its standard library
+  vstd: Verus's library and its model of the Rust standard library
   loop-step-counts: That every loop and allocation counts its steps, which the proof takes at its word
-  allocator: The memory allocator
+  allocator: The memory allocator. Running out of memory can still end the process, whatever a claim says about panics
+  unproven-wrapper: Code in the same language that sits between the proven function and its callers and is not itself proven, such as a wrapper that checks sizes
   foreign-interface: Code between the proven function and its callers, such as a C interface
   test-harness: The test or fuzzing harness
   build-pipeline: That the published artifact was built from the stated source

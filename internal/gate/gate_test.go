@@ -44,13 +44,8 @@ func input(trust string, atts ...doc.Attestation) *Input {
 	m.Block.Capabilities = []string{"serialization.json.parse"}
 	m.Artifacts = []doc.Artifact{artifact}
 	m.Digest = digestM
-	m.Claims = append(m.Claims, struct {
-		ID       string `json:"id"`
-		Evidence string `json:"evidence"`
-	}{claimExact, "proven"})
-	m.Limitations = append(m.Limitations, struct {
-		ID string `json:"id"`
-	}{"depth-limit"})
+	m.Claims = append(m.Claims, doc.Claim{ID: claimExact, Evidence: "proven"})
+	m.Limitations = append(m.Limitations, doc.Limitation{ID: "depth-limit"})
 
 	p := &doc.Policy{Trust: trust}
 	p.Attestors = []doc.Attestor{
@@ -59,11 +54,7 @@ func input(trust string, atts ...doc.Attestation) *Input {
 	}
 
 	b := doc.LockedBlock{Name: "json", Version: "1.0.0", Artifact: artifact, ManifestDigest: digestM}
-	b.ReliedOn = append(b.ReliedOn, struct {
-		Claim          string   `json:"claim"`
-		EffectiveLevel string   `json:"effective_level"`
-		Attestations   []string `json:"attestations"`
-	}{claimExact, "proven", nil})
+	b.ReliedOn = append(b.ReliedOn, doc.Relied{Claim: claimExact, EffectiveLevel: "proven", Attestations: nil})
 
 	return &Input{
 		Policy: p, PolicyDigest: digestP,
@@ -364,6 +355,86 @@ func TestSameDayStatementsDoNotDependOnOrder(t *testing.T) {
 	for _, order := range [][]doc.Attestation{{weak, good}, {good, weak}} {
 		if l := level(input("trusted-only", order...)); l.Any != "fuzzed" {
 			t.Errorf("an untrusted level displaced a trusted one: %+v", l)
+		}
+	}
+}
+
+// A proven claim says nothing once a condition it rests on is broken, and a
+// known hazard harms a caller who has not heard of it. The gate reports both
+// until the lockfile says the project has taken them on.
+func TestWhatTheCallerMustDoIsNeverSilent(t *testing.T) {
+	proven := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	hazard := func(in *Input) {
+		in.Index[0].Limitations = append(in.Index[0].Limitations,
+			doc.Limitation{ID: "deep-drop", Kind: "hazard", Text: "Deep values overflow the stack.", CallerMust: "Set a depth limit."},
+			doc.Limitation{ID: "no-comments", Kind: "scope", Text: "Comments are not read."})
+	}
+	condition := func(enforced string) func(*Input) {
+		return func(in *Input) {
+			in.Index[0].Claims[0].Conditions = []doc.Condition{{ID: "size-limit", Text: "The input is under 1 MiB.", Enforced: enforced}}
+		}
+	}
+	both := func(edits ...func(*Input)) func(*Input) {
+		return func(in *Input) {
+			for _, e := range edits {
+				e(in)
+			}
+		}
+	}
+	acknowledge := func(in *Input) { in.Lock.Blocks[0].AcknowledgedLimitations = []string{"deep-drop"} }
+	ensure := func(id string) func(*Input) {
+		return func(in *Input) { in.Lock.Blocks[0].ReliedOn[0].CallerEnsures = []string{id} }
+	}
+	cases := []struct {
+		name  string
+		trust string
+		edit  func(*Input)
+		want  string
+	}{
+		{"a hazard fails under trusted-only", "trusted-only", hazard, "FAIL hazard-not-acknowledged"},
+		{"a hazard warns under trusted-preferred", "trusted-preferred", hazard, "WARN hazard-not-acknowledged"},
+		{"a hazard warns even under open", "open", hazard, "WARN hazard-not-acknowledged"},
+		{"an acknowledged hazard is quiet", "trusted-only", both(hazard, acknowledge), ""},
+		{"a limitation of another kind is not a hazard", "trusted-only", func(in *Input) {
+			in.Index[0].Limitations = append(in.Index[0].Limitations, doc.Limitation{ID: "no-comments", Kind: "scope", Text: "x"})
+		}, ""},
+
+		{"a condition left to the caller fails under trusted-only", "trusted-only", condition("caller"), "FAIL condition-not-ensured"},
+		{"and warns under trusted-preferred", "trusted-preferred", condition("caller"), "WARN condition-not-ensured"},
+		{"and warns even under open", "open", condition("caller"), "WARN condition-not-ensured"},
+		{"a condition the project ensures is quiet", "trusted-only", both(condition("caller"), ensure("size-limit")), ""},
+		{"a condition the block checks itself is quiet", "trusted-only", condition("run-time"), ""},
+		{"a condition no caller can break is quiet", "trusted-only", condition("always"), ""},
+		{"a condition of a claim the project does not rely on is quiet", "trusted-only", func(in *Input) {
+			in.Index[0].Claims = append(in.Index[0].Claims, doc.Claim{ID: "other", Evidence: "proven",
+				Conditions: []doc.Condition{{ID: "size-limit", Text: "x", Enforced: "caller"}}})
+		}, ""},
+		{"ensuring a condition the claim does not have is reported", "trusted-only", ensure("size-limit"), "WARN unknown-condition"},
+		{"ensuring a condition the block checks itself is reported", "trusted-only",
+			both(condition("run-time"), ensure("size-limit")), "WARN unknown-condition"},
+		{"ensuring the wrong condition leaves the right one open", "trusted-only",
+			both(condition("caller"), ensure("other")), "FAIL condition-not-ensured, WARN unknown-condition"},
+		{"a hazard and a condition are each reported", "trusted-only", both(hazard, condition("caller")),
+			"FAIL hazard-not-acknowledged, FAIL condition-not-ensured"},
+	}
+	for _, c := range cases {
+		in := input(c.trust, proven)
+		c.edit(in)
+		if got := codes(Evaluate(in)); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	in := input("trusted-only", proven)
+	hazard(in)
+	condition("caller")(in)
+	text := ""
+	for _, f := range Evaluate(in) {
+		text += f.Message + "\n"
+	}
+	for _, want := range []string{"Deep values overflow the stack.", "Set a depth limit.", "The input is under 1 MiB.", "size-limit", "deep-drop"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the findings do not say %q:\n%s", want, text)
 		}
 	}
 }

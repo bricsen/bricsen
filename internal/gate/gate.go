@@ -263,9 +263,42 @@ func Evaluate(in *Input) []Finding {
 		for _, l := range m.Limitations {
 			limits[l.ID] = true
 		}
+		acknowledged := map[string]bool{}
 		for _, id := range b.AcknowledgedLimitations {
+			acknowledged[id] = true
 			if !limits[id] {
 				add(Warn, "unknown-limitation", name, "the lockfile acknowledges limitation %q, which the manifest does not list", id)
+			}
+		}
+
+		// What the project has to do itself. A proof says nothing once a
+		// condition it rests on is broken, and nothing else will say so.
+		relied, ensured := []string{}, map[[2]string]bool{}
+		for _, r := range b.ReliedOn {
+			relied = append(relied, r.Claim)
+			for _, id := range r.CallerEnsures {
+				ensured[[2]string{r.Claim, id}] = true
+			}
+		}
+		duties := Duties(&m.Manifest, relied)
+		for _, d := range duties {
+			switch {
+			case d.Claim == "" && !acknowledged[d.ID]:
+				add(severity(trust, Fail, Warn, Warn), "hazard-not-acknowledged", name,
+					"known hazard %q is not acknowledged in the lockfile: %s", d.ID, d.Sentence())
+			case d.Claim != "" && !ensured[[2]string{d.Claim, d.ID}]:
+				add(severity(trust, Fail, Warn, Warn), "condition-not-ensured", name,
+					"claim %q holds only if the caller ensures %q, which nothing checks, and the lockfile does not say this project does: %s",
+					d.Claim, d.ID, d.Sentence())
+			}
+			delete(ensured, [2]string{d.Claim, d.ID})
+		}
+		for _, r := range b.ReliedOn {
+			for _, id := range r.CallerEnsures {
+				if ensured[[2]string{r.Claim, id}] {
+					add(Warn, "unknown-condition", name,
+						"the lockfile says the project ensures %q for claim %q, which is not a condition of that claim left to the caller", id, r.Claim)
+				}
 			}
 		}
 
@@ -318,4 +351,50 @@ func Failed(findings []Finding) bool {
 		}
 	}
 	return false
+}
+
+// Duty is something the code around a block has to do, which nothing checks
+// for it: a known hazard of the block, or a condition of a claim that is
+// left to the caller. Claim is empty for a hazard.
+type Duty struct {
+	Claim      string
+	ID         string
+	Text       string
+	CallerMust string
+}
+
+// Sentence is the duty in the publisher's words.
+func (d Duty) Sentence() string {
+	text := strings.Join(strings.Fields(d.Text), " ")
+	if d.CallerMust != "" {
+		text += " The caller must: " + strings.Join(strings.Fields(d.CallerMust), " ")
+	}
+	return text
+}
+
+// Duties lists what a project takes on with a block when it relies on the
+// given claims: every hazard, in the manifest's order, and then every
+// condition of those claims that is left to the caller.
+func Duties(m *doc.Manifest, relied []string) []Duty {
+	var out []Duty
+	for _, l := range m.Limitations {
+		if l.Kind == "hazard" {
+			out = append(out, Duty{ID: l.ID, Text: l.Text, CallerMust: l.CallerMust})
+		}
+	}
+	on := map[string]bool{}
+	for _, id := range relied {
+		on[id] = true
+	}
+	for _, c := range m.Claims {
+		if !on[c.ID] {
+			continue
+		}
+		for _, cond := range c.Conditions {
+			if cond.Enforced == "caller" {
+				out = append(out, Duty{Claim: c.ID, ID: cond.ID, Text: cond.Text})
+			}
+		}
+	}
+	return out
 }

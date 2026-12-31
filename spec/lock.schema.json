@@ -30,7 +30,13 @@
               "properties": {
                 "claim": { "type": "string" },
                 "effective_level": { "enum": ["proven", "audited", "fuzzed", "tested", "asserted"] },
-                "attestations": { "type": "array", "items": { "$ref": "#/$defs/digest" } }
+                "attestations": { "type": "array", "items": { "$ref": "#/$defs/digest" } },
+                "caller_ensures": {
+                  "description": "Ids of this claim's conditions that nothing checks (enforced: caller) and that the project says its own code ensures.",
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": { "type": "string" }
+                }
               }
             }
           },

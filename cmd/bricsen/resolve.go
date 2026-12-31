@@ -38,6 +38,9 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	today := fs.String("today", "", "the date to choose for, as YYYY-MM-DD (default: today, UTC)")
 	pick := fs.String("pick", "", "override the rule and take this block, as NAME@VERSION; needs -reason")
 	reason := fs.String("reason", "", "why -pick is right; it goes in the lockfile for review")
+	var acknowledge, ensure list
+	fs.Var(&acknowledge, "acknowledge", "a known hazard of the chosen block that the project accepts, by its id (repeatable)")
+	fs.Var(&ensure, "ensure", "a condition the project's own code meets, as CLAIM=CONDITION (repeatable)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -119,6 +122,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		rule = chosen.Ref()
 	}
 	var entry map[string]any
+	var used *resolve.Candidate
 	switch {
 	case *pick != "":
 		if *pick == rule {
@@ -133,17 +137,20 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		if picked == nil {
 			return fail(*pick, "is not among the blocks that can be chosen for this request")
 		}
-		entry = resolve.Entry(&in, picked, req, snapshot)
+		entry, used = resolve.Entry(&in, picked, req, snapshot), picked
 		entry["selection"].(map[string]any)["override"] = map[string]any{"instead_of": rule, "reason": *reason}
 		fmt.Fprintf(stderr, "override: taking %s instead of %s\n", *pick, rule)
 	case chosen == nil:
 		fmt.Fprintln(stderr, "no block qualifies for", strings.Join(capabilities, " + ")+". Nothing was chosen.")
 		return 1
 	default:
-		entry = resolve.Entry(&in, chosen, req, snapshot)
+		entry, used = resolve.Entry(&in, chosen, req, snapshot), chosen
 		if !chosen.Meets {
 			fmt.Fprintf(stderr, "warning: %s is the best there is, and it does not meet the policy: %s\n", rule, chosen.Why)
 		}
+	}
+	if msg := takeOn(&used.Block.Manifest, entry, acknowledge, ensure, stderr); msg != "" {
+		return fail(msg)
 	}
 	// Through JSON first, so that the entry carries the formats' own field
 	// names, and through the lockfile schema, so that it is one verify accepts.
@@ -199,6 +206,76 @@ func checkRequest(req doc.Request) string {
 	case "", "library", "container", "microvm-image":
 	default:
 		return fmt.Sprintf("-kind %q: use library, container or microvm-image", req.Kind)
+	}
+	return ""
+}
+
+// takeOn prints what the project has to do itself once it uses the block in
+// entry, and records in the entry the duties the flags say it accepts. A
+// duty that is not accepted stays out of the entry, so that verify reports
+// it. It returns what is wrong with the flags, or "".
+func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string, stderr io.Writer) string {
+	relied := entry["relied_on"].([]any)
+	var claims []string
+	for _, r := range relied {
+		claims = append(claims, r.(map[string]any)["claim"].(string))
+	}
+	duties := gate.Duties(m, claims)
+
+	taken := map[[2]string]bool{}
+	for _, id := range acknowledge {
+		taken[[2]string{"", id}] = true
+	}
+	for _, v := range ensure {
+		claim, condition, err := pair("ensure", v)
+		if err != nil {
+			return err.Error()
+		}
+		taken[[2]string{claim, condition}] = true
+	}
+	acknowledged := []string{}
+	ensured := map[string][]string{}
+	open := 0
+	for _, d := range duties {
+		key := [2]string{d.Claim, d.ID}
+		mark := "accepted"
+		switch {
+		case !taken[key]:
+			mark = "NOT accepted"
+			open++
+		case d.Claim == "":
+			acknowledged = append(acknowledged, d.ID)
+		default:
+			ensured[d.Claim] = append(ensured[d.Claim], d.ID)
+		}
+		delete(taken, key)
+		if d.Claim == "" {
+			fmt.Fprintf(stderr, "hazard %s (%s): %s\n", d.ID, mark, d.Sentence())
+		} else {
+			fmt.Fprintf(stderr, "claim %s holds only if the caller ensures %s (%s): %s\n", d.Claim, d.ID, mark, d.Sentence())
+		}
+	}
+	for _, id := range acknowledge {
+		if taken[[2]string{"", id}] {
+			return fmt.Sprintf("-acknowledge %q: the chosen block lists no hazard by that id", id)
+		}
+	}
+	for _, v := range ensure {
+		if claim, condition, _ := pair("ensure", v); taken[[2]string{claim, condition}] {
+			return fmt.Sprintf("-ensure %s: that is not a condition left to the caller on a claim the entry relies on", v)
+		}
+	}
+	if open > 0 {
+		fmt.Fprintf(stderr, "Not accepted: %d. Accept a hazard with -acknowledge ID and a condition with -ensure CLAIM=CONDITION, once the project's code handles it. Until then verify reports them.\n", open)
+	}
+	if len(acknowledged) > 0 {
+		entry["acknowledged_limitations"] = acknowledged
+	}
+	for _, r := range relied {
+		r := r.(map[string]any)
+		if ids := ensured[r["claim"].(string)]; len(ids) > 0 {
+			r["caller_ensures"] = ids
+		}
 	}
 	return ""
 }
