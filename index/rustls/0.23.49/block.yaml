@@ -54,7 +54,7 @@ claims:
 limitations:
   - id: audit-is-of-2020-code
     kind: unproven
-    text: The one audit covers version 0.16.0, from 2020. The library has been reworked many times since. The cryptography provider the project now recommends, built on aws-lc-rs, was not part of that audit.
+    text: The one audit covers version 0.16.0, from 2020. The library has been reworked many times since. The cryptography provider the crate now uses by default, aws-lc-rs, was not part of that audit.
   - id: brings-no-cryptography
     kind: hazard
     text: rustls implements the TLS protocol and takes its cryptography from a provider crate. How secure a connection is depends on that provider as much as on this crate.

@@ -104,6 +104,9 @@ claims:
       - id: no-engine
         text: Every ENGINE pointer passed to these operations is null.
         enforced: caller
+      - id: built-like-the-proof
+        text: The compiler produces code equivalent to what the proof's compilers produce (Clang 10 for C, Clang 10 or 14 for assembly) with the proof's switches, and does not inline the functions the proof marks noinline.
+        enforced: caller
     trusted:
       - specification
       - allocator
@@ -156,6 +159,6 @@ limitations:
     text: Bricsen found no signature by AWS-LC's build on this release. The artifact is the commit of the tag v5.19.0.
   - id: fips-is-another-build
     kind: scope
-    text: AWS-LC holds FIPS 140-3 certificates for its FIPS module versions. This block is the ordinary release, not a validated module.
+    text: AWS-LC can be built in a FIPS mode, which its README describes in crypto/fipsmodule/FIPS.md. This block is the ordinary release at the tag, and nothing here says it is a validated module.
 x-described-by: "Bricsen, from public sources. Not reviewed by the AWS-LC project."
 x-license: "Apache-2.0 OR ISC for AWS-LC's own files. Files from BoringSSL and OpenSSL keep their original licenses, listed in LICENSE."

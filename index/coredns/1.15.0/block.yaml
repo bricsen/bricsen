@@ -34,8 +34,9 @@ claims:
     subjects: ["coredns, at the commit audited in January 2022"]
     kind: security
     statement: >
-      An independent one-week review with a lightweight threat model found one issue of high
-      severity, in the cache plugin, one medium and seven low.
+      An independent review from 10 to 14 January 2022, with a lightweight threat model, found
+      fifteen issues: one of high severity, in the cache plugin, one medium, seven low, five
+      for information and one of undetermined severity.
     evidence: audited
     review:
       audits:
@@ -45,12 +46,12 @@ claims:
           to: "2022-01-14"
           covers:
             commit: 7ee128a53da7ca1ee512422b56f31d4a24ed7b8b
-          scope: Two people for one week, with source code, and a high-level threat model of the plugins.
-          findings: One high (the cache plugin), one medium and seven low. The report has no fix review, and Bricsen did not check where each was fixed.
+          scope: Two consultants and four person-weeks of effort, as the report counts it, with source code, and a high-level threat model of the plugins.
+          findings: One high (the cache plugin does not account for hash collisions), one medium, seven low, five for information and one undetermined. The report has no fix review, and Bricsen did not check where each was fixed.
 limitations:
   - id: audit-is-short-and-of-2022-code
     kind: unproven
-    text: The audit was one week long and covers a commit of January 2022. An earlier audit, by Cure53, is from 2018.
+    text: The audit ran for five days and covers a commit of January 2022. The project's README names an earlier audit, by Cure53 in March 2018.
   - id: advisories-since-the-audit
     kind: behavior
     text: Nineteen advisory records were published for CoreDNS after the audit. Several of 2026 are of high severity, among them ways around TSIG authentication on DNS over TLS, HTTPS, QUIC and gRPC. On 2026-12-31 the OSV database listed none as affecting 1.15.0.

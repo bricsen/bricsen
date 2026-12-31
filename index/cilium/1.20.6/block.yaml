@@ -52,8 +52,9 @@ claims:
     subjects: ["policy handling and the parsers the audit's fuzzers reach"]
     kind: security
     statement: >
-      The project is fuzzed continuously on OSS-Fuzz. The 2022 audit added thirteen fuzzers,
-      three of them for a third-party dependency.
+      At the time of the 2022 audit the project had fuzz tests and an OSS-Fuzz integration.
+      The audit added thirteen fuzzers, three of them for a third-party dependency. Bricsen
+      did not check that the fuzzing still runs.
     evidence: fuzzed
     extent: part
     refs:
