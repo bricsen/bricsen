@@ -24,7 +24,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("bricsen resolve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	policyPath := fs.String("policy", "bricsen.policy.yaml", "the project's policy")
-	indexDir := fs.String("index", "", "a local copy of the block index (required)")
+	indexDir := fs.String("index", "", indexUsage+" (default: the registry index the -lock file's blocks were chosen from)")
 	signedDir := fs.String("attestations", "",
 		"read signed attestations (*.sigstore.json bundles) from this folder and check their signatures")
 	rootPath := fs.String("trusted-root", "", "a Sigstore trusted root file (default: fetch the public Sigstore root)")
@@ -51,8 +51,20 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, append([]any{"bricsen resolve:"}, v...)...)
 		return 2
 	}
-	if *indexDir == "" || len(capabilities) == 0 {
-		return fail("-index and at least one -capability are required")
+	if len(capabilities) == 0 {
+		return fail("at least one -capability is required")
+	}
+	if *indexDir == "" && *lockPath != "" {
+		// A project's blocks are best chosen from one index, so the one the
+		// lockfile already names is the one to go on with.
+		locked, err := lockedIndexAt(*lockPath)
+		if err != nil {
+			return fail(err)
+		}
+		*indexDir = locked
+	}
+	if *indexDir == "" {
+		return fail("-index is required: a folder, or oci://REGISTRY/NAME for an index in a registry")
 	}
 	if (*pick == "") != (*reason == "") {
 		return fail("-pick and -reason go together: an override must say why")
@@ -107,6 +119,8 @@ type sources struct {
 type world struct {
 	in       gate.Input
 	snapshot string
+	// pinned names the registry index all of it came from, or is empty.
+	pinned string
 }
 
 // loadWorld reads the policy, the index and the attestations for the given
@@ -119,6 +133,11 @@ func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
 	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(from.policy); err != nil {
 		return nil, err
 	}
+	at, err := locate(from.index, from.signed, from.unsigned, notes)
+	if err != nil {
+		return nil, err
+	}
+	from.index, from.signed, w.pinned = at.index, at.signed, at.pinned
 	if in.Index, err = doc.LoadIndex(from.index); err != nil {
 		return nil, err
 	}
@@ -229,6 +248,10 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		}
 	}
 	used := out.used
+	if w.pinned != "" {
+		// With this, verify can fetch the very index the choice was made from.
+		entry["selection"].(map[string]any)["source"] = w.pinned
+	}
 	out.origin = gate.OriginOf(used.Block, used.Artifact, in.Provenance)
 	fmt.Fprintln(notes, originNote(out.origin))
 	rely := func(claim string) map[string]any { return resolve.Relied(in, used, claim) }

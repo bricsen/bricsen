@@ -62,7 +62,7 @@ func mcpCmd(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr io
 	fs.SetOutput(stderr)
 	var s served
 	fs.StringVar(&s.from.policy, "policy", "bricsen.policy.yaml", "the project's policy")
-	fs.StringVar(&s.from.index, "index", "", "a local copy of the block index (required)")
+	fs.StringVar(&s.from.index, "index", "", indexUsage+" (required)")
 	fs.StringVar(&s.from.signed, "attestations", "",
 		"read signed attestations (*.sigstore.json bundles) from this folder and check their signatures")
 	fs.StringVar(&s.from.root, "trusted-root", "", "a Sigstore trusted root file (default: fetch the public Sigstore root)")
@@ -78,7 +78,7 @@ func mcpCmd(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr io
 		return 2
 	}
 	if s.from.index == "" {
-		return fail("-index is required")
+		return fail("-index is required: a folder, or oci://REGISTRY/NAME for an index in a registry")
 	}
 	if s.today != "" {
 		if _, err := time.Parse("2006-01-02", s.today); err != nil {

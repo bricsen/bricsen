@@ -51,11 +51,10 @@ conditions and what it still rests on.
 | `examples/` | An example project: its policy and its lockfile |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
+| `internal/registry/` | Packs the index into one registry artifact, pushes it and fetches it back |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 | `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
 | `action.yml` | A GitHub Action that runs `bricsen verify` in a project's own workflow |
-
-Planned, not here yet: fetching from a registry.
 
 ## The gate
 
@@ -144,13 +143,55 @@ later steps of the same job see.
 | `working-directory` | `.` | The folder that holds the policy and the lockfile. The other paths are relative to it |
 | `policy` | `bricsen.policy.yaml` | The project's policy |
 | `lock` | `bricsen.lock` | The project's lockfile |
-| `index` | the pinned commit's `index/` | A folder holding the block index |
-| `attestations` | the pinned commit's `signed/` | A folder of signed files |
+| `index` | the pinned commit's `index/` | A folder holding the block index, or `oci://REGISTRY/NAME` for one in a registry |
+| `attestations` | the signed files that come with the index | A folder of signed files |
 | `trusted-root` | fetch Sigstore's public root | A Sigstore trusted root file |
 | `today` | the current date, UTC | The date to check against, as `YYYY-MM-DD` |
 
 The output `result` is `pass`, `fail`, or `error` when the check could not
 run.
+
+## The index in a registry
+
+Every command that takes `-index` takes a folder or a registry reference:
+
+```bash
+bricsen resolve -index oci://REGISTRY/NAME -capability serialization.json.parse -lock bricsen.lock
+bricsen verify
+```
+
+The index in a registry is one artifact that holds the manifests and the
+signed files together, so `-attestations` is not needed with it. Its digest
+names one exact index: the same folders always pack to the same digest.
+
+`resolve` asks the registry what a tag points to now and writes the answer
+into the lockfile, as `selection.source`, pinned by digest. From then on the
+project stays on that index until it chooses to move:
+
+- `verify` with no `-index` fetches the index the lockfile names, so it
+  checks each choice against exactly what it was made from.
+- `resolve -lock` with no `-index` chooses the next block from the same one.
+- A fetched index is kept in the user's cache folder (or under
+  `BRICSEN_CACHE`). A pinned index never changes, so once fetched it is read
+  with no network.
+
+The lockfile names the index only when the manifests and the attestations
+all came from it. A lockfile whose blocks were chosen from different indexes
+has no single one to fetch, and `verify` then asks for `-index`.
+
+An index pinned in a lockfile does not see what was published after it: a
+newer attestation, or one that has since been withdrawn. Giving `verify` a
+newer index with `-index` checks against that one, and choices made from
+another index are then reported as not replayed.
+
+A fetch is checked against the digest asked for, and nothing is unpacked but
+plain files inside `index/` and `signed/`. Registry credentials, if any are
+needed, are the ones Docker has. The fetch gives the files; who stands
+behind them is still decided by the signatures, as with a folder.
+
+`bricsen index push -index index -attestations signed -to REGISTRY/NAME:TAG`
+publishes an index and prints its pinned reference. No index has been
+published yet, so there is no public reference to name here.
 
 ## Choosing a block
 
