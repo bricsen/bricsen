@@ -327,3 +327,43 @@ func TestEvaluate(t *testing.T) {
 		})
 	}
 }
+
+// Two statements from one attestor about one claim on one day must give the
+// same result whichever is read first: files have no meaningful order.
+func TestSameDayStatementsDoNotDependOnOrder(t *testing.T) {
+	day := "2027-01-10"
+	say := func(basis, verdict, level string) doc.Attestation {
+		return att(curator, basis, day, [3]string{claimExact, verdict, level})
+	}
+	cases := []struct {
+		name     string
+		a, b     doc.Attestation
+		any      string
+		first    string
+		disputed bool
+	}{
+		{"a dispute outweighs a withdrawal", say("first-hand", "disputed", ""), say("first-hand", "withdrawn", ""), "asserted", "asserted", true},
+		{"a dispute outweighs a confirmation", say("first-hand", "disputed", ""), say("first-hand", "confirmed", "proven"), "asserted", "asserted", true},
+		{"a withdrawal outweighs a confirmation", say("first-hand", "withdrawn", ""), say("first-hand", "confirmed", "proven"), "asserted", "asserted", false},
+		{"the higher confirmation counts", say("first-hand", "confirmed", "fuzzed"), say("first-hand", "confirmed", "proven"), "proven", "proven", false},
+		{"first-hand counts over recorded at the same level", say("recorded", "confirmed", "proven"), say("first-hand", "confirmed", "proven"), "proven", "proven", false},
+		{"a higher recorded level counts over a lower first-hand one", say("recorded", "confirmed", "proven"), say("first-hand", "confirmed", "fuzzed"), "proven", "asserted", false},
+	}
+	for _, c := range cases {
+		for _, order := range [][]doc.Attestation{{c.a, c.b}, {c.b, c.a}} {
+			l := level(input("trusted-only", order...))
+			if l.Any != c.any || l.FirstHand != c.first || (l.Disputed != "") != c.disputed {
+				t.Errorf("%s: got %+v", c.name, l)
+			}
+		}
+	}
+
+	// A level the attestor is not trusted for must not displace one it is trusted for.
+	weak := att(publisher, "first-hand", day, [3]string{claimExact, "confirmed", "proven"})
+	good := att(publisher, "first-hand", day, [3]string{claimExact, "confirmed", "fuzzed"})
+	for _, order := range [][]doc.Attestation{{weak, good}, {good, weak}} {
+		if l := level(input("trusted-only", order...)); l.Any != "fuzzed" {
+			t.Errorf("an untrusted level displaced a trusted one: %+v", l)
+		}
+	}
+}

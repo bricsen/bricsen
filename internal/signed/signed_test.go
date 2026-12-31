@@ -183,3 +183,10 @@ func TestLoadDirReportsWhatItRejects(t *testing.T) {
 		t.Errorf("good=%d bad=%v err=%v", len(good), bad, err)
 	}
 }
+
+func TestLoadDirRefusesAMissingFolder(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	if _, _, err := LoadDir(filepath.Join(t.TempDir(), "nowhere"), sigstore); err == nil {
+		t.Error("a missing folder was read as an empty one")
+	}
+}
