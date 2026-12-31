@@ -58,7 +58,7 @@
         "reason": {
           "description": "Why, in a sentence a project's maintainer can act on.",
           "type": "string",
-          "minLength": 1
+          "pattern": "\\S"
         },
         "see": {
           "description": "Where more is written, such as an advisory.",
