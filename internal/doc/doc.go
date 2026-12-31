@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -325,14 +324,49 @@ func LoadPolicy(path string) (*Policy, string, error) {
 		}
 		seen[a.ID] = true
 	}
+	// Two entries that match the same signer would each give it different
+	// levels, and which one counted would depend on their order.
+	for i, a := range p.Attestors {
+		for _, b := range p.Attestors[:i] {
+			if a.Identity == b.Identity && (a.Issuer == b.Issuer || a.Issuer == "" || b.Issuer == "") {
+				return nil, "", fmt.Errorf("%s: attestors %q and %q match the same signer; list its levels in one entry", path, b.ID, a.ID)
+			}
+		}
+	}
 	return &p, Digest(raw), nil
 }
 
-// isDir reports an error unless path is a folder that can be listed. Glob
-// alone would treat a missing folder as an empty one.
-func isDir(path string) error {
-	_, err := os.ReadDir(path)
-	return err
+// Files lists the files in dir whose names end in suffix, sorted, as paths.
+// dir is taken as written: a folder named "a[1]" is that folder, which a
+// glob pattern would not find. A folder that is missing is an error, not an
+// empty folder.
+func Files(dir, suffix string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), suffix) {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
+}
+
+// subfolders lists the folders in dir, sorted, as paths.
+func subfolders(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out, nil
 }
 
 // LoadLock reads a lockfile.
@@ -346,14 +380,25 @@ func LoadLock(path string) (*Lock, error) {
 
 // LoadIndex reads every block.yaml under dir/<name>/<version>/.
 func LoadIndex(dir string) ([]IndexedManifest, error) {
-	if err := isDir(dir); err != nil {
-		return nil, err
-	}
-	paths, err := filepath.Glob(filepath.Join(dir, "*", "*", "block.yaml"))
+	names, err := subfolders(dir)
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(paths)
+	var paths []string
+	for _, name := range names {
+		versions, err := subfolders(name)
+		if err != nil {
+			return nil, err
+		}
+		for _, version := range versions {
+			path := filepath.Join(version, "block.yaml")
+			if _, err := os.Stat(path); err == nil {
+				paths = append(paths, path)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+	}
 	var out []IndexedManifest
 	for _, path := range paths {
 		var m Manifest
@@ -373,14 +418,10 @@ func LoadIndex(dir string) ([]IndexedManifest, error) {
 // LoadAttestations reads every .yaml file in dir as an unsigned attestation:
 // a signer, a subject and a predicate, in plain YAML. Nothing proves who wrote one.
 func LoadAttestations(dir string) ([]Attestation, error) {
-	if err := isDir(dir); err != nil {
-		return nil, err
-	}
-	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	paths, err := Files(dir, ".yaml")
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(paths)
 	var out []Attestation
 	for _, path := range paths {
 		var a Attestation
