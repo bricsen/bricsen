@@ -370,6 +370,7 @@ func TestResolveShowsWhatTheCallerMustDo(t *testing.T) {
 		"a hazard the block does not list":    {"-acknowledge", "repeated-names-accepted"},
 		"a condition the claim does not have": {"-ensure", "json-parse-exact=input-length"},
 		"a condition with no claim":           {"-ensure", "input-length"},
+		"an empty claim before the condition": {"-ensure", "=input-length"},
 	} {
 		if code, out, errs := resolveExample(append(ask, extra...)...); code != 2 || out != "" {
 			t.Errorf("%s: exit %d\n%s%s", name, code, out, errs)
@@ -442,7 +443,12 @@ func TestAConditionLeftToTheCallerGoesFromResolveToVerify(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out, errs bytes.Buffer
-		run([]string{"verify", "-policy", policy, "-lock", lock, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15"}, &out, &errs)
+		code := run([]string{"verify", "-policy", policy, "-lock", lock, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15"}, &out, &errs)
+		// Under this policy an open duty is a warning, so anything but 0
+		// means verify refused the lockfile for another reason.
+		if code != 0 {
+			t.Errorf("verify exit %d\n%s%s", code, out.String(), errs.String())
+		}
 		return out.String() + errs.String()
 	}
 
@@ -556,6 +562,9 @@ func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
 	var errs strings.Builder
 	if msg := takeOn(&m, entry(), nil, []string{"input"}, &errs); !strings.Contains(msg, "CLAIM=CONDITION") {
 		t.Errorf("the id alone was taken for both wordings: %q", msg)
+	}
+	if msg := takeOn(&m, entry(), nil, []string{"=input"}, &errs); msg == "" {
+		t.Error("an empty claim was taken to mean every claim")
 	}
 	e := entry()
 	if msg := takeOn(&m, e, nil, []string{"one=input", "same"}, &errs); msg != "" {

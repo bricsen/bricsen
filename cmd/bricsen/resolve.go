@@ -251,7 +251,8 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string,
 		if !found {
 			claim, condition = "", v
 		}
-		if condition == "" || !conditions[[2]string{claim, condition}] {
+		// "=CONDITION" is a claim left out by mistake, not a way to mean all of them.
+		if condition == "" || (found && claim == "") || !conditions[[2]string{claim, condition}] {
 			return fmt.Sprintf("-ensure %q: write CONDITION, or CLAIM=CONDITION, for a condition left to the caller on a claim the entry relies on", v)
 		}
 		if !found && meanings[condition] > 1 {
