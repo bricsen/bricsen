@@ -72,10 +72,12 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	if in.Index, err = doc.LoadIndex(*indexDir); err != nil {
 		return fail(err)
 	}
+	var files offered
 	if *unsignedDir != "" {
 		if in.Attestations, err = doc.LoadAttestations(*unsignedDir); err != nil {
 			return fail(err)
 		}
+		files.addUnsigned(in.Attestations)
 		fmt.Fprintln(stderr, "warning: attestations were read unsigned. Nothing proves who wrote them. Do not rely on this result.")
 	}
 	if *signedDir != "" {
@@ -95,12 +97,10 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		for _, r := range bad {
 			fmt.Fprintf(stderr, "ignored %s: %v\n", r.Path, r.Err)
 		}
+		files.addSigned(good, bad)
 		in.Attestations = append(in.Attestations, good...)
 	}
-	snapshot, err := snapshotOf(in.Index, *signedDir, *unsignedDir)
-	if err != nil {
-		return fail(err)
-	}
+	snapshot := snapshotOf(in.Index, files)
 
 	res := resolve.Select(&in, req)
 	fmt.Fprintf(stderr, "index snapshot %s, chosen for %s under %s\n", snapshot, in.Today, in.Policy.Trust)

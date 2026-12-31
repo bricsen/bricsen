@@ -37,7 +37,12 @@ several requests, and each is resolved on its own.
 The snapshot is the sha256 digest of a text with one line per file:
 
 - `manifest sha256:…` for every `block.yaml` in the index
-- `attestation sha256:…` for every attestation file offered, whether or not it verifies (a signed entry that links to nothing has no content to count and is left out)
+- `signed-attestation sha256:…` for every signed bundle offered, whether or not it verifies (a signed entry that links to nothing has no content to count and is left out)
+- `unsigned-attestation sha256:…` for every attestation file offered unsigned
+
+How a file was offered is part of its line: the same bytes count when read unsigned and are
+refused when read as a signed bundle, so the two do not give the same index. Each file is read
+once, and the bytes that were checked are the bytes the digest is of.
 
 Each digest is of the file's bytes. The lines are sorted as bytes, repeats are dropped, and each
 line ends with a newline. When revocations get a format, their files join as `revocation` lines.

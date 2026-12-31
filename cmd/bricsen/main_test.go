@@ -9,9 +9,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
+
+	"github.com/bricsen/bricsen/internal/doc"
+	"github.com/bricsen/bricsen/internal/resolve"
+	"github.com/bricsen/bricsen/internal/signed"
 )
 
 const repoRoot = "../.."
@@ -516,32 +519,6 @@ func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
 	}
 }
 
-// Signed and unsigned attestations may sit in one folder. Both kinds count.
-func TestTheSnapshotCountsBothKindsInOneFolder(t *testing.T) {
-	dir := t.TempDir()
-	for name, text := range map[string]string{"a.sigstore.json": "signed", "b.yaml": "unsigned"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	snap := func(signed, unsigned string) string {
-		s, err := snapshotOf(nil, signed, unsigned)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	both := snap(dir, dir)
-	if both == snap(dir, "") || both == snap("", dir) {
-		t.Error("one kind of attestation was left out of the snapshot")
-	}
-	for i := 0; i < 20; i++ {
-		if snap(dir, dir) != both {
-			t.Fatal("the snapshot of the same folder changed")
-		}
-	}
-}
-
 // Two claims may give one condition id different wordings. Accepting the id
 // alone would accept a wording nobody read against the code.
 func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
@@ -580,33 +557,19 @@ func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
 	}
 }
 
-// A signed entry that links to nothing is reported as rejected when the
-// folder is loaded. It must not also stop the snapshot, or verify would end
-// before printing what it found. An unsigned one still stops it, as loading
-// that folder does.
-func TestTheSnapshotLeavesOutASignedLinkToNothing(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.sigstore.json"), []byte("signed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, err := snapshotOf(nil, dir, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "b.sigstore.json")); err != nil {
-		t.Skip("cannot make a link here:", err)
-	}
-	after, err := snapshotOf(nil, dir, "")
-	if err != nil {
-		t.Fatalf("a signed link to nothing stopped the snapshot: %v", err)
-	}
-	if after != before {
-		t.Error("a link to nothing changed the snapshot")
-	}
-	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "c.yaml")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := snapshotOf(nil, "", dir); err == nil {
-		t.Error("an unsigned link to nothing was passed over")
+// The snapshot is made from what the loaders read, not from a second look
+// at the folders: every file offered counts, a rejected bundle included, and
+// a signed entry with no bytes behind it does not.
+func TestTheSnapshotCountsWhatWasLoaded(t *testing.T) {
+	att := func(source string) doc.Attestation { return doc.Attestation{Source: source} }
+	var files offered
+	files.addUnsigned([]doc.Attestation{att("sha256:u")})
+	files.addSigned([]doc.Attestation{att("sha256:s")}, []signed.Rejected{
+		{Path: "bad.sigstore.json", Digest: "sha256:bad"},
+		{Path: "link.sigstore.json"},
+	})
+	want := resolve.Snapshot(nil, []string{"sha256:s", "sha256:bad"}, []string{"sha256:u"})
+	if got := snapshotOf(nil, files); got != want {
+		t.Errorf("snapshot = %s, want %s", got, want)
 	}
 }
