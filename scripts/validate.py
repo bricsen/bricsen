@@ -132,6 +132,11 @@ for path in sorted(EXAMPLES.glob("*.lock")):
         for relied in entry["relied_on"]:
             if relied["claim"] not in claims:
                 fail(where, f"{key[0]}: relied-on claim {relied['claim']!r} is not in the manifest")
+        for cap in entry.get("selection", {}).get("request", {}).get("capabilities", []):
+            if cap not in capabilities:
+                fail(where, f"{key[0]}: requested capability {cap!r} is not in spec/capabilities.yaml")
+            elif cap not in manifest["block"]["capabilities"]:
+                fail(where, f"{key[0]}: the block does not have the requested capability {cap!r}")
         for lim in entry.get("acknowledged_limitations", []):
             if lim not in limits:
                 fail(where, f"{key[0]}: limitation {lim!r} is not in the manifest")

@@ -5,6 +5,7 @@ package signed
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 
@@ -131,6 +132,9 @@ func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rej
 		if err != nil {
 			bad = append(bad, Rejected{path, err})
 			continue
+		}
+		if raw, err := os.ReadFile(path); err == nil {
+			a.Source = doc.Digest(raw)
 		}
 		good = append(good, *a)
 	}

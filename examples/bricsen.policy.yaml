@@ -18,6 +18,9 @@ require:
     basis: any
   - capability: serialization.*
     min_evidence: fuzzed
+# Blocks to choose first when several qualify, so that every project here ends
+# up on the same ones.
+prefer: [pruvo-json]
 exceptions:
   - dependency: some-crate
     reason: No block offers this yet

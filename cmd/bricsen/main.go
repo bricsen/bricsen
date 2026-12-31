@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
+	"github.com/bricsen/bricsen/internal/resolve"
 	"github.com/bricsen/bricsen/internal/signed"
 )
 
@@ -20,10 +23,11 @@ const usage = `bricsen checks a project's pinned building blocks against its pol
 
 Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
+  bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen digest FILE...     print the sha256 digest the formats use for a file
 
-Run "bricsen verify -h" or "bricsen attest -h" for the flags.
+Run a command with -h for its flags.
 `
 
 func main() {
@@ -39,6 +43,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "verify":
 		return verify(args[1:], stdout, stderr)
+	case "resolve":
+		return resolveCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
 	case "digest":
@@ -134,6 +140,26 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	}
 
 	findings := gate.Evaluate(&in)
+	snapshot, err := snapshotOf(in.Index, *signedDir, *unsignedDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "bricsen verify:", err)
+		return 2
+	}
+	chosen, replayed := resolve.Replay(&in, snapshot)
+	findings = append(findings, chosen...)
+	sort.SliceStable(findings, func(i, j int) bool {
+		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail
+	})
+	recorded := 0
+	for _, b := range in.Lock.Blocks {
+		if b.Selection != nil {
+			recorded++
+		}
+	}
+	if recorded > replayed {
+		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
+			recorded-replayed, snapshot)
+	}
 	for _, f := range findings {
 		fmt.Fprintln(stdout, f)
 	}
@@ -149,4 +175,30 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// snapshotOf identifies the index as it was given: every manifest, and every
+// attestation file in the folders named, whether or not it could be used.
+func snapshotOf(index []doc.IndexedManifest, signedDir, unsignedDir string) (string, error) {
+	var manifests, attestations []string
+	for _, m := range index {
+		manifests = append(manifests, m.Digest)
+	}
+	for dir, pattern := range map[string]string{signedDir: "*.sigstore.json", unsignedDir: "*.yaml"} {
+		if dir == "" {
+			continue
+		}
+		paths, err := filepath.Glob(filepath.Join(dir, pattern))
+		if err != nil {
+			return "", err
+		}
+		for _, path := range paths {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return "", err
+			}
+			attestations = append(attestations, doc.Digest(raw))
+		}
+	}
+	return resolve.Snapshot(manifests, attestations), nil
 }
