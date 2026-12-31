@@ -84,7 +84,8 @@ func contains(list []string, s string) bool {
 //   - An attestation counts only if its signer is in the policy, it is about
 //     this artifact and this manifest, and today is within its dates.
 //   - Each attestor's newest word on the claim is the one that counts, so a
-//     withdrawal cancels an earlier confirmation.
+//     withdrawal cancels an earlier confirmation. Of two words from the same
+//     day, the more cautious counts, whatever order they are read in.
 //   - A confirmation counts only at a level the policy trusts that attestor
 //     for, and never above the level the publisher states.
 //   - One trusted attestor disputing the claim brings it down to asserted.
@@ -114,8 +115,7 @@ func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, cl
 			}
 			w := word{c.Verdict, c.Level, p.Basis, p.Issued}
 			old, seen := latest[t.ID]
-			// On the same day, a dispute or withdrawal outweighs a confirmation.
-			if !seen || w.issued > old.issued || (w.issued == old.issued && w.verdict != "confirmed") {
+			if !seen || w.issued > old.issued || (w.issued == old.issued && weight(w.verdict, w.level, w.basis, t.Levels) > weight(old.verdict, old.level, old.basis, t.Levels)) {
 				latest[t.ID] = w
 			}
 		}
@@ -153,6 +153,29 @@ func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, cl
 		out.Any, out.FirstHand = "asserted", "asserted"
 	}
 	return out
+}
+
+// weight orders the statements one attestor makes about one claim on one day,
+// so that the one that counts never depends on the order they are read in.
+// The more cautious verdict wins: a dispute over a withdrawal over a
+// confirmation. Between two confirmations, the higher level the attestor is
+// trusted for wins, and at the same level first-hand wins over recorded.
+// Two statements of equal weight have the same effect.
+func weight(verdict, level, basis string, trustedFor []string) int {
+	switch verdict {
+	case "disputed":
+		return 300
+	case "withdrawn":
+		return 200
+	}
+	n := 0
+	if contains(trustedFor, level) {
+		n = 10 * rank[level]
+	}
+	if basis == "first-hand" {
+		n++
+	}
+	return n
 }
 
 func matches(pattern, capability string) bool {

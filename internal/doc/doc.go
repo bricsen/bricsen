@@ -6,7 +6,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -143,12 +145,24 @@ func Digest(raw []byte) string {
 
 // Parse turns YAML into plain values. Every date stays a string, as the schemas describe it.
 func Parse(raw []byte) (any, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var node yaml.Node
-	if err := yaml.Unmarshal(raw, &node); err != nil {
+	if err := dec.Decode(&node); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("the document is empty")
+		}
 		return nil, err
 	}
 	if node.Kind == 0 {
 		return nil, fmt.Errorf("the document is empty")
+	}
+	// A second document would never be checked or used, so it must not be there.
+	var more yaml.Node
+	if err := dec.Decode(&more); !errors.Is(err, io.EOF) {
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the file holds more than one YAML document; only one is allowed")
 	}
 	return plain(&node)
 }
@@ -302,7 +316,23 @@ func LoadPolicy(path string) (*Policy, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
+	// The gate keeps each attestor's word by id, so two attestors under one
+	// id would overwrite each other, and a confirmation could hide a dispute.
+	seen := map[string]bool{}
+	for _, a := range p.Attestors {
+		if seen[a.ID] {
+			return nil, "", fmt.Errorf("%s: attestor id %q is used twice", path, a.ID)
+		}
+		seen[a.ID] = true
+	}
 	return &p, Digest(raw), nil
+}
+
+// isDir reports an error unless path is a folder that can be listed. Glob
+// alone would treat a missing folder as an empty one.
+func isDir(path string) error {
+	_, err := os.ReadDir(path)
+	return err
 }
 
 // LoadLock reads a lockfile.
@@ -316,6 +346,9 @@ func LoadLock(path string) (*Lock, error) {
 
 // LoadIndex reads every block.yaml under dir/<name>/<version>/.
 func LoadIndex(dir string) ([]IndexedManifest, error) {
+	if err := isDir(dir); err != nil {
+		return nil, err
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*", "*", "block.yaml"))
 	if err != nil {
 		return nil, err
@@ -340,6 +373,9 @@ func LoadIndex(dir string) ([]IndexedManifest, error) {
 // LoadAttestations reads every .yaml file in dir as an unsigned attestation:
 // a signer, a subject and a predicate, in plain YAML. Nothing proves who wrote one.
 func LoadAttestations(dir string) ([]Attestation, error) {
+	if err := isDir(dir); err != nil {
+		return nil, err
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
 	if err != nil {
 		return nil, err

@@ -1,6 +1,8 @@
 package doc
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -52,5 +54,53 @@ func TestValidate(t *testing.T) {
 func TestDigest(t *testing.T) {
 	if got := Digest(nil); got != "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// A second YAML document would never be checked or used, so a file that holds
+// one is refused rather than half read.
+func TestParseRefusesASecondDocument(t *testing.T) {
+	if _, err := Parse([]byte("trust: open\n---\ntrust: trusted-only\n")); err == nil || !strings.Contains(err.Error(), "more than one") {
+		t.Errorf("got %v", err)
+	}
+	if _, err := Parse([]byte("---\ntrust: open\n")); err != nil {
+		t.Errorf("one document with a leading marker: %v", err)
+	}
+	if _, err := Parse([]byte("# only a comment\n")); err == nil {
+		t.Error("an empty document was accepted")
+	}
+}
+
+func TestLoadPolicyRefusesARepeatedAttestorID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bricsen.policy.yaml")
+	policy := `schema: bricsen/policy/v0
+trust: open
+attestors:
+  - {id: ops, identity: "https://example.test/a", levels: [tested]}
+  - {id: ops, identity: "https://example.test/b", levels: [tested]}
+`
+	if err := os.WriteFile(path, []byte(policy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := LoadPolicy(path); err == nil || !strings.Contains(err.Error(), `"ops" is used twice`) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A folder that is not there is an error, not an empty index.
+func TestAMissingFolderIsNotAnEmptyOne(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nowhere")
+	if _, err := LoadIndex(missing); err == nil {
+		t.Error("LoadIndex accepted a missing folder")
+	}
+	if _, err := LoadAttestations(missing); err == nil {
+		t.Error("LoadAttestations accepted a missing folder")
+	}
+	empty := t.TempDir()
+	if index, err := LoadIndex(empty); err != nil || len(index) != 0 {
+		t.Errorf("an empty folder: %v, %v", index, err)
+	}
+	if atts, err := LoadAttestations(empty); err != nil || len(atts) != 0 {
+		t.Errorf("an empty folder: %v, %v", atts, err)
 	}
 }
