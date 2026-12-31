@@ -354,3 +354,33 @@ func TestAnUnnamedArtifactIsNamedByItsDigest(t *testing.T) {
 		t.Errorf("statement = %s", body)
 	}
 }
+
+// The identity token is sent to the certificate authority, so one that is
+// not reached over https is refused, at the start and after a redirect.
+func TestTheIdentityTokenOnlyGoesOverHTTPS(t *testing.T) {
+	now := time.Now()
+	any := root.ServiceConfiguration{Selector: prototrustroot.ServiceSelector_ANY}
+	service := func(url string) root.Service {
+		return root.Service{URL: url, MajorAPIVersion: 1, ValidityPeriodStart: now.Add(-time.Hour)}
+	}
+	config, err := root.NewSigningConfig(root.SigningConfigMediaType02,
+		[]root.Service{service("http://ca.example")}, nil,
+		[]root.Service{service("https://log.example")}, any, nil, any)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := services(config, now); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Errorf("a certificate authority without https: %v", err)
+	}
+
+	sent := 0
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent++ }))
+	defer server.Close()
+	request, err := http.NewRequest(http.MethodPost, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (encryptedOnly{http.DefaultTransport}).RoundTrip(request); err == nil || sent != 0 {
+		t.Errorf("a request to an http address: %v, %d sent", err, sent)
+	}
+}

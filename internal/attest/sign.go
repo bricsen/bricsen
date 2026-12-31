@@ -53,7 +53,15 @@ func services(config *root.SigningConfig, now time.Time) (sign.BundleOptions, er
 	if err != nil {
 		return opts, fmt.Errorf("the signing configuration names no usable certificate authority: %w", err)
 	}
-	opts.CertificateProvider = sign.NewFulcio(&sign.FulcioOptions{BaseURL: fulcio.URL, Timeout: 30 * time.Second, Retries: 1})
+	// The identity token goes to this address as a bearer token. Anyone who
+	// reads it on the way can get a certificate in the signer's name while
+	// the token lasts, so it is only ever sent over an encrypted connection.
+	if u, err := url.Parse(fulcio.URL); err != nil || u.Scheme != "https" {
+		return opts, fmt.Errorf("the certificate authority %q is not an https address, and the identity token would be sent to it unencrypted", fulcio.URL)
+	}
+	opts.CertificateProvider = sign.NewFulcio(&sign.FulcioOptions{
+		BaseURL: fulcio.URL, Timeout: 30 * time.Second, Retries: 1, Transport: encryptedOnly{http.DefaultTransport},
+	})
 	logs, err := root.SelectServices(config.RekorLogURLs(), config.RekorLogURLsConfig(), sign.RekorAPIVersions, now)
 	if err != nil {
 		return opts, fmt.Errorf("the signing configuration names no usable transparency log: %w", err)
@@ -76,6 +84,20 @@ func services(config *root.SigningConfig, now time.Time) (sign.BundleOptions, er
 			&sign.TimestampAuthorityOptions{URL: s.URL, Timeout: 30 * time.Second, Retries: 1}))
 	}
 	return opts, nil
+}
+
+// encryptedOnly refuses to send a request anywhere but to an https address.
+// It is what stops a certificate authority from redirecting the request, and
+// the identity token with it, to an unencrypted one.
+type encryptedOnly struct {
+	next http.RoundTripper
+}
+
+func (e encryptedOnly) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Scheme != "https" {
+		return nil, fmt.Errorf("refused to send the identity token to %s, which is not an https address", r.URL.Redacted())
+	}
+	return e.next.RoundTrip(r)
 }
 
 // keeper passes a bundle on to a transparency log and remembers it once the
