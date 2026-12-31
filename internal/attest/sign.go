@@ -88,9 +88,13 @@ func services(config *root.SigningConfig, now time.Time) (sign.BundleOptions, er
 // through encryptedOnly, since every request to it carries the identity token.
 func certificateAuthority(address string) *sign.FulcioOptions {
 	return &sign.FulcioOptions{
-		BaseURL: address, Timeout: 30 * time.Second, Retries: 1, Transport: encryptedOnly{http.DefaultTransport},
+		BaseURL: address, Timeout: 30 * time.Second, Retries: 1, Transport: encryptedOnly{transport},
 	}
 }
+
+// transport is what carries a request once encryptedOnly has let it through.
+// Tests replace it to reach a server of their own.
+var transport = http.DefaultTransport
 
 // encryptedOnly refuses to send a request anywhere but to an https address.
 // It is what stops a certificate authority from redirecting the request, and

@@ -113,6 +113,9 @@ func Statement(r Request) ([]byte, error) {
 			name = r.Artifact.Ref
 		}
 		if name == "" {
+			name = r.Artifact.URL
+		}
+		if name == "" {
 			// A manifest need not name an artifact it pins by digest, and a
 			// subject needs a name, so the digest stands in for one.
 			name = r.Artifact.Digest

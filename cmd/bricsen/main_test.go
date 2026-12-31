@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -353,6 +355,134 @@ func TestAMissingIndexIsAUsageError(t *testing.T) {
 	}
 }
 
+// resolve says what the project takes on with the block, and writes into the
+// entry only what the flags accept. The rest is left for verify to report.
+func TestResolveShowsWhatTheCallerMustDo(t *testing.T) {
+	ask := []string{"-capability", "serialization.json.parse"}
+	code, out, errs := resolveExample(ask...)
+	if code != 0 || !strings.Contains(errs, "hazard deep-values-overflow-on-drop (NOT accepted)") ||
+		!strings.Contains(errs, "Pass a small max_depth") || strings.Contains(out, "acknowledged_limitations") {
+		t.Errorf("a hazard nobody accepted: exit %d\n%s%s", code, out, errs)
+	}
+	code, out, errs = resolveExample(append(ask, "-acknowledge", "deep-values-overflow-on-drop")...)
+	if code != 0 || !strings.Contains(errs, "hazard deep-values-overflow-on-drop (accepted)") ||
+		!strings.Contains(out, "acknowledged_limitations:\n    - deep-values-overflow-on-drop") {
+		t.Errorf("an accepted hazard: exit %d\n%s%s", code, out, errs)
+	}
+	for name, extra := range map[string][]string{
+		"a hazard the block does not list":    {"-acknowledge", "repeated-names-accepted"},
+		"a condition the claim does not have": {"-ensure", "json-parse-exact=input-length"},
+		"a condition with no claim":           {"-ensure", "input-length"},
+		"an empty claim before the condition": {"-ensure", "=input-length"},
+	} {
+		if code, out, errs := resolveExample(append(ask, extra...)...); code != 2 || out != "" {
+			t.Errorf("%s: exit %d\n%s%s", name, code, out, errs)
+		}
+	}
+}
+
+// The example lockfile acknowledges the block's one hazard. Without that
+// line verify says so, in the publisher's words.
+func TestVerifyReportsAHazardNobodyAcknowledged(t *testing.T) {
+	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := strings.Replace(string(lock), "acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]",
+		"acknowledged_limitations: [repeated-names-accepted]", 1)
+	if edited == string(lock) {
+		t.Fatal("the example lockfile no longer acknowledges the hazard on one line")
+	}
+	path := filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs := verifyExamples(t, "-lock", path, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
+	if code != 0 || !strings.Contains(out, "WARN [hazard-not-acknowledged]") || !strings.Contains(out, "Pass a small max_depth") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// A block whose proofs need something from the caller: resolve names it,
+// records it once the project says its code ensures it, and verify accepts
+// exactly the lockfile that records it.
+func TestAConditionLeftToTheCallerGoesFromResolveToVerify(t *testing.T) {
+	manifest, err := os.ReadFile(filepath.Join(repoRoot, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const second = "  - id: json-parse-bounded-work\n"
+	edited := strings.Replace(string(manifest), "enforced: always", "enforced: caller", 1)
+	edited = strings.Replace(edited, second, second+"    conditions:\n      - id: input-length\n"+
+		"        text: The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is.\n        enforced: caller\n", 1)
+	if strings.Count(edited, "enforced: caller") != 2 {
+		t.Fatal("the example manifest no longer has the claims and the condition this test edits")
+	}
+	dir := t.TempDir()
+	block := filepath.Join(dir, "index", "pruvo-json", "0.0.0+git.b240538")
+	if err := os.MkdirAll(block, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(block, "block.yaml"), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(repoRoot, "examples", "bricsen.policy.yaml")
+	resolve := func(extra ...string) (int, string, string) {
+		args := append([]string{"resolve", "-policy", policy, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15",
+			"-capability", "serialization.json.parse", "-acknowledge", "deep-values-overflow-on-drop"}, extra...)
+		var out, errs bytes.Buffer
+		code := run(args, &out, &errs)
+		return code, out.String(), errs.String()
+	}
+	verify := func(entry string) string {
+		raw, err := os.ReadFile(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := doc.Digest(raw)
+		lock := filepath.Join(dir, "bricsen.lock")
+		text := "schema: bricsen/lock/v0\npolicy_digest: " + digest + "\nblocks:\n" + entry
+		if err := os.WriteFile(lock, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errs bytes.Buffer
+		code := run([]string{"verify", "-policy", policy, "-lock", lock, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15"}, &out, &errs)
+		// Under this policy an open duty is a warning, so anything but 0
+		// means verify refused the lockfile for another reason.
+		if code != 0 {
+			t.Errorf("verify exit %d\n%s%s", code, out.String(), errs.String())
+		}
+		return out.String() + errs.String()
+	}
+
+	code, entry, errs := resolve()
+	if code != 0 || !strings.Contains(errs, "condition input-length (NOT accepted)") || strings.Contains(entry, "caller_ensures") {
+		t.Fatalf("nothing ensured: exit %d\n%s%s", code, entry, errs)
+	}
+	if strings.Count(errs, "condition input-length") != 1 {
+		t.Errorf("a condition that several claims share is printed once:\n%s", errs)
+	}
+	if got := verify(entry); strings.Count(got, "[condition-not-ensured]") != 1 {
+		t.Errorf("verify did not report the open condition once:\n%s", got)
+	}
+
+	code, entry, errs = resolve("-ensure", "input-length")
+	if code != 0 || !strings.Contains(errs, "condition input-length (accepted)") || strings.Count(entry, "caller_ensures") < 2 {
+		t.Fatalf("ensured for every claim: exit %d\n%s%s", code, entry, errs)
+	}
+	if got := verify(entry); strings.Contains(got, "condition") || strings.Contains(got, "hazard") {
+		t.Errorf("verify did not accept what resolve wrote:\n%s", got)
+	}
+
+	code, entry, errs = resolve("-ensure", "json-parse-exact=input-length")
+	if code != 0 || !strings.Contains(errs, "NOT accepted for") || strings.Count(entry, "caller_ensures") != 1 {
+		t.Fatalf("ensured for one claim: exit %d\n%s%s", code, entry, errs)
+	}
+	if got := verify(entry); strings.Count(got, "[condition-not-ensured]") != 1 || strings.Contains(got, `"json-parse-exact"`) {
+		t.Errorf("verify did not report the claims left open:\n%s", got)
+	}
+}
+
 // Signing makes a public log entry that cannot be taken back, so a place for
 // the bundle is secured before anything is signed.
 func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
@@ -386,6 +516,44 @@ func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
 	keep.discard()
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
 		t.Errorf("%d files are left, and one was saved", len(left))
+	}
+}
+
+// Two claims may give one condition id different wordings. Accepting the id
+// alone would accept a wording nobody read against the code.
+func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
+	var m doc.Manifest
+	m.Claims = []doc.Claim{
+		{ID: "one", Evidence: "proven", Conditions: []doc.Condition{{ID: "input", Text: "The input is UTF-8.", Enforced: "caller"}}},
+		{ID: "two", Evidence: "proven", Conditions: []doc.Condition{{ID: "input", Text: "The input is under 1 MiB.", Enforced: "caller"}}},
+		{ID: "three", Evidence: "proven", Conditions: []doc.Condition{{ID: "same", Text: "No other thread writes.", Enforced: "caller"}}},
+		{ID: "four", Evidence: "proven", Conditions: []doc.Condition{{ID: "same", Text: "No other thread writes.", Enforced: "caller"}}},
+	}
+	entry := func() map[string]any {
+		var relied []any
+		for _, c := range m.Claims {
+			relied = append(relied, map[string]any{"claim": c.ID})
+		}
+		return map[string]any{"relied_on": relied}
+	}
+	var errs strings.Builder
+	if msg := takeOn(&m, entry(), nil, []string{"input"}, &errs); !strings.Contains(msg, "CLAIM=CONDITION") {
+		t.Errorf("the id alone was taken for both wordings: %q", msg)
+	}
+	if msg := takeOn(&m, entry(), nil, []string{"=input"}, &errs); msg == "" {
+		t.Error("an empty claim was taken to mean every claim")
+	}
+	e := entry()
+	if msg := takeOn(&m, e, nil, []string{"one=input", "same"}, &errs); msg != "" {
+		t.Fatal(msg)
+	}
+	var got []string
+	for _, r := range e["relied_on"].([]any) {
+		r := r.(map[string]any)
+		got = append(got, fmt.Sprint(r["claim"], r["caller_ensures"]))
+	}
+	if want := []string{"one[input]", "two<nil>", "three[same]", "four[same]"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

@@ -11,14 +11,14 @@ blocks:
       type: git
       repo: https://github.com/thepolytheist/pruvo
       commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
-    manifest_digest: sha256:392786891c6f5771fcc8898119a28d8690325b8ad2872898d1bc688310e230eb
+    manifest_digest: sha256:00b076dfacf91ae86fd1c8693eec613243ee22c685d1002de32c4352b471c74f
     relied_on:
       - claim: json-parse-exact
         effective_level: proven
-        attestations: [sha256:baceaaeda450185d27f2f045e3abbd07afc0251a430969a2220dfbc1b590caef]
+        attestations: [sha256:c3dd9ed182b7ed43dd46162f2ff323eef86b4483077c668599196d68f4a64bcc]
       - claim: json-parse-bounded-work
         effective_level: proven
-        attestations: [sha256:baceaaeda450185d27f2f045e3abbd07afc0251a430969a2220dfbc1b590caef]
+        attestations: [sha256:c3dd9ed182b7ed43dd46162f2ff323eef86b4483077c668599196d68f4a64bcc]
     acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]
     # How the block was chosen. "bricsen verify" replays it when it is given the
     # same index snapshot, and fails if the rule would choose another block.
@@ -26,7 +26,7 @@ blocks:
       request:
         capabilities: [serialization.json.parse]
         languages: [rust]
-      index: sha256:23fe726fdcb0290ff20924b7f27b8eeaa1857ea4ec3d9acfba604f3e25485424
+      index: sha256:6867bfbf769f891eb96c1d647f6c26a4b6529344e7605bec19d5b9db3e44b8f3
       date: 2027-01-15
 unvetted:
   - dependency: some-crate

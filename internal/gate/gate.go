@@ -304,9 +304,50 @@ func Evaluate(in *Input) []Finding {
 		for _, l := range m.Limitations {
 			limits[l.ID] = true
 		}
+		acknowledged := map[string]bool{}
 		for _, id := range b.AcknowledgedLimitations {
+			acknowledged[id] = true
 			if !limits[id] {
 				add(Warn, "unknown-limitation", name, "the lockfile acknowledges limitation %q, which the manifest does not list", id)
+			}
+		}
+
+		// What the project has to do itself. A proof says nothing once a
+		// condition it rests on is broken, and nothing else will say so.
+		relied, ensured := []string{}, map[[2]string]bool{}
+		for _, r := range b.ReliedOn {
+			relied = append(relied, r.Claim)
+			for _, id := range r.CallerEnsures {
+				ensured[[2]string{r.Claim, id}] = true
+			}
+		}
+		for _, d := range Duties(&m.Manifest, relied) {
+			if d.Claims == nil {
+				if !acknowledged[d.ID] {
+					add(severity(trust, Fail, Warn, Warn), "hazard-not-acknowledged", name,
+						"known hazard %q is not acknowledged in the lockfile: %s", d.ID, d.Sentence())
+				}
+				continue
+			}
+			var open []string
+			for _, claim := range d.Claims {
+				if !ensured[[2]string{claim, d.ID}] {
+					open = append(open, claim)
+				}
+				delete(ensured, [2]string{claim, d.ID})
+			}
+			if len(open) > 0 {
+				add(severity(trust, Fail, Warn, Warn), "condition-not-ensured", name,
+					"%s only if the caller ensures %q, which nothing checks, and the lockfile does not say this project does: %s",
+					holds(open), d.ID, d.Sentence())
+			}
+		}
+		for _, r := range b.ReliedOn {
+			for _, id := range r.CallerEnsures {
+				if ensured[[2]string{r.Claim, id}] {
+					add(Warn, "unknown-condition", name,
+						"the lockfile says the project ensures %q for claim %q, which is not a condition of that claim left to the caller", id, r.Claim)
+				}
 			}
 		}
 
@@ -359,4 +400,72 @@ func Failed(findings []Finding) bool {
 		}
 	}
 	return false
+}
+
+// holds starts a sentence about claims that depend on something.
+func holds(claims []string) string {
+	if len(claims) == 1 {
+		return fmt.Sprintf("claim %q holds", claims[0])
+	}
+	return fmt.Sprintf("claims %q hold", claims)
+}
+
+// Duty is something the code around a block has to do, which nothing checks
+// for it: a known hazard of the block, or a condition that is left to the
+// caller. Claims lists the claims a condition belongs to, and is nil for a
+// hazard. Claims that state the same condition, by id and text, share a duty.
+type Duty struct {
+	Claims     []string
+	ID         string
+	Text       string
+	CallerMust string
+}
+
+// Sentence is the duty in the publisher's words.
+func (d Duty) Sentence() string {
+	text := strings.Join(strings.Fields(d.Text), " ")
+	if d.CallerMust != "" {
+		text += " The caller must: " + strings.Join(strings.Fields(d.CallerMust), " ")
+	}
+	return text
+}
+
+// Holds starts a sentence about the claims that depend on the duty.
+func (d Duty) Holds() string { return holds(d.Claims) }
+
+// Duties lists what a project takes on with a block when it relies on the
+// given claims: every hazard, in the manifest's order, and then every
+// condition of those claims that is left to the caller, in the order the
+// manifest first states it.
+func Duties(m *doc.Manifest, relied []string) []Duty {
+	var out []Duty
+	for _, l := range m.Limitations {
+		if l.Kind == "hazard" {
+			out = append(out, Duty{ID: l.ID, Text: l.Text, CallerMust: l.CallerMust})
+		}
+	}
+	on := map[string]bool{}
+	for _, id := range relied {
+		on[id] = true
+	}
+	at := map[[2]string]int{}
+	for _, c := range m.Claims {
+		if !on[c.ID] {
+			continue
+		}
+		for _, cond := range c.Conditions {
+			if cond.Enforced != "caller" {
+				continue
+			}
+			key := [2]string{cond.ID, cond.Text}
+			i, seen := at[key]
+			if !seen {
+				i = len(out)
+				at[key] = i
+				out = append(out, Duty{Claims: []string{}, ID: cond.ID, Text: cond.Text})
+			}
+			out[i].Claims = append(out[i].Claims, c.ID)
+		}
+	}
+	return out
 }

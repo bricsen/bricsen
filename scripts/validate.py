@@ -135,6 +135,14 @@ for path in sorted(EXAMPLES.glob("*.lock")):
         for relied in entry["relied_on"]:
             if relied["claim"] not in claims:
                 fail(where, f"{key[0]}: relied-on claim {relied['claim']!r} is not in the manifest")
+            left_to_caller = {
+                cond["id"]
+                for c in manifest["claims"] if c["id"] == relied["claim"]
+                for cond in c.get("conditions", []) if cond["enforced"] == "caller"
+            }
+            for cond in relied.get("caller_ensures", []):
+                if cond not in left_to_caller:
+                    fail(where, f"{key[0]}: {cond!r} is not a condition of {relied['claim']!r} left to the caller")
         for cap in entry.get("selection", {}).get("request", {}).get("capabilities", []):
             if cap not in capabilities:
                 fail(where, f"{key[0]}: requested capability {cap!r} is not in spec/capabilities.yaml")

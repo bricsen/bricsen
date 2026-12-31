@@ -207,3 +207,31 @@ func TestLoadIndexFollowsLinksToFolders(t *testing.T) {
 		t.Error("a broken link in the index was skipped without a word")
 	}
 }
+
+// A release archive is pinned by its digest and found at its URL, so a
+// manifest must give both.
+func TestAnArchiveArtifactNeedsItsURLAndDigest(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := "sha256:" + strings.Repeat("a", 64)
+	cases := map[string]struct {
+		artifact map[string]any
+		ok       bool
+	}{
+		"url and digest": {map[string]any{"type": "archive", "url": "https://example.com/v1.tar.gz", "digest": digest}, true},
+		"no digest":      {map[string]any{"type": "archive", "url": "https://example.com/v1.tar.gz"}, false},
+		"no url":         {map[string]any{"type": "archive", "digest": digest}, false},
+	}
+	for name, c := range cases {
+		v, err := Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.(map[string]any)["artifacts"] = []any{c.artifact}
+		if err := Validate(ManifestSchema, v); (err == nil) != c.ok {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -25,10 +25,7 @@ func block(name, version, maturity, stated string, capabilities ...string) doc.I
 	m.Block.Deployment.Targets = []string{"container", "microvm"}
 	m.Digest = "sha256:" + name + "-" + version
 	m.Artifacts = []doc.Artifact{{Type: "git", Repo: "https://example.com/" + name, Commit: name + "-" + version}}
-	m.Claims = append(m.Claims, struct {
-		ID       string `json:"id"`
-		Evidence string `json:"evidence"`
-	}{"main", stated})
+	m.Claims = append(m.Claims, doc.Claim{ID: "main", Evidence: stated})
 	return m
 }
 
