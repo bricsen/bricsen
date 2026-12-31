@@ -22,11 +22,13 @@ var (
 )
 
 // The example lockfile records the choice resolve makes from the published
-// index, and verify replays it without a word.
+// index and its provenance, and verify replays it without a word: the claims
+// hold and the origin is shown.
 func TestTheExampleLockfileHoldsAgainstTheIndex(t *testing.T) {
 	var out, errs bytes.Buffer
 	code := run([]string{"resolve", "-policy", filepath.Join(liveExamples, "bricsen.policy.yaml"), "-index", liveIndex,
 		"-unsigned-attestations", filepath.Join(liveExamples, "attestations"), "-today", "2027-01-15",
+		"-attestations", filepath.Join(repoRoot, "provenance"), "-trusted-root", sigstoreRoot,
 		"-capability", "serialization.json.parse", "-language", "rust"}, &out, &errs)
 	if code != 0 {
 		t.Fatalf("resolve: exit %d\n%s", code, errs.String())
@@ -35,7 +37,8 @@ func TestTheExampleLockfileHoldsAgainstTheIndex(t *testing.T) {
 	errs.Reset()
 	code = run([]string{"verify", "-policy", filepath.Join(liveExamples, "bricsen.policy.yaml"), "-index", liveIndex,
 		"-lock", filepath.Join(liveExamples, "bricsen.lock"),
-		"-unsigned-attestations", filepath.Join(liveExamples, "attestations"), "-today", "2027-01-15"}, &out, &errs)
+		"-unsigned-attestations", filepath.Join(liveExamples, "attestations"), "-today", "2027-01-15",
+		"-attestations", filepath.Join(repoRoot, "provenance"), "-trusted-root", sigstoreRoot}, &out, &errs)
 	if code != 0 || strings.Contains(errs.String(), "not replayed") || !strings.Contains(out.String(), "0 failure(s), 0 warning(s)") {
 		t.Errorf("verify: exit %d\n%s%s", code, out.String(), errs.String())
 	}

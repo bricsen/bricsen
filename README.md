@@ -66,8 +66,12 @@ go on, 1 when it may not, and 2 when it could not run.
 go build -o bricsen ./cmd/bricsen
 cd examples
 ../bricsen verify -index ../index
-../bricsen verify -index ../index -unsigned-attestations attestations
+../bricsen verify -index ../index -attestations ../provenance -unsigned-attestations attestations
 ```
+
+The first warns that nothing backs the example's claims and that its origin is
+not shown. The second reads the release's signed build provenance and the
+example attestation, and passes without a word about either.
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
 statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
@@ -92,6 +96,7 @@ What a finding does depends on the project's trust level:
 | The pinned manifest or artifact changed, the block is not in the index, or the policy changed after the lockfile was written | Fails | Fails | Fails |
 | A claim the project relies on is weaker than when it was pinned, or a trusted attestor disputes it | Fails | Warns | Warns |
 | The block has a known hazard the lockfile does not acknowledge, or a claim relied on has a condition left to the caller that the lockfile does not say the project ensures | Fails | Warns | Warns |
+| Nothing signed shows that the block's files came from its publisher's repository ([where a block's files came from](#where-a-blocks-files-came-from)) | Fails | Warns | Warns |
 | A condition is met by going through another claim's subject, and that claim is weaker than the claim it protects | Warns | Warns | Warns |
 | A block is below the policy's minimum evidence | Fails | Warns | Passes |
 | A dependency is not a block | Fails | Warns | Passes |
@@ -217,7 +222,11 @@ unchanged.
 `resolve` and the MCP server's `describe` and `resolve` say whether the
 origin is shown, and what is missing when it is not. This is told apart
 from the claims on purpose. It backs no claim, raises no level, and does not
-change which block is chosen. `verify` does not look at it yet.
+change which block is chosen.
+
+`verify` acts on it. A block whose origin is not shown fails under
+`trusted-only` and warns under the other two levels. Give `verify` the
+provenance bundles with `-attestations`, as for signed attestations.
 
 Only the statement's subjects and its certificate are read, never its
 predicate. The build is taken to belong to a repository when the certificate

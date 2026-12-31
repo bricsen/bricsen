@@ -2,6 +2,8 @@
 # examples/bricsen.policy.yaml, the manifest in index/, and the attestation in
 # examples/attestations/. "bricsen digest FILE" prints one, and the tests fail
 # when a file changes without its digest here.
+# The index snapshot counts the bundles in provenance/ too, so verify replays
+# the choice when it is given them: -attestations ../provenance
 schema: bricsen/lock/v0
 policy_digest: sha256:328c0f49da65d12f08af04ccb2f131781cddbd2980381e41b9bfd1b72615e67a
 blocks:
@@ -26,7 +28,7 @@ blocks:
       request:
         capabilities: [serialization.json.parse]
         languages: [rust]
-      index: sha256:3ae6d613374286d40e28092f04453310ffc9eaa215df92e672279b20d838dd92
+      index: sha256:caa8d222445f378238b31a95df3d9bd55cd1d2f96494293c90f961fd031994c6
       date: 2027-01-15
 unvetted:
   - dependency: some-crate
