@@ -5,6 +5,7 @@ package signed
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"

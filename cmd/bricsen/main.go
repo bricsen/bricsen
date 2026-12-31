@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -227,11 +226,11 @@ func snapshotOf(index []doc.IndexedManifest, signedDir, unsignedDir string) (str
 	for _, m := range index {
 		manifests = append(manifests, m.Digest)
 	}
-	for dir, pattern := range map[string]string{signedDir: "*.sigstore.json", unsignedDir: "*.yaml"} {
+	for dir, suffix := range map[string]string{signedDir: ".sigstore.json", unsignedDir: ".yaml"} {
 		if dir == "" {
 			continue
 		}
-		paths, err := filepath.Glob(filepath.Join(dir, pattern))
+		paths, err := doc.Files(dir, suffix)
 		if err != nil {
 			return "", err
 		}
