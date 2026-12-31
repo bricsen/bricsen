@@ -433,14 +433,16 @@ statement, which is what shows a block's origin.
 
 ```
 bricsen check bricsen/block.yaml
-bricsen check -release -commit COMMIT -version VERSION -file NAME-VERSION.tar.gz dist/block.yaml
+bricsen check -release -commit COMMIT -version VERSION -file NAME-VERSION.tar.gz=URL dist/block.yaml
 ```
 
 It applies the schema, the term lists and the rules that tie claims
-together, and notes what will limit the block: every claim asserted, no
-artifact pinned by a digest, an audited claim that lists no audit. With
-`-release` a placeholder is an error, the manifest must name the commit and
-version given, and each `-file` must be a file the manifest pins.
+together, and notes what will limit the block: every claim asserted, an
+audited claim that lists no audit. With `-release` a placeholder is an
+error and the manifest must name the commit and version given, in its
+source and in its git artifact. Each `-file` must be a file an artifact
+pins by its digest and, when a URL follows it, an archive served from
+exactly that address.
 
 `skills/publish-block/` is a skill that has a coding agent do the whole
 setup in a publisher's repository: draft the manifest from what the

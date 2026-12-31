@@ -62,10 +62,11 @@ jobs:
           zeros64="$(printf '0%.0s' $(seq 64))"
           sed -e "s/sha256:${zeros64}/${digest}/g" -e "s/${zeros40}/${GITHUB_SHA}/g" \
             bricsen/block.yaml > dist/block.yaml
-          # The manifest must point at the file this release will serve.
-          grep -qF "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}.tar.gz" dist/block.yaml
+          # The manifest must pin this archive, at the address this release
+          # will serve it from.
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${NAME}.tar.gz"
           bricsen check -release -commit "${GITHUB_SHA}" -version "${VERSION}" \
-            -file "dist/${NAME}.tar.gz" dist/block.yaml
+            -file "dist/${NAME}.tar.gz=${url}" dist/block.yaml
 
       - name: Sign the archive and the manifest together
         id: sign

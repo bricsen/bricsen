@@ -88,9 +88,11 @@ skill's folder.
 - A block that is a container image is listed as `type: oci-image` with its
   registry reference and digest. See "Container images" below.
 
-The archive matters. A signature can cover a file's digest and cannot cover
-a git commit, so a block that is pinned by a commit alone can never show
-where it came from, and fails under a `trusted-only` policy.
+The archive matters. It gives the release's signature a file to cover
+beside the manifest, and it gives whoever re-runs a proof or an audit one
+exact download. What shows a project where the block came from is the
+publisher's own build signing the manifest, which the release workflow in
+step 2 does.
 
 ### Claims
 
@@ -192,8 +194,8 @@ each a `kind`:
 ## 2. Add the release workflow
 
 Copy `release-workflow.yml` from this skill's folder to
-`.github/workflows/bricsen-release.yml` and fill in the three names at the
-top. If the repository already has a release workflow, add the steps to it
+`.github/workflows/bricsen-release.yml` and fill in the two values at the
+top, `BLOCK` and `BRICSEN_COMMIT`. If the repository already has a release workflow, add the steps to it
 instead and keep its own. The steps must stay in one job, because the
 signature has to cover the archive and the manifest together.
 
@@ -230,8 +232,7 @@ Only the digest is.
 
 It checks the file against the schema, the term lists and the rules that
 tie claims together, and prints notes about what will limit the block:
-every claim asserted, no artifact pinned by a digest, an audited claim with
-no audit listed. Fix every error. Read every note and either fix its cause
+every claim asserted, an audited claim with no audit listed. Fix every error. Read every note and either fix its cause
 or tell the maintainer about it.
 
 Then rehearse the release locally, without tagging or pushing anything:
@@ -240,7 +241,7 @@ run the check as the workflow will:
 
 ```
 /tmp/bricsen check -release -commit "$(git rev-parse HEAD)" -version VERSION \
-  -file /tmp/dist/NAME-VERSION.tar.gz /tmp/dist/block.yaml
+  -file /tmp/dist/NAME-VERSION.tar.gz=ARCHIVE-ADDRESS /tmp/dist/block.yaml
 ```
 
 To see the block as a project's agent will, put the filled-in copy in a

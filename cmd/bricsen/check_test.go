@@ -89,6 +89,13 @@ func TestCheckKnowsAPlaceholderFromARelease(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "source.commit is") || !strings.Contains(out, "block.version is") {
 		t.Fatalf("another commit and version: exit %d:\n%s", code, out)
 	}
+	// The commit a project pins is the git artifact's. An old one left there
+	// must not pass because source.commit is right.
+	stale := change("    commit: \""+commit+"\"\nclaims:", "    commit: \""+strings.Repeat("1", 40)+"\"\nclaims:")
+	code, out = checkRun(t, "-release", "-commit", commit, stale)
+	if code != 1 || !strings.Contains(out, "the git artifact names commit") {
+		t.Fatalf("a stale git artifact: exit %d, want 1:\n%s", code, out)
+	}
 	if code, out = checkRun(t, "-commit", commit, path); code != 2 {
 		t.Fatalf("-commit without -release: exit %d, want 2:\n%s", code, out)
 	}
@@ -111,6 +118,21 @@ func TestCheckComparesAReleasedFileWithThePins(t *testing.T) {
 	pinned := change("sha256:af5d6c5a14544cd9e8f03a53e11960506c1a1e265f966fc9a11a996cf0fe7a0a", digest)
 	if code, out = checkRun(t, "-file", archive, pinned); code != 0 {
 		t.Fatalf("a file the manifest pins: exit %d:\n%s", code, out)
+	}
+	const url = "https://github.com/thepolytheist/pruvo/releases/download/json-v0.1.1/pruvo-json-0.1.1.tar.gz"
+	if code, out = checkRun(t, "-file", archive+"="+url, pinned); code != 0 {
+		t.Fatalf("a file at the address the manifest gives: exit %d:\n%s", code, out)
+	}
+	code, out = checkRun(t, "-file", archive+"="+url+".old", pinned)
+	if code != 1 || !strings.Contains(out, "is served from exactly") {
+		t.Fatalf("a file at another address: exit %d, want 1:\n%s", code, out)
+	}
+	// A digest on a git artifact pins nothing: the commit does.
+	onGit := change("  - type: \"git\"\n    repo: \"https://github.com/thepolytheist/pruvo\"",
+		"  - type: \"git\"\n    digest: \""+digest+"\"\n    repo: \"https://github.com/thepolytheist/pruvo\"")
+	code, out = checkRun(t, "-file", archive, onGit)
+	if code != 1 || !strings.Contains(out, "no artifact is pinned by the digest of") {
+		t.Fatalf("a digest that only a git artifact carries: exit %d, want 1:\n%s", code, out)
 	}
 }
 
@@ -148,10 +170,8 @@ limitations: []
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
-	for _, want := range []string{"every claim is asserted", "no artifact is pinned by a digest"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("missing the note %q:\n%s", want, out)
-		}
+	if !strings.Contains(out, "every claim is asserted") {
+		t.Errorf("missing the note that every claim is asserted:\n%s", out)
 	}
 	if code, out = checkRun(t); code != 2 {
 		t.Fatalf("no file named: exit %d, want 2:\n%s", code, out)

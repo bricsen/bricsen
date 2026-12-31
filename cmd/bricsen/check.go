@@ -39,7 +39,7 @@ func checkCmd(args []string, stdout, stderr io.Writer) int {
 	commit := fs.String("commit", "", "with -release: the commit being released, which the manifest must name")
 	version := fs.String("version", "", "with -release: the version being released, which the manifest must name")
 	var files list
-	fs.Var(&files, "file", "a released file, such as the archive; its digest must be one the manifest pins (repeatable)")
+	fs.Var(&files, "file", "a released file, such as the archive, as FILE or FILE=URL; an artifact must be pinned by its digest and, with a URL, be an archive served from exactly there (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -59,14 +59,21 @@ func checkCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bricsen check:", err)
 		return 2
 	}
-	pinned := map[string]string{}
+	var pinned []releasedFile
 	for _, f := range files {
-		d, err := fileDigest(f)
-		if err != nil {
+		r := releasedFile{path: f}
+		// A URL may follow the path. A path may hold a "=" of its own.
+		for _, scheme := range []string{"=https://", "=http://"} {
+			if i := strings.Index(f, scheme); i >= 0 {
+				r.path, r.url = f[:i], f[i+1:]
+				break
+			}
+		}
+		if r.digest, err = fileDigest(r.path); err != nil {
 			fmt.Fprintln(stderr, "bricsen check:", err)
 			return 2
 		}
-		pinned[f] = d
+		pinned = append(pinned, r)
 	}
 	failed := false
 	for _, path := range fs.Args() {
@@ -91,6 +98,12 @@ func checkCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// releasedFile is a file given with -file: its digest, and the address it
+// will be served from when one was given.
+type releasedFile struct {
+	path, url, digest string
 }
 
 type termLists struct {
@@ -146,12 +159,15 @@ type checkedManifest struct {
 		UsedFor      []string `json:"used_for"`
 	} `json:"block"`
 	Source struct {
+		Repo   string `json:"repo"`
 		Commit string `json:"commit"`
 	} `json:"source"`
 	Artifacts []struct {
 		Type   string `json:"type"`
+		Repo   string `json:"repo"`
 		Commit string `json:"commit"`
 		Digest string `json:"digest"`
+		URL    string `json:"url"`
 	} `json:"artifacts"`
 	Claims []struct {
 		ID       string   `json:"id"`
@@ -176,7 +192,7 @@ type checkedManifest struct {
 // checkManifest returns what is wrong with one manifest, and what its
 // publisher should know that is not wrong. The error is for a file that
 // cannot be read at all.
-func checkManifest(path string, terms termLists, release bool, commit, version string, files map[string]string) (problems, notes []string, digest string, err error) {
+func checkManifest(path string, terms termLists, release bool, commit, version string, files []releasedFile) (problems, notes []string, digest string, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, "", err
@@ -262,19 +278,20 @@ func checkManifest(path string, terms termLists, release bool, commit, version s
 	if m.Source.Commit == noCommit {
 		placeholders++
 	}
-	digests := map[string]bool{}
-	hasDigest := false
+	// An artifact is pinned by its commit when it is a git commit and by its
+	// digest otherwise, whatever else it names.
+	pins := map[string][]string{}
 	for _, a := range m.Artifacts {
-		if a.Commit == noCommit || a.Digest == noDigest {
+		if a.Type == "git" {
+			if a.Commit == noCommit {
+				placeholders++
+			}
+			continue
+		}
+		if a.Digest == noDigest {
 			placeholders++
 		}
-		if a.Digest != "" {
-			hasDigest = true
-			digests[a.Digest] = true
-		}
-	}
-	if !hasDigest {
-		note("no artifact is pinned by a digest. A git commit alone cannot be tied to its publisher by a signature, so the block's origin will not be shown")
+		pins[a.Digest] = append(pins[a.Digest], a.Type+" "+a.URL)
 	}
 	switch {
 	case release && placeholders > 0:
@@ -286,14 +303,41 @@ func checkManifest(path string, terms termLists, release bool, commit, version s
 		if commit != "" && m.Source.Commit != commit {
 			bad("source.commit is %s, and the release is of %s", m.Source.Commit, commit)
 		}
+		for _, a := range m.Artifacts {
+			if commit != "" && a.Type == "git" && sameRepo(a.Repo, m.Source.Repo) && a.Commit != commit {
+				bad("the git artifact names commit %s, and the release is of %s", a.Commit, commit)
+			}
+		}
 		if version != "" && m.Block.Version != version {
 			bad("block.version is %q, and the release is of %q", m.Block.Version, version)
 		}
 	}
-	for f, d := range files {
-		if !digests[d] {
-			bad("no artifact is pinned by the digest of %s, which is %s", f, d)
+	for _, f := range files {
+		as, ok := pins[f.digest]
+		switch {
+		case !ok:
+			bad("no artifact is pinned by the digest of %s, which is %s", f.path, f.digest)
+		case f.url != "" && !containsString(as, "archive "+f.url):
+			bad("no archive artifact with the digest of %s is served from exactly %s", f.path, f.url)
 		}
 	}
 	return problems, notes, digest, nil
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// sameRepo compares two repository addresses as a host treats them: without
+// regard to case, a trailing slash or ".git".
+func sameRepo(a, b string) bool {
+	trim := func(s string) string {
+		return strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(s, "/"), ".git"))
+	}
+	return a != "" && trim(a) == trim(b)
 }
