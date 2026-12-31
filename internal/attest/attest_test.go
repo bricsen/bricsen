@@ -340,3 +340,17 @@ func TestSigningNeedsADateBeforeItLogs(t *testing.T) {
 		t.Errorf("a version 1 log dates its own entries and needs none: %v", err)
 	}
 }
+
+// The manifest schema asks a digest-pinned artifact for nothing but its digest.
+func TestAnUnnamedArtifactIsNamedByItsDigest(t *testing.T) {
+	r := request(t)
+	digest := "sha256:" + strings.Repeat("ef", 32)
+	r.Artifact = doc.Artifact{Type: "crate", Digest: digest}
+	body, err := Statement(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"name": "`+digest+`"`) {
+		t.Errorf("statement = %s", body)
+	}
+}
