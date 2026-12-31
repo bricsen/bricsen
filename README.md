@@ -535,7 +535,9 @@ from a tag of its own.
 
 A withdrawal is undone only by the signer who made it, with
 `bricsen attest -restore-block`. Of two words from one signer on one day the
-withdrawal counts. A withdrawal does not lapse on an `expires` date.
+withdrawal counts. Nothing that is taken back lapses on an `expires` date, be it a block
+version or a claim withdrawn or disputed: the date is for what a statement
+confirms.
 
 What each command does:
 

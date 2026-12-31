@@ -877,6 +877,19 @@ func TestThePublisherTakingAClaimBack(t *testing.T) {
 	if l := level(in); !l.Withdrawn {
 		t.Errorf("confirmed and then withdrawn by the publisher: %+v", l)
 	}
+	// A take-back does not lapse on the expires date of its statement,
+	// which is there for what the statement confirms.
+	lapsing := own("2027-01-05", "withdrawn", "")
+	lapsing.Predicate.Expires = "2027-01-10"
+	if l := level(input("trusted-only", proven, lapsing)); !l.Withdrawn {
+		t.Errorf("a take-back in a statement that has expired: %+v", l)
+	}
+	old := att(curator, "first-hand", "2027-01-03", [3]string{claimExact, "disputed", ""})
+	old.Predicate.Expires = "2027-01-10"
+	early := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"})
+	if got := codes(Evaluate(input("trusted-only", early, old))); got != "FAIL claim-disputed" {
+		t.Errorf("a dispute in a statement that has expired: %s", got)
+	}
 	// Its confirmation is worth what the policy says, which here is nothing.
 	if l := level(input("trusted-only", own("2027-01-05", "confirmed", "proven"))); l.Withdrawn || l.Any != "asserted" {
 		t.Errorf("a publisher the policy does not trust confirms: %+v", l)

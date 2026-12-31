@@ -215,9 +215,13 @@ func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claim
 		if !a.Subject.Is(artifact) || p.ManifestDigest != m.Digest {
 			continue
 		}
-		if p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) {
+		if p.Issued > in.Today {
 			continue
 		}
+		// The expires date is for what a statement confirms. What it takes
+		// back stays taken back, or the signer's older confirmation would
+		// count again on that day with nobody vouching for it anew.
+		lapsed := p.Expires != "" && p.Expires < in.Today
 		t := attestorFor(in.Policy, a)
 		own := ByPublisherBuild(a, m)
 		if t == nil && !own {
@@ -227,7 +231,7 @@ func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claim
 			levels[t.ID] = t.Levels
 		}
 		for _, c := range p.Claims {
-			if c.ID != claimID {
+			if c.ID != claimID || (lapsed && c.Verdict == "confirmed") {
 				continue
 			}
 			w := word{c.Verdict, c.Level, p.Basis, p.Issued, a.Source, a.News}
