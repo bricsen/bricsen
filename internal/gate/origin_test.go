@@ -175,6 +175,27 @@ func TestACuratorWhoWithdrawsNoLongerStandsBehindTheDescription(t *testing.T) {
 	}
 }
 
+// A description that arrives as news shows no origin: news never adds to a
+// block's standing. A withdrawal that arrives as news still disowns a
+// description the index holds.
+func TestNewsGivesNoDescription(t *testing.T) {
+	m, a := released()
+	files := []doc.Provenance{by(release, actions, archive)}
+	asAuditor := described(m, a, "registry@example.test")
+	asAuditor.Predicate.Role, asAuditor.Source = "auditor", "sha256:audit"
+	news := described(m, a, "registry@example.test")
+	news.News = true
+	if o := OriginOf(trusting(files, asAuditor, news), m, a); o.Shown {
+		t.Errorf("a description found only in the news: origin = %+v", o)
+	}
+	gone := described(m, a, "registry@example.test")
+	gone.News, gone.Source = true, "sha256:gone"
+	gone.Predicate.Issued, gone.Predicate.Claims = "2027-01-05", said("main", "withdrawn")
+	if o := OriginOf(trusting(files, described(m, a, "registry@example.test"), gone), m, a); o.Shown {
+		t.Errorf("a description disowned in the news: origin = %+v", o)
+	}
+}
+
 func trusting(ps []doc.Provenance, atts ...doc.Attestation) *Input {
 	p := &doc.Policy{Attestors: []doc.Attestor{
 		{ID: "registry", Identity: "registry@example.test", Levels: []string{"audited"}},

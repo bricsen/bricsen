@@ -252,8 +252,10 @@ func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claim
 		// News only takes away. A confirmation that arrives as news gives
 		// no level, and it does undo what the same signer took away in
 		// the news before it: what counts is then the index's own word.
-		if w.news && w.verdict == "confirmed" {
-			old, had := held[id]
+		// So it is when the news is less cautious than the index, as when
+		// a signer withdraws in the news a dispute the index holds.
+		old, had := held[id]
+		if w.news && (w.verdict == "confirmed" || (had && caution[old.verdict] > caution[w.verdict])) {
 			if !had {
 				delete(latest, id)
 				continue
@@ -270,6 +272,9 @@ func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claim
 	}
 	return latest, levels
 }
+
+// caution orders the verdicts by how much they take from a claim.
+var caution = map[string]int{"confirmed": 0, "withdrawn": 1, "disputed": 2}
 
 // newest keeps w as id's word when it is newer than the one held, or from
 // the same day and weightier.

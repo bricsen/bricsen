@@ -926,6 +926,20 @@ func TestNewsOnlyTakesAway(t *testing.T) {
 	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
 		t.Errorf("a confirmation and a later dispute as news: %s", got)
 	}
+	// A signer withdrawing, in the news, a dispute the index holds would
+	// give the claim back its level. News does not do that.
+	const other = "https://github.com/example/auditor/.github/workflows/audit.yml@refs/heads/main"
+	in = input("trusted-only", proven, att(other, "first-hand", "2027-01-02", [3]string{claimExact, "disputed", ""}))
+	in.Policy.Attestors = append(in.Policy.Attestors, in.Policy.Attestors[0])
+	in.Policy.Attestors[len(in.Policy.Attestors)-1].ID = "auditor"
+	in.Policy.Attestors[len(in.Policy.Attestors)-1].Identity = other
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Fatalf("a second trusted attestor disputes: %s", got)
+	}
+	in.News = []doc.Attestation{att(other, "first-hand", "2027-01-10", [3]string{claimExact, "withdrawn", ""})}
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Errorf("a dispute in the index, withdrawn in the news: %s", got)
+	}
 	marked := TakesAway([]doc.Attestation{proven})
 	if len(marked) != 1 || !marked[0].News || proven.News {
 		t.Errorf("marked %+v, and the statement given says news: %v", marked, proven.News)
