@@ -47,10 +47,10 @@ conditions and what it still rests on.
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
 | `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
-| `internal/` | The tool's parts: `doc` reads and validates the formats, `gate` decides whether a lockfile still holds |
+| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 
-Planned, not here yet: signed attestations, fetching from a registry, the MCP server, and a
+Planned, not here yet: `bricsen attest`, fetching from a registry, the MCP server, and a
 GitHub Action that runs `bricsen verify`.
 
 ## The gate
@@ -65,9 +65,21 @@ cd examples
 ../bricsen verify -index ../index -unsigned-attestations attestations
 ```
 
-**It cannot verify signatures yet.** Without attestations every claim counts as `asserted`.
-`-unsigned-attestations` reads them from plain files for trying things out, and nothing proves
-who wrote those files, so do not gate a real build on it.
+**Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
+statement with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
+
+```bash
+../bricsen verify -index ../index -attestations path/to/bundles
+```
+
+`bricsen` checks each bundle's signature against Sigstore's public root, that it is in a
+transparency log, and that its predicate fits the schema. The signer is the identity the
+certificate proves, and the gate compares that with the policy's attestors. A bundle that fails
+any check is reported and never counts.
+
+It cannot yet fetch bundles from a registry or make them: there is no `bricsen attest`, so no
+signed Bricsen attestation exists so far. `-unsigned-attestations` reads plain files for trying
+things out. Nothing proves who wrote those, so do not gate a real build on it.
 
 What a finding does depends on the project's trust level:
 

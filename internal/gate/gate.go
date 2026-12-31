@@ -97,7 +97,7 @@ func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, cl
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
 		p := &a.Predicate
-		if a.Subject != artifact || p.ManifestDigest != m.Digest {
+		if a.Subject.Pin() != artifact.Pin() || p.ManifestDigest != m.Digest {
 			continue
 		}
 		if p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) {

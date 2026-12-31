@@ -40,6 +40,18 @@ type Artifact struct {
 	Digest  string `json:"digest,omitempty"`
 }
 
+// Pin is what makes two artifacts the same bytes: a git commit, or a digest.
+// It is empty for an artifact that names neither.
+func (a Artifact) Pin() string {
+	switch {
+	case a.Commit != "":
+		return "gitCommit:" + a.Commit
+	case a.Digest != "":
+		return a.Digest
+	}
+	return ""
+}
+
 // Manifest is the part of block.yaml the gate reads.
 type Manifest struct {
 	Block struct {
@@ -107,7 +119,7 @@ type Lock struct {
 }
 
 // Attestation is an attestation as the gate uses it: who signed, about which
-// artifact, and the predicate.
+// artifact, and the predicate. Of the subject, only its pin is compared.
 type Attestation struct {
 	Signer struct {
 		Identity string `json:"identity"`
@@ -358,7 +370,7 @@ func LoadAttestations(dir string) ([]Attestation, error) {
 		if a.Signer.Identity == "" {
 			return nil, fmt.Errorf("%s: signer.identity is missing", path)
 		}
-		if a.Subject.Type == "" {
+		if a.Subject.Pin() == "" {
 			return nil, fmt.Errorf("%s: subject is missing", path)
 		}
 		out = append(out, a)
