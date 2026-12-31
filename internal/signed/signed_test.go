@@ -106,11 +106,30 @@ func TestWhatIsRefused(t *testing.T) {
 	two := append(gitSubject(), gitSubject()...)
 	md5 := []any{map[string]any{"name": "x", "digest": map[string]any{"md5": "00"}}}
 
+	retype := func(to any) []byte {
+		var st map[string]any
+		if err := json.Unmarshal(statement(t, PredicateType, gitSubject(), predicate()), &st); err != nil {
+			t.Fatal(err)
+		}
+		if to == nil {
+			delete(st, "_type")
+		} else {
+			st["_type"] = to
+		}
+		raw, err := json.Marshal(st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
 	cases := []struct {
 		name string
 		body []byte
 		want string
 	}{
+		{"no statement type", retype(nil), "statement type"},
+		{"another statement type", retype("https://example.com/Statement/v9"), "statement type"},
 		{"another predicate type", statement(t, "https://slsa.dev/provenance/v1", gitSubject(), predicate()), "predicate type"},
 		{"two subjects", statement(t, PredicateType, two, predicate()), "exactly one"},
 		{"no usable digest", statement(t, PredicateType, md5, predicate()), "neither"},
@@ -253,5 +272,23 @@ func TestLoadDirGoesOnPastALinkToNothing(t *testing.T) {
 	_, bad, err := LoadDir(dir, sigstore)
 	if err != nil || len(bad) != 2 {
 		t.Errorf("bad=%v err=%v", bad, err)
+	}
+}
+
+// Signing tools still write the older statement type for a custom predicate.
+func TestAnOlderStatementTypeIsRead(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	var st map[string]any
+	if err := json.Unmarshal(statement(t, PredicateType, gitSubject(), predicate()), &st); err != nil {
+		t.Fatal(err)
+	}
+	st["_type"] = "https://in-toto.io/Statement/v0.1"
+	raw, _ := json.Marshal(st)
+	entity, err := sigstore.Attest(identity, issuer, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Attestation(entity, sigstore, Options{}); err != nil {
+		t.Error(err)
 	}
 }

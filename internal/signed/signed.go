@@ -59,6 +59,11 @@ func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts 
 	if st == nil {
 		return nil, fmt.Errorf("the bundle holds no in-toto statement")
 	}
+	// Both versions carry the subject, predicate type and predicate this
+	// reads, and signing tools still write the older one.
+	if st.Type != "https://in-toto.io/Statement/v1" && st.Type != "https://in-toto.io/Statement/v0.1" {
+		return nil, fmt.Errorf("the statement type is %q, not an in-toto Statement v1 or v0.1", st.Type)
+	}
 	if st.PredicateType != PredicateType {
 		return nil, fmt.Errorf("the predicate type is %q, not %q", st.PredicateType, PredicateType)
 	}
