@@ -1,0 +1,107 @@
+schema: bricsen/manifest/v0
+block:
+  name: pruvo-json
+  version: 0.0.0+git.b240538
+  maturity: pre-release   # Pruvo has no release, and its security policy supports no version for production
+  kind: library
+  summary: JSON (RFC 8259) parser proven equal to a formal specification
+  solves: >
+    Parsing untrusted JSON between services without crashes, hangs,
+    or disagreement about what a text means.
+  capabilities: [serialization.json.parse, serialization.json.ijson-check]
+  languages: [rust]
+  interfaces:
+    - {type: rust-crate, name: pruvo-json}
+  deployment:
+    targets: [container, microvm]
+    requires: []
+source:
+  repo: https://github.com/thepolytheist/pruvo
+  commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
+  path: formats/json/parser
+artifacts:
+  - type: git
+    repo: https://github.com/thepolytheist/pruvo
+    commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
+claims:
+  - id: parse-exact-agreement
+    subject: pruvo_json::parse
+    kind: functional
+    statement: >
+      For every input and depth limit, parse returns the outcome of
+      pruvo-json-spec: the same value, the same broken rule, or the limit.
+    evidence: proven
+    proof:
+      tool: verus 0.2026.11.27.bfffda9
+      libraries: [vstd at the same commit as verus, rust 1.100.0]
+      # spec_digest is not recorded yet: nothing computes a hash of formats/json/spec and core/src today.
+      statements: formats/json/parser/src/theorems.rs
+      reproduce: cargo verus verify -p pruvo-json
+    conditions:
+      - id: input-length
+        text: Input length is at most usize::MAX / 2, which every Rust byte slice meets.
+        runtime_checked: false
+    trusted: [specification, result-mapping, verus-z3, rustc-vstd, loop-step-counts, allocator]
+    review:
+      spec_reviewed_by: [maintainer]
+    refs:
+      - formats/json/docs/0002-theorems.md
+  - id: parse-linear-steps
+    subject: pruvo_json::parse
+    kind: resource
+    statement: Parsing n bytes takes at most 16 * (n + 1) counted steps.
+    evidence: proven
+    proof: {same_as: parse-exact-agreement}
+    trusted: [verus-z3, rustc-vstd, loop-step-counts]
+    refs:
+      - formats/json/docs/0002-theorems.md
+  - id: parse-no-panic-terminates
+    subject: pruvo_json::parse
+    kind: safety
+    statement: parse has no unsafe code, never panics and always returns.
+    evidence: proven
+    proof: {same_as: parse-exact-agreement}
+    trusted: [verus-z3, rustc-vstd, allocator]
+  - id: strict-names-first-rule
+    subject: pruvo_json::strict
+    kind: functional
+    statement: strict names the first I-JSON rule that a value breaks.
+    evidence: proven
+    proof: {same_as: parse-exact-agreement}
+    trusted: [specification, verus-z3, rustc-vstd, loop-step-counts, allocator]
+    refs:
+      - formats/json/docs/0002-theorems.md
+  - id: differential-agreement
+    subject: pruvo_json::parse
+    kind: compatibility
+    statement: >
+      Agrees with three independent parsers on millions of texts, and
+      every disagreement is classified in the ledger.
+    evidence: fuzzed
+    trusted: [test-harness]
+    refs:
+      - formats/json/fuzz/README.md
+      - formats/json/ledger/README.md
+limitations:
+  - id: depth-limit
+    text: >
+      Input nested deeper than max_depth returns ResourceLimit, which says
+      nothing about whether the text is valid JSON. Dropping a deeply nested
+      result recurses and can overflow the stack.
+    caller_must: Set a modest max_depth and handle the limit outcome.
+  - id: repeated-names
+    text: parse accepts repeated object names. Only strict rejects them.
+    caller_must: Call strict after parse when names must be unique.
+  - id: leading-bom
+    text: A leading byte order mark is rejected.
+  - id: data-model
+    text: Text and numbers are Vec<u32> code points. There is no serde support, streaming or writer.
+  - id: steps-not-time
+    text: The step bound is not a time bound. Side channels and concurrency are not covered.
+  - id: spec-is-trusted
+    text: The proof is against pruvo-json-spec, which is tested and reviewed but not proven.
+  - id: no-independent-audit
+    text: No independent audit exists, and the specification appears to have one human reviewer.
+  - id: rust-only
+    text: There is no C or other-language interface.
+pins_ref: PINS.md

@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bricsen/bricsen/main/spec/lock.schema.json",
+  "title": "Bricsen lockfile, v0",
+  "description": "bricsen.lock, written by resolve and never edited by hand.",
+  "type": "object",
+  "required": ["schema", "policy_digest", "blocks"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "bricsen/lock/v0" },
+    "policy_digest": { "$ref": "#/$defs/digest" },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "version", "artifact", "manifest_digest", "relied_on"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "version": { "type": "string" },
+          "artifact": { "$ref": "manifest.schema.json#/$defs/artifact" },
+          "manifest_digest": { "$ref": "#/$defs/digest" },
+          "relied_on": {
+            "description": "The claims the project chose this block for. The gate fails or warns when one loses its trusted attestation.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["claim", "effective_level", "attestations"],
+              "additionalProperties": false,
+              "properties": {
+                "claim": { "type": "string" },
+                "effective_level": { "enum": ["proven", "audited", "fuzzed", "tested", "asserted"] },
+                "attestations": { "type": "array", "items": { "$ref": "#/$defs/digest" } }
+              }
+            }
+          },
+          "acknowledged_limitations": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "unvetted": {
+      "description": "Dependencies that are not blocks. Allowed only under trusted-preferred and open.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["dependency", "version", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "dependency": { "type": "string" },
+          "version": { "type": "string" },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  }
+}

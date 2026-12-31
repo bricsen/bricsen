@@ -1,0 +1,214 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bricsen/bricsen/main/spec/manifest.schema.json",
+  "title": "Bricsen block manifest, v0",
+  "description": "One block.yaml per block version, written by the block's publisher.",
+  "type": "object",
+  "required": ["schema", "block", "source", "artifacts", "claims", "limitations"],
+  "additionalProperties": false,
+  "patternProperties": { "^x-": {} },
+  "properties": {
+    "schema": { "const": "bricsen/manifest/v0" },
+    "block": {
+      "type": "object",
+      "required": ["name", "version", "maturity", "kind", "summary", "solves", "capabilities"],
+      "additionalProperties": false,
+      "patternProperties": { "^x-": {} },
+      "properties": {
+        "name": { "$ref": "#/$defs/id" },
+        "version": { "type": "string", "minLength": 1 },
+        "maturity": {
+          "description": "What the publisher itself says about readiness.",
+          "enum": ["pre-release", "released", "deprecated"]
+        },
+        "kind": { "enum": ["library", "container", "microvm-image"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "solves": {
+          "description": "The problem in plain words. Search matches on it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "capabilities": {
+          "description": "Terms from spec/capabilities.yaml.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$" }
+        },
+        "languages": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+        "interfaces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["type", "name"],
+            "additionalProperties": false,
+            "properties": {
+              "type": { "type": "string" },
+              "name": { "type": "string" }
+            }
+          }
+        },
+        "deployment": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "targets": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": { "enum": ["container", "microvm"] }
+            },
+            "requires": {
+              "description": "What the block needs around it: kernel features, ports, sidecars.",
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["repo", "commit"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": { "type": "string", "format": "uri" },
+        "commit": { "$ref": "#/$defs/gitCommit" },
+        "path": { "type": "string" }
+      }
+    },
+    "artifacts": {
+      "description": "What a project pins and the gate checks.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/artifact" }
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/claim" }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "$ref": "#/$defs/id" },
+          "text": { "type": "string", "minLength": 1 },
+          "caller_must": {
+            "description": "What the code around the block has to do.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pins_ref": { "type": "string" }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "gitCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "evidence": { "enum": ["proven", "audited", "fuzzed", "tested", "asserted"] },
+    "artifact": {
+      "type": "object",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["git", "crate", "go-module", "npm", "oci-image"] },
+        "repo": { "type": "string", "format": "uri" },
+        "commit": { "$ref": "#/$defs/gitCommit" },
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "ref": { "type": "string" },
+        "digest": { "$ref": "#/$defs/digest" }
+      },
+      "if": { "properties": { "type": { "const": "git" } } },
+      "then": { "required": ["repo", "commit"] },
+      "else": { "required": ["digest"] }
+    },
+    "claim": {
+      "type": "object",
+      "required": ["id", "subject", "kind", "statement", "evidence"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "subject": {
+          "description": "The function, binary or image the claim is about. Never a whole crate or format.",
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": { "enum": ["functional", "safety", "resource", "security", "compatibility"] },
+        "statement": {
+          "description": "One checkable sentence that names the property and what it is measured against.",
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence": {
+          "description": "The publisher's stated level. It counts for a project only once an attestor that project trusts backs it.",
+          "$ref": "#/$defs/evidence"
+        },
+        "proof": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["same_as"],
+              "additionalProperties": false,
+              "properties": { "same_as": { "$ref": "#/$defs/id" } }
+            },
+            {
+              "type": "object",
+              "required": ["tool", "statements", "reproduce"],
+              "additionalProperties": false,
+              "properties": {
+                "tool": { "type": "string" },
+                "libraries": { "type": "array", "items": { "type": "string" } },
+                "spec_digest": {
+                  "description": "Hash of the specification the proof is against.",
+                  "$ref": "#/$defs/digest"
+                },
+                "statements": { "type": "string" },
+                "reproduce": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "conditions": {
+          "description": "What the caller must ensure for the claim to hold.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "text", "runtime_checked"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/id" },
+              "text": { "type": "string" },
+              "runtime_checked": {
+                "description": "Whether the subject enforces this condition itself.",
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "trusted": {
+          "description": "What the claim still rests on. Terms from spec/trusted-terms.yaml.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/id" }
+        },
+        "review": {
+          "description": "Human review, kept apart from proof and tests.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "spec_reviewed_by": { "type": "array", "items": { "type": "string" } },
+            "audit_reports": { "type": "array", "items": { "type": "string", "format": "uri" } }
+          }
+        },
+        "refs": { "type": "array", "items": { "type": "string" } }
+      },
+      "if": { "properties": { "evidence": { "const": "proven" } } },
+      "then": { "required": ["proof", "trusted"] }
+    }
+  }
+}

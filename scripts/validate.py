@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Validate every manifest in index/ and every example against its schema.
+
+Beyond the schemas it checks what they cannot say: that capability and trusted
+terms come from the shared lists, that ids are unique, that references between
+claims, lockfiles and attestations resolve, and that a manifest sits in the
+folder its name and version give.
+"""
+import json
+import sys
+from pathlib import Path
+
+import yaml
+from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = ROOT / "spec"
+errors = []
+
+
+def fail(where, message):
+    errors.append(f"{where}: {message}")
+
+
+def load_yaml(path):
+    # Dates stay strings, as the schemas describe them.
+    class Loader(yaml.SafeLoader):
+        pass
+
+    Loader.yaml_implicit_resolvers = {
+        k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:timestamp"]
+        for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+    }
+    return yaml.load(path.read_text(), Loader=Loader)
+
+
+schemas = {p.name: json.loads(p.read_text()) for p in sorted(SPEC.glob("*.schema.json"))}
+for name, schema in schemas.items():
+    Draft202012Validator.check_schema(schema)
+registry = Registry().with_resources(
+    (s["$id"], Resource.from_contents(s)) for s in schemas.values()
+)
+
+
+def check(schema_name, doc, where):
+    validator = Draft202012Validator(
+        schemas[schema_name], registry=registry, format_checker=FormatChecker()
+    )
+    found = sorted(validator.iter_errors(doc), key=lambda e: list(e.absolute_path))
+    for e in found:
+        at = "/".join(str(p) for p in e.absolute_path) or "(top)"
+        fail(where, f"{at}: {e.message}")
+    return not found
+
+
+def duplicates(ids):
+    return sorted({i for i in ids if ids.count(i) > 1})
+
+
+capabilities = set(load_yaml(SPEC / "capabilities.yaml")["capabilities"])
+trusted_terms = set(load_yaml(SPEC / "trusted-terms.yaml")["trusted"])
+
+manifests = {}
+for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
+    where = str(path.relative_to(ROOT))
+    doc = load_yaml(path)
+    if not check("manifest.schema.json", doc, where):
+        continue
+    block = doc["block"]
+    if (path.parent.parent.name, path.parent.name) != (block["name"], block["version"]):
+        fail(where, f"folder does not match {block['name']}/{block['version']}")
+    for cap in block["capabilities"]:
+        if cap not in capabilities:
+            fail(where, f"capability {cap!r} is not in spec/capabilities.yaml")
+    claim_ids = [c["id"] for c in doc["claims"]]
+    for dup in duplicates(claim_ids):
+        fail(where, f"claim id {dup!r} is used twice")
+    for dup in duplicates([l["id"] for l in doc["limitations"]]):
+        fail(where, f"limitation id {dup!r} is used twice")
+    by_id = {c["id"]: c for c in doc["claims"]}
+    for claim in doc["claims"]:
+        for term in claim.get("trusted", []):
+            if term not in trusted_terms:
+                fail(where, f"claim {claim['id']}: {term!r} is not in spec/trusted-terms.yaml")
+        same_as = claim.get("proof", {}).get("same_as")
+        if same_as is not None:
+            target = by_id.get(same_as)
+            if target is None or "same_as" in target.get("proof", {"same_as": 0}):
+                fail(where, f"claim {claim['id']}: proof.same_as must name a claim with a full proof")
+        for dup in duplicates([c["id"] for c in claim.get("conditions", [])]):
+            fail(where, f"claim {claim['id']}: condition id {dup!r} is used twice")
+    manifests[(block["name"], block["version"])] = doc
+
+if not manifests:
+    fail("index/", "no manifests found")
+
+EXAMPLES = ROOT / "examples"
+
+for path in sorted(EXAMPLES.glob("*.policy.yaml")):
+    where = str(path.relative_to(ROOT))
+    doc = load_yaml(path)
+    if check("policy.schema.json", doc, where):
+        for dup in duplicates([a["id"] for a in doc.get("attestors", [])]):
+            fail(where, f"attestor id {dup!r} is used twice")
+        for rule in doc.get("require", []):
+            cap = rule["capability"]
+            prefix = cap[:-1] if cap.endswith(".*") else None
+            known = any(c.startswith(prefix) for c in capabilities) if prefix else cap in capabilities
+            if not known:
+                fail(where, f"require: {cap!r} matches nothing in spec/capabilities.yaml")
+
+for path in sorted(EXAMPLES.glob("*.lock")):
+    where = str(path.relative_to(ROOT))
+    doc = load_yaml(path)
+    if not check("lock.schema.json", doc, where):
+        continue
+    for entry in doc["blocks"]:
+        key = (entry["name"], entry["version"])
+        manifest = manifests.get(key)
+        if manifest is None:
+            fail(where, f"{key[0]} {key[1]} is not in index/")
+            continue
+        if entry["artifact"] not in manifest["artifacts"]:
+            fail(where, f"{key[0]}: artifact is not one the manifest lists")
+        claims = {c["id"] for c in manifest["claims"]}
+        limits = {l["id"] for l in manifest["limitations"]}
+        for relied in entry["relied_on"]:
+            if relied["claim"] not in claims:
+                fail(where, f"{key[0]}: relied-on claim {relied['claim']!r} is not in the manifest")
+        for lim in entry.get("acknowledged_limitations", []):
+            if lim not in limits:
+                fail(where, f"{key[0]}: limitation {lim!r} is not in the manifest")
+
+for path in sorted(EXAMPLES.glob("attestation.*.yaml")):
+    where = str(path.relative_to(ROOT))
+    doc = load_yaml(path)
+    if not check("attestation.schema.json", doc.get("predicate"), where):
+        continue
+    key = (doc["block"]["name"], doc["block"]["version"])
+    manifest = manifests.get(key)
+    if manifest is None:
+        fail(where, f"{key[0]} {key[1]} is not in index/")
+        continue
+    claims = {c["id"] for c in manifest["claims"]}
+    for claim in doc["predicate"]["claims"]:
+        if claim["id"] not in claims:
+            fail(where, f"claim {claim['id']!r} is not in the manifest")
+
+if errors:
+    print("\n".join(errors))
+    sys.exit(1)
+print(f"ok: {len(schemas)} schemas, {len(manifests)} manifest(s), examples valid")

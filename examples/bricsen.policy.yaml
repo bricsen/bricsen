@@ -1,0 +1,24 @@
+# An example project policy.
+schema: bricsen/policy/v0
+trust: trusted-preferred
+attestors:
+  - id: registry-curator
+    # The registry's own workflow. It re-runs proofs itself, so it may back "proven".
+    identity: https://github.com/bricsen/bricsen/.github/workflows/attest.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+    levels: [proven, audited, fuzzed, tested]
+  - id: pruvo-release
+    # The publisher. Same party as the code, so it does not back "proven" here.
+    identity: https://github.com/thepolytheist/pruvo/.github/workflows/release.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+    levels: [fuzzed, tested]
+require:
+  - capability: transport.*
+    min_evidence: audited
+    basis: any
+  - capability: serialization.*
+    min_evidence: fuzzed
+exceptions:
+  - dependency: some-crate
+    reason: No block offers this yet
+    expires: 2027-06-30
