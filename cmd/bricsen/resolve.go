@@ -304,7 +304,7 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		// With this, verify can fetch the very index the choice was made from.
 		entry["selection"].(map[string]any)["source"] = w.pinned
 	}
-	out.origin = gate.OriginOf(in, used.Block, used.Artifact)
+	out.origin = gate.OriginOf(w.asItStands(), used.Block, used.Artifact)
 	fmt.Fprintln(notes, originNote(out.origin))
 	rely := func(claim string) map[string]any { return resolve.Relied(in, used, claim) }
 	if msg := takeOn(&used.Block.Manifest, entry, acc.acknowledge, acc.ensure, acc.through, rely, notes); msg != "" {

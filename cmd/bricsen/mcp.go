@@ -499,7 +499,7 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 			break
 		}
 	}
-	out.Origin = originOut(gate.OriginOf(&w.in, m, artifact))
+	out.Origin = originOut(gate.OriginOf(w.asItStands(), m, artifact))
 	trusted := map[string]string{}
 	for _, l := range out.Levels {
 		trusted[l.Claim] = l.Trusted
