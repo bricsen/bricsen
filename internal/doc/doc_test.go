@@ -166,3 +166,44 @@ func TestAFolderNameIsTakenAsWritten(t *testing.T) {
 		t.Error("the manifest in a folder with brackets in its name was not read")
 	}
 }
+
+// An index may be assembled from links: a block or a version that is a link
+// to a folder is read like the folder.
+func TestLoadIndexFollowsLinksToFolders(t *testing.T) {
+	real, err := LoadIndex(filepath.Join("..", "..", "index"))
+	if err != nil || len(real) == 0 {
+		t.Fatalf("the repository's index: %d, %v", len(real), err)
+	}
+	version := filepath.Dir(real[0].Path)
+	name := filepath.Dir(version)
+	absName, err := filepath.Abs(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	absVersion, _ := filepath.Abs(version)
+
+	byName := t.TempDir()
+	if err := os.Symlink(absName, filepath.Join(byName, filepath.Base(name))); err != nil {
+		t.Skip("this system cannot make links:", err)
+	}
+	byVersion := t.TempDir()
+	if err := os.Mkdir(filepath.Join(byVersion, filepath.Base(name)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(absVersion, filepath.Join(byVersion, filepath.Base(name), filepath.Base(version))); err != nil {
+		t.Fatal(err)
+	}
+	for what, dir := range map[string]string{"a linked block": byName, "a linked version": byVersion} {
+		got, err := LoadIndex(dir)
+		if err != nil || len(got) == 0 || got[0].Digest != real[0].Digest {
+			t.Errorf("%s: %d manifest(s), %v", what, len(got), err)
+		}
+	}
+	// A link that points nowhere is an error, not a block to skip quietly.
+	if err := os.Symlink(filepath.Join(byName, "gone"), filepath.Join(byName, "broken")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadIndex(byName); err == nil {
+		t.Error("a broken link in the index was skipped without a word")
+	}
+}
