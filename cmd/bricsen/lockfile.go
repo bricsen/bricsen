@@ -1,0 +1,138 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/bricsen/bricsen/internal/doc"
+)
+
+const lockHeader = "# Written by \"bricsen resolve -lock\". Change it with that command, not by hand:\n" +
+	"# \"bricsen verify\" checks every line of it against the index.\n"
+
+// writeLock puts entry into the lockfile at path, making the file if it is
+// not there, and returns a line that says what it did.
+//
+// The entry takes the place of an entry for the same block, whatever its
+// version, and of an entry made for the same request: a project uses one
+// version of a block, and one block for a need. Every other entry, and the
+// list of dependencies that are not blocks, is kept as it is.
+//
+// A lockfile written under another policy is refused. Its other entries
+// were chosen and judged under that policy, and writing the new policy's
+// digest over them would pass them off as chosen under this one.
+func writeLock(path, policyDigest string, entry map[string]any) (string, error) {
+	var blocks []any
+	var unvetted any
+	did := "wrote"
+	raw, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return "", err
+	default:
+		did = "updated"
+		old, err := doc.Parse(raw)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
+		if err := doc.Validate(doc.LockSchema, old); err != nil {
+			return "", fmt.Errorf("%s is not a lockfile this command can add to: %w", path, err)
+		}
+		lock := old.(map[string]any)
+		if was, _ := lock["policy_digest"].(string); was != policyDigest {
+			return "", fmt.Errorf("%s was written under another policy (%s, and the policy is now %s). "+
+				"Its blocks were chosen under that one, so resolve each of them again into a new lockfile", path, was, policyDigest)
+		}
+		unvetted = lock["unvetted"]
+		for _, b := range lock["blocks"].([]any) {
+			b := b.(map[string]any)
+			if b["name"] == entry["name"] || sameRequest(b, entry) {
+				continue
+			}
+			blocks = append(blocks, b)
+		}
+	}
+	blocks = append(blocks, entry)
+	sort.SliceStable(blocks, func(i, j int) bool {
+		return blocks[i].(map[string]any)["name"].(string) < blocks[j].(map[string]any)["name"].(string)
+	})
+
+	lock := map[string]any{"schema": "bricsen/lock/v0", "policy_digest": policyDigest, "blocks": blocks}
+	if unvetted != nil {
+		lock["unvetted"] = unvetted
+	}
+	if err := doc.Validate(doc.LockSchema, lock); err != nil {
+		return "", fmt.Errorf("the lockfile would be off schema: %w", err)
+	}
+	var out bytes.Buffer
+	out.WriteString(lockHeader)
+	// One part at a time, so that the file reads top down in the order a
+	// person looks for: what it is, which policy, the blocks, the rest.
+	for _, key := range []string{"schema", "policy_digest", "blocks", "unvetted"} {
+		if _, ok := lock[key]; !ok {
+			continue
+		}
+		part, err := yaml.Marshal(map[string]any{key: lock[key]})
+		if err != nil {
+			return "", err
+		}
+		out.Write(part)
+	}
+
+	// Written beside the lockfile and moved over it, so that a run that
+	// stops halfway leaves the old file whole.
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".bricsen.lock-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(out.Bytes()); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %s: %d block(s)", did, path, len(blocks)), nil
+}
+
+// sameRequest says whether two lockfile entries were made for the same
+// request, whatever block each holds.
+func sameRequest(a, b map[string]any) bool {
+	request := func(e map[string]any) any {
+		selection, _ := e["selection"].(map[string]any)
+		if selection == nil {
+			return nil
+		}
+		// Through JSON, so that a list read from a file and one built in
+		// memory compare alike.
+		js, err := json.Marshal(selection["request"])
+		if err != nil {
+			return nil
+		}
+		var v any
+		if json.Unmarshal(js, &v) != nil {
+			return nil
+		}
+		return v
+	}
+	ra, rb := request(a), request(b)
+	return ra != nil && reflect.DeepEqual(ra, rb)
+}

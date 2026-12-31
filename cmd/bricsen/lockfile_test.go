@@ -1,0 +1,111 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bricsen/bricsen/internal/doc"
+)
+
+const (
+	policyA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	policyB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+func lockEntry(name, version, capability string) map[string]any {
+	return map[string]any{
+		"name": name, "version": version,
+		"artifact":        map[string]any{"type": "git", "repo": "https://example.com/" + name, "commit": strings.Repeat("1", 40)},
+		"manifest_digest": "sha256:" + strings.Repeat("2", 64),
+		"relied_on":       []any{map[string]any{"claim": "exact", "effective_level": "proven", "attestations": []any{}}},
+		"selection": map[string]any{
+			"request": map[string]any{"capabilities": []any{capability}},
+			"index":   "sha256:" + strings.Repeat("3", 64), "date": "2027-01-15",
+		},
+	}
+}
+
+func lockedNames(t *testing.T, path string) string {
+	t.Helper()
+	lock, err := doc.LoadLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, b := range lock.Blocks {
+		names = append(names, b.Name+"@"+b.Version)
+	}
+	return strings.Join(names, " ")
+}
+
+func TestResolveWritesAndUpdatesTheLockfile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bricsen.lock")
+	put := func(entry map[string]any) string {
+		t.Helper()
+		note, err := writeLock(path, policyA, entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return note
+	}
+	if note := put(lockEntry("zeta", "1.0.0", "serialization.json.parse")); !strings.HasPrefix(note, "wrote") {
+		t.Errorf("a new lockfile: %q", note)
+	}
+	if note := put(lockEntry("alpha", "1.0.0", "serialization.toml.parse")); !strings.HasPrefix(note, "updated") {
+		t.Errorf("a second entry: %q", note)
+	}
+	if got := lockedNames(t, path); got != "alpha@1.0.0 zeta@1.0.0" {
+		t.Fatalf("two blocks, by name: %s", got)
+	}
+	// A newer version of a block takes the old one's place.
+	put(lockEntry("alpha", "2.0.0", "serialization.toml.parse"))
+	if got := lockedNames(t, path); got != "alpha@2.0.0 zeta@1.0.0" {
+		t.Fatalf("a newer version: %s", got)
+	}
+	// Another block for the same request takes the place of the one chosen before.
+	put(lockEntry("beta", "1.0.0", "serialization.json.parse"))
+	if got := lockedNames(t, path); got != "alpha@2.0.0 beta@1.0.0" {
+		t.Fatalf("another block for the same request: %s", got)
+	}
+
+	// What the file says besides its blocks is kept.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withUnvetted := string(raw) + "unvetted:\n  - dependency: some-crate\n    version: 1.4.2\n    reason: No block offers this yet\n"
+	if err := os.WriteFile(path, []byte(withUnvetted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	put(lockEntry("gamma", "1.0.0", "serialization.yaml.parse"))
+	lock, err := doc.LoadLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lock.Unvetted) != 1 || lock.Unvetted[0].Dependency != "some-crate" || len(lock.Blocks) != 3 {
+		t.Errorf("the unvetted list was not kept: %+v", lock)
+	}
+
+	// A lockfile from another policy is left as it was.
+	before, _ := os.ReadFile(path)
+	if _, err := writeLock(path, policyB, lockEntry("delta", "1.0.0", "serialization.xml.parse")); err == nil || !strings.Contains(err.Error(), "another policy") {
+		t.Errorf("another policy: %v", err)
+	}
+	// So is a file that is not a lockfile.
+	other := filepath.Join(filepath.Dir(path), "notes.yaml")
+	if err := os.WriteFile(other, []byte("hello: there\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeLock(other, policyA, lockEntry("delta", "1.0.0", "serialization.xml.parse")); err == nil {
+		t.Error("a file that is not a lockfile was written over")
+	}
+	after, _ := os.ReadFile(path)
+	if string(before) != string(after) {
+		t.Error("a refused write changed the lockfile")
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".bricsen.lock-*")); len(left) != 0 {
+		t.Errorf("temporary files were left behind: %v", left)
+	}
+}

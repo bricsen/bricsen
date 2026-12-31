@@ -108,7 +108,12 @@ bricsen resolve -index index -attestations path/to/bundles \
 ```
 
 It prints the lockfile entry for the block, with a record of the request, the index snapshot
-and the date, and `bricsen verify` replays that record. An agent can take another block with
+and the date, and `bricsen verify` replays that record. With `-lock bricsen.lock` it writes the
+entry into the lockfile instead, making the file if it is not there. The entry takes the place
+of one for the same block or the same request, and everything else in the file is kept. The
+entry is built from the command alone, so give `-acknowledge`, `-ensure` and `-through` again
+when you resolve a block again. A lockfile written under another policy is refused: its blocks
+were chosen under that policy, so resolve each of them again into a new file. An agent can take another block with
 `-pick NAME@VERSION -reason "..."`, and the lockfile then says so. The rule, its tie-breaks and
 what happens when nothing qualifies are in [spec/selection.md](spec/selection.md).
 

@@ -104,15 +104,25 @@ for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
     leads = {c["id"]: [o for cond in c.get("conditions", []) for o in cond.get("met_by", [])] for c in doc["claims"]}
     state = {}
 
-    def loops(cid):
-        if state.get(cid) == 1:
-            return True
-        if state.get(cid) == 2:
+    def loops(start):
+        # Depth first with a stack of its own: a long chain of claims must
+        # not run into Python's limit on nested calls. 1 marks a claim on
+        # the path being followed, 2 one that is done.
+        if state.get(start) == 2:
             return False
-        state[cid] = 1
-        if any(loops(n) for n in leads.get(cid, [])):
-            return True
-        state[cid] = 2
+        state[start] = 1
+        stack = [(start, iter(leads.get(start, [])))]
+        while stack:
+            cid, rest = stack[-1]
+            nxt = next(rest, None)
+            if nxt is None:
+                state[cid] = 2
+                stack.pop()
+            elif state.get(nxt) == 1:
+                return True
+            elif state.get(nxt) != 2:
+                state[nxt] = 1
+                stack.append((nxt, iter(leads.get(nxt, []))))
         return False
 
     for claim in doc["claims"]:

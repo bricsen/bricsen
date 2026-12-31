@@ -43,6 +43,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&ensure, "ensure", "a condition the project's own code meets, as CLAIM=CONDITION (repeatable)")
 	var through list
 	fs.Var(&through, "through", "a claim of the chosen block whose subject the project calls, so that the conditions it sees to are met by it (repeatable)")
+	lockPath := fs.String("lock", "", "write the entry into this lockfile, in place of an entry for the same block or request (default: print the entry)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -168,6 +169,14 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	lock := map[string]any{"schema": "bricsen/lock/v0", "policy_digest": in.PolicyDigest, "blocks": blocks}
 	if err := doc.Validate(doc.LockSchema, lock); err != nil {
 		return fail("the entry is off schema:", err)
+	}
+	if *lockPath != "" {
+		note, err := writeLock(*lockPath, in.PolicyDigest, blocks.([]any)[0].(map[string]any))
+		if err != nil {
+			return fail(err)
+		}
+		fmt.Fprintln(stderr, note)
+		return 0
 	}
 	out, err := yaml.Marshal(blocks)
 	if err != nil {
