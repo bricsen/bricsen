@@ -45,11 +45,11 @@ conditions and what it still rests on.
 
 | Path | Contents |
 |---|---|
-| `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms |
+| `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
 | `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
-| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `gate` decides whether a lockfile still holds |
+| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 
 Planned, not here yet: fetching from a registry, the MCP server, and a
@@ -94,6 +94,23 @@ What a finding does depends on the project's trust level:
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
 
 A block's evidence under a policy rule is the best level among the claims the lockfile relies on.
+
+## Choosing a block
+
+`bricsen resolve` chooses the block for a request by a fixed rule, so two agents asking for the
+same thing get the same block:
+
+```
+bricsen resolve -index index -attestations path/to/bundles \
+  -capability serialization.json.parse -language rust
+```
+
+It prints the lockfile entry for the block, with a record of the request, the index snapshot
+and the date, and `bricsen verify` replays that record. An agent can take another block with
+`-pick NAME@VERSION -reason "..."`, and the lockfile then says so. The rule, its tie-breaks and
+what happens when nothing qualifies are in [spec/selection.md](spec/selection.md).
+
+It does not write `bricsen.lock` itself yet. It prints the entry to add.
 
 ## Attesting
 

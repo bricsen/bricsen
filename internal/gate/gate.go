@@ -78,22 +78,17 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// EffectiveLevel works out what one claim is worth: the highest level that a
-// trusted attestor confirms for this exact artifact and manifest, today.
-//
-//   - An attestation counts only if its signer is in the policy, it is about
-//     this artifact and this manifest, and today is within its dates.
-//   - Each attestor's newest word on the claim is the one that counts, so a
-//     withdrawal cancels an earlier confirmation. Of two words from the same
-//     day, the more cautious counts, whatever order they are read in.
-//   - A confirmation counts only at a level the policy trusts that attestor
-//     for, and never above the level the publisher states.
-//   - One trusted attestor disputing the claim brings it down to asserted.
-func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID, stated string) Level {
-	type word struct {
-		verdict, level, basis, issued string
-	}
-	latest := map[string]word{} // by attestor id
+// word is what one attestor says about one claim in one attestation.
+type word struct {
+	verdict, level, basis, issued, source string
+}
+
+// latestWords gives each trusted attestor's newest word on a claim, by
+// attestor id, and the levels the policy trusts each attestor for. It is the
+// one place that decides which attestations count, so that the level and the
+// attestations recorded as backing it cannot disagree.
+func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID string) (map[string]word, map[string][]string) {
+	latest := map[string]word{}
 	levels := map[string][]string{}
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
@@ -113,13 +108,59 @@ func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, cl
 			if c.ID != claimID {
 				continue
 			}
-			w := word{c.Verdict, c.Level, p.Basis, p.Issued}
+			w := word{c.Verdict, c.Level, p.Basis, p.Issued, a.Source}
 			old, seen := latest[t.ID]
-			if !seen || w.issued > old.issued || (w.issued == old.issued && weight(w.verdict, w.level, w.basis, t.Levels) > weight(old.verdict, old.level, old.basis, t.Levels)) {
+			if !seen || w.issued > old.issued {
+				latest[t.ID] = w
+				continue
+			}
+			if w.issued < old.issued {
+				continue
+			}
+			nw, ow := weight(w.verdict, w.level, w.basis, t.Levels), weight(old.verdict, old.level, old.basis, t.Levels)
+			// Two statements of equal weight have the same effect, so the
+			// file named for them is picked by digest, not by reading order.
+			if nw > ow || (nw == ow && w.source < old.source) {
 				latest[t.ID] = w
 			}
 		}
 	}
+	return latest, levels
+}
+
+// Backing names the attestation files that a claim's level rests on: each
+// trusted attestor's newest word, when it confirms the claim at a level the
+// policy trusts that attestor for. A confirmation that was later withdrawn,
+// or made at a level the attestor is not trusted for, is not among them. A
+// disputed claim has none.
+func Backing(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID string) []string {
+	latest, levels := latestWords(in, m, artifact, claimID)
+	var out []string
+	for id, w := range latest {
+		if w.verdict == "disputed" {
+			return nil
+		}
+		if w.verdict == "confirmed" && w.source != "" && contains(levels[id], w.level) {
+			out = append(out, w.source)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// EffectiveLevel works out what one claim is worth: the highest level that a
+// trusted attestor confirms for this exact artifact and manifest, today.
+//
+//   - An attestation counts only if its signer is in the policy, it is about
+//     this artifact and this manifest, and today is within its dates.
+//   - Each attestor's newest word on the claim is the one that counts, so a
+//     withdrawal cancels an earlier confirmation. Of two words from the same
+//     day, the more cautious counts, whatever order they are read in.
+//   - A confirmation counts only at a level the policy trusts that attestor
+//     for, and never above the level the publisher states.
+//   - One trusted attestor disputing the claim brings it down to asserted.
+func EffectiveLevel(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID, stated string) Level {
+	latest, levels := latestWords(in, m, artifact, claimID)
 	out := Level{Any: "asserted", FirstHand: "asserted"}
 	ids := make([]string, 0, len(latest))
 	for id := range latest {

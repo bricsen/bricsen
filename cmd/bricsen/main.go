@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
+	"github.com/bricsen/bricsen/internal/resolve"
 	"github.com/bricsen/bricsen/internal/signed"
 )
 
@@ -21,10 +23,11 @@ const usage = `bricsen checks a project's pinned building blocks against its pol
 
 Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
+  bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen digest FILE...     print the sha256 digest the formats use for a file
 
-Run "bricsen verify -h" or "bricsen attest -h" for the flags.
+Run a command with -h for its flags.
 `
 
 func main() {
@@ -82,6 +85,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "verify":
 		return verify(args[1:], stdout, stderr)
+	case "resolve":
+		return resolveCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
 	case "digest":
@@ -145,6 +150,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "bricsen verify:", err)
 		return 2
 	}
+	var files offered
+	files.addUnsigned(in.Attestations)
 	if *signedDir != "" {
 		var trusted *root.TrustedRoot
 		if *rootPath != "" {
@@ -166,6 +173,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		for _, r := range bad {
 			fmt.Fprintf(stderr, "ignored %s: %v\n", r.Path, r.Err)
 		}
+		files.addSigned(good, bad)
 		in.Attestations = append(in.Attestations, good...)
 		fmt.Fprintf(stderr, "%d signed attestation(s) verified, %d ignored\n", len(good), len(bad))
 	}
@@ -177,6 +185,22 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	}
 
 	findings := gate.Evaluate(&in)
+	snapshot := snapshotOf(in.Index, files)
+	chosen, replayed := resolve.Replay(&in, snapshot)
+	findings = append(findings, chosen...)
+	sort.SliceStable(findings, func(i, j int) bool {
+		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail
+	})
+	recorded := 0
+	for _, b := range in.Lock.Blocks {
+		if b.Selection != nil {
+			recorded++
+		}
+	}
+	if recorded > replayed {
+		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
+			recorded-replayed, snapshot)
+	}
 	for _, f := range findings {
 		fmt.Fprintln(stdout, f)
 	}
@@ -192,4 +216,41 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// offered is every attestation file given, by the digest of the bytes that
+// were read when it was loaded, whether or not it could be used. The
+// snapshot is made from these and never from a second read of the folders,
+// so it names exactly what the choice was made from.
+type offered struct {
+	signed, unsigned []string
+}
+
+func (o *offered) addUnsigned(as []doc.Attestation) {
+	for i := range as {
+		o.unsigned = append(o.unsigned, as[i].Source)
+	}
+}
+
+// addSigned counts the rejected bundles too. One with nothing behind it,
+// such as a link to nothing, has no bytes to count and is left out.
+func (o *offered) addSigned(good []doc.Attestation, bad []signed.Rejected) {
+	for i := range good {
+		o.signed = append(o.signed, good[i].Source)
+	}
+	for _, r := range bad {
+		if r.Digest != "" {
+			o.signed = append(o.signed, r.Digest)
+		}
+	}
+}
+
+// snapshotOf identifies the index as it was given: every manifest, and every
+// attestation file offered.
+func snapshotOf(index []doc.IndexedManifest, files offered) string {
+	var manifests []string
+	for _, m := range index {
+		manifests = append(manifests, m.Digest)
+	}
+	return resolve.Snapshot(manifests, files.signed, files.unsigned)
 }

@@ -34,7 +34,55 @@
               }
             }
           },
-          "acknowledged_limitations": { "type": "array", "items": { "type": "string" } }
+          "acknowledged_limitations": { "type": "array", "items": { "type": "string" } },
+          "selection": {
+            "description": "How this block was chosen, so that anyone can replay the choice. See spec/selection.md.",
+            "type": "object",
+            "required": ["request", "index", "date"],
+            "additionalProperties": false,
+            "properties": {
+              "request": {
+                "description": "What was asked for. One request is one need, and one block answers all of it.",
+                "type": "object",
+                "required": ["capabilities"],
+                "additionalProperties": false,
+                "properties": {
+                  "capabilities": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": true,
+                    "items": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$" }
+                  },
+                  "languages": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
+                  "targets": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["container", "microvm"] } },
+                  "kind": { "enum": ["library", "container", "microvm-image"] }
+                }
+              },
+              "index": {
+                "description": "The index snapshot the choice was made from: manifests and attestations together.",
+                "$ref": "#/$defs/digest"
+              },
+              "date": {
+                "description": "The day the choice was made. Attestations expire, so a replay uses this day.",
+                "type": "string",
+                "format": "date"
+              },
+              "override": {
+                "description": "Present when someone chose a different block than the rule did.",
+                "type": "object",
+                "required": ["instead_of", "reason"],
+                "additionalProperties": false,
+                "properties": {
+                  "instead_of": {
+                    "description": "What the rule chose, as NAME@VERSION, or \"nothing\" if no block qualified.",
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "reason": { "type": "string", "minLength": 1 }
+                }
+              }
+            }
+          }
         }
       }
     },

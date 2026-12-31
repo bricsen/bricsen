@@ -80,7 +80,13 @@ type Manifest struct {
 	Block struct {
 		Name         string   `json:"name"`
 		Version      string   `json:"version"`
+		Maturity     string   `json:"maturity"`
+		Kind         string   `json:"kind"`
 		Capabilities []string `json:"capabilities"`
+		Languages    []string `json:"languages"`
+		Deployment   struct {
+			Targets []string `json:"targets"`
+		} `json:"deployment"`
 	} `json:"block"`
 	Artifacts []Artifact `json:"artifacts"`
 	Claims    []struct {
@@ -109,6 +115,7 @@ type Policy struct {
 		MinEvidence string `json:"min_evidence"`
 		Basis       string `json:"basis"`
 	} `json:"require"`
+	Prefer     []string `json:"prefer"`
 	Exceptions []struct {
 		Dependency string `json:"dependency"`
 		Reason     string `json:"reason"`
@@ -127,7 +134,28 @@ type LockedBlock struct {
 		EffectiveLevel string   `json:"effective_level"`
 		Attestations   []string `json:"attestations"`
 	} `json:"relied_on"`
-	AcknowledgedLimitations []string `json:"acknowledged_limitations"`
+	AcknowledgedLimitations []string   `json:"acknowledged_limitations"`
+	Selection               *Selection `json:"selection"`
+}
+
+// Request is what a project asks the index for: one need, which one block
+// must answer in full.
+type Request struct {
+	Capabilities []string `json:"capabilities"`
+	Languages    []string `json:"languages,omitempty"`
+	Targets      []string `json:"targets,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
+}
+
+// Selection records how a locked block was chosen.
+type Selection struct {
+	Request  Request `json:"request"`
+	Index    string  `json:"index"`
+	Date     string  `json:"date"`
+	Override *struct {
+		InsteadOf string `json:"instead_of"`
+		Reason    string `json:"reason"`
+	} `json:"override,omitempty"`
 }
 
 // Lock is bricsen.lock.
@@ -148,7 +176,9 @@ type Attestation struct {
 		Identity string `json:"identity"`
 		Issuer   string `json:"issuer"`
 	} `json:"signer"`
-	Subject   Artifact `json:"subject"`
+	Subject Artifact `json:"subject"`
+	// Source is the digest of the file the attestation was read from.
+	Source    string `json:"-"`
 	Predicate struct {
 		ManifestDigest string `json:"manifest_digest"`
 		Role           string `json:"role"`
@@ -508,9 +538,11 @@ func LoadAttestations(dir string) ([]Attestation, error) {
 			m, _ := v.(map[string]any)
 			return m["predicate"]
 		}
-		if _, err := load(path, AttestationSchema, pick, &a); err != nil {
+		raw, err := load(path, AttestationSchema, pick, &a)
+		if err != nil {
 			return nil, err
 		}
+		a.Source = Digest(raw)
 		if a.Signer.Identity == "" {
 			return nil, fmt.Errorf("%s: signer.identity is missing", path)
 		}

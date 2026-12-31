@@ -1,0 +1,200 @@
+# How a block is chosen
+
+Two agents that ask for the same thing must get the same block. So the agent does not choose:
+`bricsen resolve` does, by the rule on this page, and the lockfile records enough to make the
+same choice again.
+
+**The same request, policy, index snapshot and date always give the same block.**
+
+This page is the rule. `internal/resolve` implements it, and the cases in
+`internal/resolve/resolve_test.go` have fixed answers that any other implementation must match.
+
+## The four inputs
+
+| Input | What it is |
+|---|---|
+| Request | The capabilities needed, and optionally languages, deployment targets and a kind |
+| Policy | `bricsen.policy.yaml`: the trust level, the trusted attestors, the `require` rules and the `prefer` list |
+| Index snapshot | Every manifest and every attestation file, identified by one digest (below) |
+| Date | The day of the choice. Attestations start and expire, so the day matters |
+
+Nothing else may affect the choice: not the order files are read in, not the time of day, not
+which agent asks.
+
+### A request is one need
+
+One block must answer the whole request. A request for two capabilities is answered by one block
+that has both, never by two blocks that have one each. A project with several needs makes
+several requests, and each is resolved on its own.
+
+- `capabilities`: the block must have every one.
+- `languages`: the block must offer at least one of them. Left out: any language.
+- `targets`: the block must support every one. Left out: any target.
+- `kind`: the block must be of this kind. Left out: any kind.
+
+### The index snapshot
+
+The snapshot is the sha256 digest of a text with one line per file:
+
+- `manifest sha256:…` for every `block.yaml` in the index
+- `signed-attestation sha256:…` for every signed bundle offered, whether or not it verifies (a signed entry that links to nothing has no content to count and is left out)
+- `unsigned-attestation sha256:…` for every attestation file offered unsigned
+
+How a file was offered is part of its line: the same bytes count when read unsigned and are
+refused when read as a signed bundle, so the two do not give the same index. Each file is read
+once, and the bytes that were checked are the bytes the digest is of.
+
+Each digest is of the file's bytes. The lines are sorted as bytes, repeats are dropped, and each
+line ends with a newline. When revocations get a format, their files join as `revocation` lines.
+
+Attestations are part of the snapshot because they change the order. Two people with the same
+manifests and different attestations do not have the same index.
+
+## The rule
+
+**Step 1. Find the blocks that answer the request.** Every block version in the index whose
+capabilities, languages, targets and kind fit the request, as above.
+
+**Step 2. Leave out what can never be chosen.**
+
+- A block whose publisher marks it `deprecated`.
+- A block with no artifact pinned by a git commit or a digest.
+
+**Step 3. Work out what each block is worth to this project**, for its first pinned artifact:
+
+- Each claim's effective level, exactly as `bricsen verify` works it out: the highest level a
+  trusted attestor confirms for this artifact and manifest on the date, never above what the
+  publisher states, and `asserted` if a trusted attestor disputes the claim.
+- *Trusted level*: the best effective level among the block's claims.
+- *First-hand level*: the same, counting only attestors who did the work themselves.
+- *Stated level*: the best level the publisher states for any claim.
+- The block *meets the policy* when no trusted attestor disputes any of its claims and, for every
+  `require` rule that matches one of its capabilities, its trusted level (or first-hand level,
+  if the rule asks for first-hand) reaches the rule's minimum.
+
+**Step 4. Apply the trust level.**
+
+- `trusted-only`: leave out every block that does not meet the policy, and every block whose
+  trusted level is `asserted`. Nobody the project trusts stands behind those.
+- `trusted-preferred` and `open`: keep them. They are ordered after every block that meets the
+  policy, so one is chosen only when nothing better exists. Under `trusted-preferred` that
+  choice comes with a warning.
+
+**Step 5. Order what is left.** Compare two blocks line by line. The first line on which they
+differ decides.
+
+1. A block that meets the policy comes before one that does not.
+2. A block named in the policy's `prefer` list comes before one that is not. Between two that
+   are named, the one named earlier comes first.
+3. The higher trusted level comes first, in the order proven, audited, fuzzed, tested, asserted.
+4. The higher first-hand level comes first.
+5. The higher stated level comes first.
+6. `released` comes before `pre-release`.
+7. The block with fewer capabilities beyond the request comes first.
+8. The name that sorts first as bytes comes first.
+9. The newer version comes first (below).
+
+Lines 8 and 9 cannot tie, because a name and version identify one block. So the order is total,
+and **the first block in it is the choice.**
+
+### Which version is newer
+
+- A version that follows Semantic Versioning 2.0.0 is newer than one that does not. A version
+  follows it only when all of it does: `2.0.0-01` and `2.0.0-rc..1` do not.
+- Two that follow it compare by its precedence rules, and a number is never too large to
+  compare. Build metadata, the part after `+`, is not
+  compared.
+- Whatever is still tied compares as bytes, and the greater is the newer. This covers two
+  versions that differ only in build metadata, and versions that do not follow Semantic
+  Versioning.
+
+### When nothing qualifies
+
+`resolve` chooses nothing and exits with status 1. It lists the blocks that fit the request and
+were left out, each with the reason. It never falls back to a weaker block on its own. The
+project then relaxes the request, changes its policy, or records the dependency as unvetted.
+
+## Why the order is this one
+
+These are judgment calls. They can change while the format is `v0`.
+
+- **Meeting the policy comes before preference.** A `prefer` list is for consistency across an
+  organization. It should not be able to choose a block the policy's own rules reject while one
+  that passes exists.
+- **Preference comes before evidence.** Among blocks that all pass the policy, an organization's
+  stated choice outweighs one block being backed at a higher level. Otherwise a preference
+  would hold only until some other block gained an attestation, and choices would drift.
+- **What trusted attestors back comes before what publishers state.** A publisher's word about
+  itself is the weakest evidence, so it only separates blocks that are equal on everything a
+  third party confirmed.
+- **Version is last.** An older version that is attested beats a newer one that is not. A
+  project gets the newest version only among versions that are otherwise equal.
+- **A block's level is its best claim**, as in `bricsen verify`. One strong claim on a narrow
+  property can lift a block. Scoring only the claims that bear on the requested capability
+  would be better, and needs claims to say which capability they are about.
+
+## The record in the lockfile
+
+Each block in `bricsen.lock` says how it was chosen:
+
+```yaml
+selection:
+  request:
+    capabilities: [serialization.json.parse]
+    languages: [rust]
+  index: sha256:…        # the snapshot
+  date: 2027-01-15
+```
+
+The policy's digest is already in the lockfile, so the record holds all four inputs.
+
+The entry relies on the claims that earned the block its place: those at its best trusted level
+and those at its best first-hand level, which can be different claims. When no trusted attestor
+backs any claim, it relies on those at the publisher's best stated level. An entry written this
+way meets, in `bricsen verify`, every rule the block met when it was chosen.
+
+### Overrides
+
+An agent or a person may take a different block than the rule chose. It has to be one of the
+blocks left after step 4, and the record has to say so:
+
+```yaml
+selection:
+  request: {capabilities: [serialization.json.parse]}
+  index: sha256:…
+  date: 2027-01-15
+  override:
+    instead_of: other-json@2.1.0     # what the rule chose, or "nothing"
+    reason: We already run pruvo-json in two other services
+```
+
+`bricsen resolve -pick NAME@VERSION -reason "…"` writes this. There is no override without a
+reason.
+
+## What verify does with the record
+
+| Case | Result |
+|---|---|
+| A block has no record | Warning `no-selection-record` under `trusted-only` and `trusted-preferred` |
+| A record has an override | Warning `selection-overridden`, with the reason, under every trust level |
+| The record's snapshot is the one verify was given | The choice is replayed, for the record's date |
+| Replayed, and the rule chooses another block than the one locked, with no override | Failure `selection-mismatch` |
+| Replayed, and an override's `instead_of` is not what the rule chooses | Failure `selection-mismatch` |
+| Replayed, and an override takes a block that is not among those left after step 4 | Failure `selection-mismatch` |
+| The record's snapshot is a different one | Not replayed, and verify says how many were not |
+
+A replay uses the record's date, not today's. An attestation that has expired since does not
+make an old choice wrong. Whether the block still holds up today is what the rest of `verify`
+checks.
+
+A choice made from an older snapshot is not replayed because the files it was made from are not
+at hand. Pinning the index to a commit, in the project or in CI, is what makes every choice
+replayable.
+
+## What still varies
+
+- Two agents may turn the same plain-language goal into different capabilities. The rule starts
+  at the request.
+- The index changes. The same request next month may give a newer block, which is why the
+  record names its snapshot.
+- Which Sigstore trusted root was used to check signatures is not part of the snapshot.

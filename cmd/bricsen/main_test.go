@@ -9,6 +9,10 @@ import (
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
+
+	"github.com/bricsen/bricsen/internal/doc"
+	"github.com/bricsen/bricsen/internal/resolve"
+	"github.com/bricsen/bricsen/internal/signed"
 )
 
 const repoRoot = "../.."
@@ -220,6 +224,88 @@ func TestAttestBadInputIsAUsageError(t *testing.T) {
 	}
 }
 
+func resolveExample(extra ...string) (int, string, string) {
+	args := append([]string{"resolve",
+		"-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		"-index", filepath.Join(repoRoot, "index"),
+		"-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"),
+		"-today", "2027-01-15"}, extra...)
+	var out, errs bytes.Buffer
+	code := run(args, &out, &errs)
+	return code, out.String(), errs.String()
+}
+
+// The example lockfile records the choice that resolve makes for the same
+// request, from the same snapshot, so verify can replay it.
+func TestResolveGivesTheChoiceTheExampleLockfileRecords(t *testing.T) {
+	code, out, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust")
+	if code != 0 || !strings.Contains(out, "name: pruvo-json") || !strings.Contains(out, "version: 0.0.0+git.b240538") {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(out, "index: sha256:")
+	if i < 0 || !strings.Contains(string(lock), strings.TrimSpace(out[i:i+len("index: sha256:")+64])) {
+		t.Errorf("the lockfile does not record this snapshot; run resolve and copy its index line.\n%s", out)
+	}
+	code, vout, verrs := verifyExamples(t, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
+	if code != 0 || strings.Contains(verrs, "not replayed") || strings.Contains(vout, "selection") {
+		t.Errorf("verify did not replay the choice cleanly: exit %d\n%s%s", code, vout, verrs)
+	}
+}
+
+func TestResolveChoosesNothingRatherThanFallBack(t *testing.T) {
+	code, out, errs := resolveExample("-capability", "serialization.yaml.parse")
+	if code != 1 || out != "" || !strings.Contains(errs, "Nothing was chosen") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+func TestResolveBadInputIsAUsageError(t *testing.T) {
+	cases := map[string][]string{
+		"no capability":            {},
+		"a misspelled capability":  {"-capability", "serialization.jsno.parse"},
+		"a capability twice":       {"-capability", "serialization.json.parse", "-capability", "serialization.json.parse"},
+		"an unknown target":        {"-capability", "serialization.json.parse", "-target", "laptop"},
+		"an unknown kind":          {"-capability", "serialization.json.parse", "-kind", "plugin"},
+		"an override with no why":  {"-capability", "serialization.json.parse", "-pick", "other@1"},
+		"overriding to the choice": {"-capability", "serialization.json.parse", "-pick", "pruvo-json@0.0.0+git.b240538", "-reason", "x"},
+		"overriding to a stranger": {"-capability", "serialization.json.parse", "-pick", "other@1", "-reason", "x"},
+	}
+	for name, extra := range cases {
+		if code, out, errs := resolveExample(extra...); code != 2 || out != "" {
+			t.Errorf("%s: exit %d, want 2\n%s%s", name, code, out, errs)
+		}
+	}
+}
+
+// A lockfile that names a block the rule would not choose fails, unless it
+// records the override.
+func TestVerifyCatchesAChoiceTheRuleWouldNotMake(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ask for a language the block does not offer: the rule now chooses nothing.
+	changed := strings.Replace(string(raw), "languages: [rust]", "languages: [go]", 1)
+	if changed == string(raw) {
+		t.Fatal("the example lockfile no longer asks for rust")
+	}
+	path := filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"), "-lock", path,
+		"-index", filepath.Join(repoRoot, "index"), "-today", "2027-01-15",
+		"-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations")}
+	var out, errs bytes.Buffer
+	if code := run(args, &out, &errs); code != 1 || !strings.Contains(out.String(), "FAIL [selection-mismatch]") {
+		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
+	}
+}
+
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
@@ -300,5 +386,22 @@ func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
 	keep.discard()
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
 		t.Errorf("%d files are left, and one was saved", len(left))
+	}
+}
+
+// The snapshot is made from what the loaders read, not from a second look
+// at the folders: every file offered counts, a rejected bundle included, and
+// a signed entry with no bytes behind it does not.
+func TestTheSnapshotCountsWhatWasLoaded(t *testing.T) {
+	att := func(source string) doc.Attestation { return doc.Attestation{Source: source} }
+	var files offered
+	files.addUnsigned([]doc.Attestation{att("sha256:u")})
+	files.addSigned([]doc.Attestation{att("sha256:s")}, []signed.Rejected{
+		{Path: "bad.sigstore.json", Digest: "sha256:bad"},
+		{Path: "link.sigstore.json"},
+	})
+	want := resolve.Snapshot(nil, []string{"sha256:s", "sha256:bad"}, []string{"sha256:u"})
+	if got := snapshotOf(nil, files); got != want {
+		t.Errorf("snapshot = %s, want %s", got, want)
 	}
 }

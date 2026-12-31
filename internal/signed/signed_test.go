@@ -292,3 +292,34 @@ func TestAnOlderStatementTypeIsRead(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A rejected bundle is still part of what was offered, so it is handed back
+// with the digest of the bytes that were read. A link to nothing has none.
+func TestLoadDirNamesARejectedBundleByItsBytes(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	dir := t.TempDir()
+	raw := []byte(`{"not":"a bundle"}`)
+	if err := os.WriteFile(filepath.Join(dir, "broken.sigstore.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linked := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling.sigstore.json")) == nil
+	_, bad, err := LoadDir(dir, sigstore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range bad {
+		switch filepath.Base(r.Path) {
+		case "broken.sigstore.json":
+			if r.Digest != doc.Digest(raw) {
+				t.Errorf("the rejected bundle has digest %q", r.Digest)
+			}
+		case "dangling.sigstore.json":
+			if r.Digest != "" {
+				t.Errorf("a link to nothing has digest %q", r.Digest)
+			}
+		}
+	}
+	if want := map[bool]int{true: 2, false: 1}[linked]; len(bad) != want {
+		t.Errorf("%d rejected, want %d", len(bad), want)
+	}
+}

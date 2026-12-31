@@ -3,7 +3,7 @@
 # examples/attestations/. "bricsen digest FILE" prints one, and the tests fail
 # when a file changes without its digest here.
 schema: bricsen/lock/v0
-policy_digest: sha256:2e83262294ff810250afecf333e93dff5aee11e58a2d6427809b9eb1b20fe74e
+policy_digest: sha256:328c0f49da65d12f08af04ccb2f131781cddbd2980381e41b9bfd1b72615e67a
 blocks:
   - name: pruvo-json
     version: 0.0.0+git.b240538
@@ -20,6 +20,14 @@ blocks:
         effective_level: proven
         attestations: [sha256:baceaaeda450185d27f2f045e3abbd07afc0251a430969a2220dfbc1b590caef]
     acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]
+    # How the block was chosen. "bricsen verify" replays it when it is given the
+    # same index snapshot, and fails if the rule would choose another block.
+    selection:
+      request:
+        capabilities: [serialization.json.parse]
+        languages: [rust]
+      index: sha256:23fe726fdcb0290ff20924b7f27b8eeaa1857ea4ec3d9acfba604f3e25485424
+      date: 2027-01-15
 unvetted:
   - dependency: some-crate
     version: 1.4.2

@@ -5,6 +5,7 @@ package signed
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/sigstore/sigstore-go/pkg/bundle"
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -132,15 +133,22 @@ func lowerHex(s string, n int) bool {
 	return true
 }
 
-// Rejected is a bundle that could not be used, and why.
+// Rejected is a bundle that could not be used, and why. Digest is of the
+// file's bytes, and is empty when there were none to read, as for a link to
+// nothing.
 type Rejected struct {
-	Path string
-	Err  error
+	Path   string
+	Err    error
+	Digest string
 }
 
 // LoadDir reads every *.sigstore.json bundle in dir. A bundle that fails any
 // check is left out and reported, since one bad file must not hide the rest,
 // and must never count.
+//
+// Each file is read once. The bytes that are checked are the bytes whose
+// digest names the file, in a lockfile and in an index snapshot, so a file
+// replaced while this runs cannot be counted under another file's name.
 func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rejected, error) {
 	paths, broken, err := doc.FilesAndBroken(dir, ".sigstore.json")
 	if err != nil {
@@ -149,19 +157,26 @@ func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rej
 	var good []doc.Attestation
 	var bad []Rejected
 	for _, b := range broken {
-		bad = append(bad, Rejected{b.Path, b.Err})
+		bad = append(bad, Rejected{Path: b.Path, Err: b.Err})
 	}
 	for _, path := range paths {
-		b, err := bundle.LoadJSONFromPath(path)
+		raw, err := os.ReadFile(path)
 		if err != nil {
-			bad = append(bad, Rejected{path, err})
+			bad = append(bad, Rejected{Path: path, Err: err})
+			continue
+		}
+		digest := doc.Digest(raw)
+		b := new(bundle.Bundle)
+		if err := b.UnmarshalJSON(raw); err != nil {
+			bad = append(bad, Rejected{path, err, digest})
 			continue
 		}
 		a, err := Attestation(b, trusted, Options{RequireSCT: true})
 		if err != nil {
-			bad = append(bad, Rejected{path, err})
+			bad = append(bad, Rejected{path, err, digest})
 			continue
 		}
+		a.Source = digest
 		good = append(good, *a)
 	}
 	return good, bad, nil
