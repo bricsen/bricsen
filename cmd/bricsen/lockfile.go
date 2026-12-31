@@ -116,7 +116,7 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 // sameRequest says whether two lockfile entries were made for the same
 // request, whatever block each holds.
 func sameRequest(a, b map[string]any) bool {
-	request := func(e map[string]any) any {
+	request := func(e map[string]any) map[string]any {
 		selection, _ := e["selection"].(map[string]any)
 		if selection == nil {
 			return nil
@@ -127,9 +127,20 @@ func sameRequest(a, b map[string]any) bool {
 		if err != nil {
 			return nil
 		}
-		var v any
+		var v map[string]any
 		if json.Unmarshal(js, &v) != nil {
 			return nil
+		}
+		// Each list is a set: the same capabilities in another order are
+		// the same request.
+		for key, list := range v {
+			l, ok := list.([]any)
+			if !ok {
+				continue
+			}
+			l = append([]any(nil), l...)
+			sort.Slice(l, func(i, j int) bool { return fmt.Sprint(l[i]) < fmt.Sprint(l[j]) })
+			v[key] = l
 		}
 		return v
 	}

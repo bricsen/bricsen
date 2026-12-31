@@ -163,8 +163,6 @@ unchecked word that its own code keeps the limit.
 
 `verify` reports each one the lockfile does not record, at every trust level.
 
-It does not write `bricsen.lock` itself yet. It prints the entry to add.
-
 ## Attesting
 
 `bricsen attest` writes what an attestor found about a block's claims. It takes the artifact and
