@@ -170,7 +170,7 @@ func TestAFolderNameIsTakenAsWritten(t *testing.T) {
 // An index may be assembled from links: a block or a version that is a link
 // to a folder is read like the folder.
 func TestLoadIndexFollowsLinksToFolders(t *testing.T) {
-	real, err := LoadIndex(filepath.Join("..", "..", "index"))
+	real, err := LoadIndex(filepath.Join("..", "testdata", "index"))
 	if err != nil || len(real) == 0 {
 		t.Fatalf("the repository's index: %d, %v", len(real), err)
 	}
@@ -211,7 +211,7 @@ func TestLoadIndexFollowsLinksToFolders(t *testing.T) {
 // A release archive is pinned by its digest and found at its URL, so a
 // manifest must give both.
 func TestAnArchiveArtifactNeedsItsURLAndDigest(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	raw, err := os.ReadFile(filepath.Join("..", "testdata", "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
