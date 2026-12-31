@@ -88,7 +88,7 @@ limitations:
     text: s2n-tls implements the TLS protocol and takes its ciphers, hashes and key exchange from a libcrypto it is linked with. How secure a connection is depends on that library as much as on this one.
     caller_must: Link a maintained libcrypto and keep it patched. The README lists AWS-LC, OpenSSL, LibreSSL and BoringSSL as supported.
   - id: old-protocols-are-implemented
-    kind: behavior
+    kind: hazard
     text: The library implements SSLv3, TLS 1.0 and 1.1, 3DES and RC4 beside TLS 1.2 and 1.3. The README says SSLv3, RC4, 3DES and DHE are disabled by default. Which of the rest a connection may use depends on the security policy the caller selects.
     caller_must: Select a security policy that allows only the protocol versions and ciphers the service needs.
   - id: most-of-the-library-is-unproven

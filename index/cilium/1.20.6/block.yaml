@@ -74,7 +74,7 @@ limitations:
     kind: behavior
     text: The OSV database holds thirty-four vulnerabilities for Cilium published from 2023 on, one of them critical (July 2026, information disclosure and cluster disruption). On 2026-12-31 a query of OSV for the Go module at 1.20.6 returned none.
   - id: encryption-is-a-setting
-    kind: behavior
+    kind: hazard
     text: "This block is listed for encrypted tunnels because Cilium can encrypt traffic between nodes. It is off unless turned on: the Helm chart of v1.20.6 sets encryption.enabled to false. No claim in this manifest is about that encryption."
     caller_must: Turn on and check transparent encryption before relying on this block for it.
   - id: only-the-agent-image-is-pinned
