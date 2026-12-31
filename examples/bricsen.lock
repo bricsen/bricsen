@@ -11,14 +11,14 @@ blocks:
       type: git
       repo: https://github.com/thepolytheist/pruvo
       commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
-    manifest_digest: sha256:106796077c54f01c0d265c7c09d277173ab6c81ec1b9311b2a4afb1638061635
+    manifest_digest: sha256:aebf735fcbafe1bf06f813698936cf52d84069b39540312dd61e662fa9b2a2d6
     relied_on:
       - claim: json.parse.exact
         effective_level: proven
-        attestations: [sha256:6c1f443e217b2862aa01c58ca95e00030c5d91215f883711e7277fde00781eca]
+        attestations: [sha256:5eac0b4ceb3418e810d94bf48a5f909e8ac819114c628d9218ada45f28ae1ce4]
       - claim: json.parse.bounded-work
         effective_level: proven
-        attestations: [sha256:6c1f443e217b2862aa01c58ca95e00030c5d91215f883711e7277fde00781eca]
+        attestations: [sha256:5eac0b4ceb3418e810d94bf48a5f909e8ac819114c628d9218ada45f28ae1ce4]
     acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]
 unvetted:
   - dependency: some-crate

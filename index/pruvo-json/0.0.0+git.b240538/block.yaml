@@ -1,8 +1,8 @@
-# Written by hand from Pruvo's draft claims file (thepolytheist/pruvo pull request 319,
-# formats/json/claims.json), which may still change. Claim and limitation ids are Pruvo's.
+# Written by hand from Pruvo's draft claims file, formats/json/claims.json at commit 1b192db
+# of thepolytheist/pruvo pull request 319, which may still change. Claim and limitation ids,
+# each claim's trusted list and each caller_must are Pruvo's.
 # Levels map as: proven -> proven, tested -> tested, trusted -> asserted.
-# The "trusted" list of each claim is this file's reading: Pruvo's draft names its
-# trusted base once for the whole format and links claims to it only in prose.
+# Pruvo's trusted-base ids map to the terms in spec/trusted-terms.yaml as that file says.
 schema: bricsen/manifest/v0
 block:
   name: pruvo-json
@@ -42,12 +42,15 @@ claims:
       libraries: [z3 4.16.0, vstd bfffda99218c0bf236937175f2acd69ba9219096, rust 1.100.0]
       # spec_digest is not recorded yet: nothing defines a hash of the specification's files today.
       statements: [formats/json/parser/src/theorems.rs]
-      reproduce: scripts/install-verus.sh, then cargo verus verify --workspace --locked
+      reproduce:
+        - scripts/install-verus.sh && export PATH="$PWD/.verus/verus-x86-linux:$PATH"
+        - scripts/check-parser.sh formats/json/parser/src
+        - cargo verus verify --workspace --locked
     conditions:
       - id: input-length
         text: The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is.
         enforced: always
-    trusted: [specification, formal-statements, result-mapping, verus-z3, rustc-vstd, allocator]
+    trusted: [verus-z3, rustc-vstd, specification, result-mapping, formal-statements, allocator]
     review:
       spec_reviewed_by: [maintainer]   # not recorded per definition, and no independent review
   - id: json.parse.bounded-work
@@ -58,7 +61,7 @@ claims:
       outcome. Allocating k elements counts k steps, so memory is bounded too.
     evidence: proven
     proof: {same_as: json.parse.exact}
-    trusted: [formal-statements, verus-z3, rustc-vstd, loop-step-counts, allocator]
+    trusted: [verus-z3, rustc-vstd, formal-statements, loop-step-counts, allocator]
   - id: json.strict.exact
     subjects: ["pruvo_json::strict::strict"]
     kind: functional
@@ -68,14 +71,14 @@ claims:
       when the value breaks none.
     evidence: proven
     proof: {same_as: json.parse.exact}
-    trusted: [specification, formal-statements, verus-z3, rustc-vstd, allocator]
+    trusted: [verus-z3, rustc-vstd, specification, result-mapping, formal-statements, allocator]
   - id: json.strict.bounded-work
     subjects: ["pruvo_json::strict::strict"]
     kind: resource
     statement: For a value of size N it takes at most 16 * N * (lg N + 1) steps.
     evidence: proven
     proof: {same_as: json.parse.exact}
-    trusted: [formal-statements, verus-z3, rustc-vstd, loop-step-counts, allocator]
+    trusted: [verus-z3, rustc-vstd, result-mapping, formal-statements, loop-step-counts, allocator]
   - id: json.memory-safety
     subjects: ["pruvo_json::parse::parse", "pruvo_json::strict::strict"]
     kind: safety
@@ -85,7 +88,10 @@ claims:
       tool: verus 0.2026.11.27.bfffda9
       libraries: [z3 4.16.0, vstd bfffda99218c0bf236937175f2acd69ba9219096, rust 1.100.0]
       checked_by: [scripts/check-parser.sh]
-      reproduce: scripts/install-verus.sh, then cargo verus verify --workspace --locked, then scripts/check-parser.sh
+      reproduce:
+        - scripts/install-verus.sh && export PATH="$PWD/.verus/verus-x86-linux:$PATH"
+        - scripts/check-parser.sh formats/json/parser/src
+        - cargo verus verify --workspace --locked
     trusted: [verus-z3, rustc-vstd, allocator]
   - id: json.no-panics
     subjects: ["pruvo_json::parse::parse", "pruvo_json::strict::strict"]
@@ -100,15 +106,15 @@ claims:
     statement: Every function of the crate ends on every input.
     evidence: proven
     proof: {same_as: json.memory-safety}
-    trusted: [verus-z3, rustc-vstd]
+    trusted: [verus-z3, rustc-vstd, allocator]
   - id: json.spec.one-value
     subjects: []
     kind: functional
     statement: No text stands for two different values, so the specification's answer does not depend on a choice.
     evidence: proven
     proof: {same_as: json.parse.exact}
-    trusted: [formal-statements, verus-z3, rustc-vstd]
-  - id: json.evidence.conformance-suite
+    trusted: [verus-z3, rustc-vstd, specification, formal-statements]
+  - id: json.conformance-suite
     subjects: ["pruvo_json::parse::parse"]
     kind: compatibility
     statement: >
@@ -117,7 +123,7 @@ claims:
     evidence: tested
     trusted: [test-harness]
     refs: [formats/json/parser/tests/suite.rs]
-  - id: json.evidence.differential-fuzzing
+  - id: json.differential-fuzzing
     subjects: ["pruvo_json::parse::parse"]
     kind: compatibility
     statement: >
@@ -133,15 +139,15 @@ limitations:
       Freeing a parsed value recurses as deep as it nests, and Rust ends the
       process if the stack overflows. A nesting of 1,000,000 overflowed an
       8 MiB stack, and one of 10,000 did not.
-    caller_must: Give a modest max_depth.
+    caller_must: Pass a small max_depth, such as 128.
   - id: repeated-names-accepted
     kind: behavior
     text: parse accepts an object that repeats a name, as the RFC allows, and keeps every member.
-    caller_must: Call strict to reject it.
+    caller_must: Call strict to reject such a text.
   - id: lone-surrogates-accepted
     kind: behavior
     text: parse accepts an escape such as \uD800 that is no character by itself.
-    caller_must: Call strict to reject it.
+    caller_must: Call strict to reject such a text.
   - id: byte-order-mark-rejected
     kind: behavior
     text: A leading byte order mark is rejected.
@@ -150,6 +156,7 @@ limitations:
     text: >
       Text and numbers are vectors of Unicode code points (Vec<u32>), and
       numbers keep their text. Nothing converts them to machine types.
+    caller_must: Convert numbers and strings, and handle values that do not fit.
   - id: numbers-are-not-checked
     kind: scope
     text: strict does not check I-JSON's advice on the range and precision of numbers (RFC 7493 section 2.2).
