@@ -163,6 +163,32 @@ unchecked word that its own code keeps the limit.
 
 `verify` reports each one the lockfile does not record, at every trust level.
 
+## For agents: the MCP server
+
+`bricsen mcp` serves the index to an agent over the Model Context Protocol, on stdin and
+stdout. It takes the same `-policy`, `-index` and attestation flags as `resolve`:
+
+```json
+{"mcpServers": {"bricsen": {"command": "bricsen",
+  "args": ["mcp", "-index", "path/to/index", "-attestations", "path/to/bundles", "-lock", "bricsen.lock"]}}}
+```
+
+| Tool | What it does |
+|---|---|
+| `search` | Finds blocks by words, capability, where they fit, language, target or kind. Its order means nothing. |
+| `describe` | Shows one block whole: the manifest in the publisher's words, what each claim is worth under the project's policy, and everything a caller must do itself. |
+| `resolve` | Chooses the block for a request and returns the lockfile entry. |
+
+`resolve` runs the same code as the command, so an agent and a person get the same block for the
+same request, policy, index and date. Its answer carries the chosen block's hazards and caller
+conditions in full, each marked as accepted or not, with what to pass to record it and, where the
+manifest names a checked way in, what to call instead and how strong the evidence for that is.
+The agent records one with `acknowledge`, `ensure` or `through` once the project's code handles
+it. The server reads the policy and the index afresh on every call.
+
+The server writes nothing unless it is started with `-lock FILE`, and then only when a `resolve`
+call asks with `write_lock`.
+
 ## Attesting
 
 `bricsen attest` writes what an attestor found about a block's claims. It takes the artifact and

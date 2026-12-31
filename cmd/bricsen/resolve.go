@@ -68,110 +68,20 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		return fail(msg)
 	}
 
-	var err error
-	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(*policyPath); err != nil {
-		return fail(err)
-	}
-	if in.Index, err = doc.LoadIndex(*indexDir); err != nil {
-		return fail(err)
-	}
-	var files offered
-	if *unsignedDir != "" {
-		if in.Attestations, err = doc.LoadAttestations(*unsignedDir); err != nil {
-			return fail(err)
-		}
-		files.addUnsigned(in.Attestations)
-		fmt.Fprintln(stderr, "warning: attestations were read unsigned. Nothing proves who wrote them. Do not rely on this result.")
-	}
-	if *signedDir != "" {
-		var trusted *root.TrustedRoot
-		if *rootPath != "" {
-			trusted, err = root.NewTrustedRootFromPath(*rootPath)
-		} else {
-			trusted, err = root.FetchTrustedRoot()
-		}
-		if err != nil {
-			return fail("could not load the Sigstore trusted root:", err)
-		}
-		good, bad, err := signed.LoadDir(*signedDir, trusted)
-		if err != nil {
-			return fail(err)
-		}
-		for _, r := range bad {
-			fmt.Fprintf(stderr, "ignored %s: %v\n", r.Path, r.Err)
-		}
-		files.addSigned(good, bad)
-		in.Attestations = append(in.Attestations, good...)
-	}
-	snapshot := snapshotOf(in.Index, files)
-
-	res := resolve.Select(&in, req)
-	fmt.Fprintf(stderr, "index snapshot %s, chosen for %s under %s\n", snapshot, in.Today, in.Policy.Trust)
-	for i := range res.Ranked {
-		c := &res.Ranked[i]
-		note := ""
-		if !c.Meets {
-			note = "; does not meet the policy: " + c.Why
-		}
-		fmt.Fprintf(stderr, "%d. %s (trusted %s, stated %s%s)\n", i+1, c.Ref(), c.Trusted, c.Stated, note)
-	}
-	for _, e := range res.Excluded {
-		fmt.Fprintf(stderr, "-  %s cannot be chosen: %s\n", e.Ref, e.Why)
-	}
-
-	chosen := res.Chosen()
-	rule := "nothing"
-	if chosen != nil {
-		rule = chosen.Ref()
-	}
-	var entry map[string]any
-	var used *resolve.Candidate
-	switch {
-	case *pick != "":
-		if *pick == rule {
-			return fail("the rule already chooses", rule+", so there is nothing to override")
-		}
-		var picked *resolve.Candidate
-		for i := range res.Ranked {
-			if res.Ranked[i].Ref() == *pick {
-				picked = &res.Ranked[i]
-			}
-		}
-		if picked == nil {
-			return fail(*pick, "is not among the blocks that can be chosen for this request")
-		}
-		entry, used = resolve.Entry(&in, picked, req, snapshot), picked
-		entry["selection"].(map[string]any)["override"] = map[string]any{"instead_of": rule, "reason": *reason}
-		fmt.Fprintf(stderr, "override: taking %s instead of %s\n", *pick, rule)
-	case chosen == nil:
-		fmt.Fprintln(stderr, "no block qualifies for", strings.Join(capabilities, " + ")+". Nothing was chosen.")
-		return 1
-	default:
-		entry, used = resolve.Entry(&in, chosen, req, snapshot), chosen
-		if !chosen.Meets {
-			fmt.Fprintf(stderr, "warning: %s is the best there is, and it does not meet the policy: %s\n", rule, chosen.Why)
-		}
-	}
-	rely := func(claim string) map[string]any { return resolve.Relied(&in, used, claim) }
-	if msg := takeOn(&used.Block.Manifest, entry, acknowledge, ensure, through, rely, stderr); msg != "" {
-		return fail(msg)
-	}
-	// Through JSON first, so that the entry carries the formats' own field
-	// names, and through the lockfile schema, so that it is one verify accepts.
-	js, err := json.Marshal([]any{entry})
+	w, err := loadWorld(sources{*policyPath, *indexDir, *signedDir, *rootPath, *unsignedDir}, in.Today, stderr)
 	if err != nil {
 		return fail(err)
 	}
-	var blocks any
-	if err := json.Unmarshal(js, &blocks); err != nil {
-		return fail(err)
+	c := choose(w, req, accepting{*pick, *reason, acknowledge, ensure, through}, stderr)
+	if c.err != "" {
+		return fail(c.err)
 	}
-	lock := map[string]any{"schema": "bricsen/lock/v0", "policy_digest": in.PolicyDigest, "blocks": blocks}
-	if err := doc.Validate(doc.LockSchema, lock); err != nil {
-		return fail("the entry is off schema:", err)
+	if c.entry == nil {
+		return 1
 	}
+	in, blocks := w.in, any([]any{c.entry})
 	if *lockPath != "" {
-		note, err := writeLock(*lockPath, in.PolicyDigest, blocks.([]any)[0].(map[string]any))
+		note, err := writeLock(*lockPath, in.PolicyDigest, c.entry)
 		if err != nil {
 			return fail(err)
 		}
@@ -184,6 +94,163 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprint(stdout, string(out))
 	return 0
+}
+
+// sources says where a command reads the policy, the index and the
+// attestations from.
+type sources struct {
+	policy, index, signed, root, unsigned string
+}
+
+// world is everything a choice is made from: the policy, the index and the
+// attestations as they were read, and the snapshot that names them.
+type world struct {
+	in       gate.Input
+	snapshot string
+}
+
+// loadWorld reads the policy, the index and the attestations for the given
+// date. What a reader should know about them, such as attestations read
+// unsigned, goes to notes.
+func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
+	w := &world{in: gate.Input{Today: today}}
+	in := &w.in
+	var err error
+	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(from.policy); err != nil {
+		return nil, err
+	}
+	if in.Index, err = doc.LoadIndex(from.index); err != nil {
+		return nil, err
+	}
+	var files offered
+	if from.unsigned != "" {
+		if in.Attestations, err = doc.LoadAttestations(from.unsigned); err != nil {
+			return nil, err
+		}
+		files.addUnsigned(in.Attestations)
+		fmt.Fprintln(notes, "warning: attestations were read unsigned. Nothing proves who wrote them. Do not rely on this result.")
+	}
+	if from.signed != "" {
+		var trusted *root.TrustedRoot
+		if from.root != "" {
+			trusted, err = root.NewTrustedRootFromPath(from.root)
+		} else {
+			trusted, err = root.FetchTrustedRoot()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("could not load the Sigstore trusted root: %w", err)
+		}
+		good, bad, err := signed.LoadDir(from.signed, trusted)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range bad {
+			fmt.Fprintf(notes, "ignored %s: %v\n", r.Path, r.Err)
+		}
+		files.addSigned(good, bad)
+		in.Attestations = append(in.Attestations, good...)
+	}
+	w.snapshot = snapshotOf(in.Index, files)
+	return w, nil
+}
+
+// accepting is what a caller says beside the request: an override of the
+// rule, and the duties the project takes on.
+type accepting struct {
+	pick, reason                 string
+	acknowledge, ensure, through []string
+}
+
+// choice is the outcome of one request. entry is the lockfile entry for the
+// block taken, in the formats' own field names, and nil when nothing
+// qualifies. err says why the request could not be answered at all.
+type choice struct {
+	result resolve.Result
+	used   *resolve.Candidate
+	entry  map[string]any
+	err    string
+}
+
+// choose answers a request by the fixed rule and builds the lockfile entry.
+// The command line and the MCP server both call it, so a person and an
+// agent get the same block for the same request. What it has to say about
+// the choice, and about what the project must do itself, goes to notes.
+func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
+	in, snapshot := &w.in, w.snapshot
+	res := resolve.Select(in, req)
+	out := choice{result: res}
+	fmt.Fprintf(notes, "index snapshot %s, chosen for %s under %s\n", snapshot, in.Today, in.Policy.Trust)
+	for i := range res.Ranked {
+		c := &res.Ranked[i]
+		note := ""
+		if !c.Meets {
+			note = "; does not meet the policy: " + c.Why
+		}
+		fmt.Fprintf(notes, "%d. %s (trusted %s, stated %s%s)\n", i+1, c.Ref(), c.Trusted, c.Stated, note)
+	}
+	for _, e := range res.Excluded {
+		fmt.Fprintf(notes, "-  %s cannot be chosen: %s\n", e.Ref, e.Why)
+	}
+
+	chosen := out.result.Chosen()
+	rule := "nothing"
+	if chosen != nil {
+		rule = chosen.Ref()
+	}
+	var entry map[string]any
+	switch {
+	case acc.pick != "":
+		if acc.pick == rule {
+			out.err = "the rule already chooses " + rule + ", so there is nothing to override"
+			return out
+		}
+		var picked *resolve.Candidate
+		for i := range out.result.Ranked {
+			if out.result.Ranked[i].Ref() == acc.pick {
+				picked = &out.result.Ranked[i]
+			}
+		}
+		if picked == nil {
+			out.err = acc.pick + " is not among the blocks that can be chosen for this request"
+			return out
+		}
+		entry, out.used = resolve.Entry(in, picked, req, snapshot), picked
+		entry["selection"].(map[string]any)["override"] = map[string]any{"instead_of": rule, "reason": acc.reason}
+		fmt.Fprintf(notes, "override: taking %s instead of %s\n", acc.pick, rule)
+	case chosen == nil:
+		fmt.Fprintln(notes, "no block qualifies for", strings.Join(req.Capabilities, " + ")+". Nothing was chosen.")
+		return out
+	default:
+		entry, out.used = resolve.Entry(in, chosen, req, snapshot), chosen
+		if !chosen.Meets {
+			fmt.Fprintf(notes, "warning: %s is the best there is, and it does not meet the policy: %s\n", rule, chosen.Why)
+		}
+	}
+	used := out.used
+	rely := func(claim string) map[string]any { return resolve.Relied(in, used, claim) }
+	if msg := takeOn(&used.Block.Manifest, entry, acc.acknowledge, acc.ensure, acc.through, rely, notes); msg != "" {
+		out.err = msg
+		return out
+	}
+	// Through JSON first, so that the entry carries the formats' own field
+	// names, and through the lockfile schema, so that it is one verify accepts.
+	js, err := json.Marshal(entry)
+	if err != nil {
+		out.err = err.Error()
+		return out
+	}
+	var plain map[string]any
+	if err := json.Unmarshal(js, &plain); err != nil {
+		out.err = err.Error()
+		return out
+	}
+	lock := map[string]any{"schema": "bricsen/lock/v0", "policy_digest": in.PolicyDigest, "blocks": []any{plain}}
+	if err := doc.Validate(doc.LockSchema, lock); err != nil {
+		out.err = "the entry is off schema: " + err.Error()
+		return out
+	}
+	out.entry = plain
+	return out
 }
 
 // checkRequest returns what is wrong with a request, or "". A term that is

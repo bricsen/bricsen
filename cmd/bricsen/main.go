@@ -25,6 +25,7 @@ Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
   bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
+  bricsen mcp [flags]        serve search, describe and resolve to an agent, as an MCP server on stdin and stdout
   bricsen digest FILE...     print the sha256 digest the formats use for a file
 
 Run a command with -h for its flags.
@@ -60,6 +61,12 @@ func (c *checked) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// keepOpen is a writer the MCP transport may close without closing the
+// process's own standard output.
+type keepOpen struct{ io.Writer }
+
+func (keepOpen) Close() error { return nil }
+
 // parse reads a command's flags. It returns the exit code to stop with, or -1
 // to go on: asking for help is not an error, and a stray argument is, since
 // Go would silently ignore every flag after it.
@@ -89,6 +96,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return resolveCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
+	case "mcp":
+		return mcpCmd(args[1:], os.Stdin, keepOpen{stdout}, stderr)
 	case "digest":
 		if len(args) < 2 {
 			fmt.Fprintln(stderr, "bricsen digest: name at least one file")
