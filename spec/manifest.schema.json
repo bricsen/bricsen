@@ -47,7 +47,7 @@
           "description": "What the publisher itself says about readiness. pre-release: not supported for production use.",
           "enum": [
             "pre-release",
-            "supported",
+            "released",
             "deprecated"
           ]
         },
@@ -216,7 +216,7 @@
     "id": {
       "description": "Lower-case words joined by dots or hyphens.",
       "type": "string",
-      "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$"
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
     },
     "gitCommit": {
       "type": "string",
