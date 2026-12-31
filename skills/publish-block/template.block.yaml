@@ -1,0 +1,40 @@
+# The Bricsen manifest of this project. The release workflow fills in the
+# commit and the archive's digest, and signs the result with the archive.
+# Format: https://github.com/bricsen/bricsen/blob/main/spec/manifest.schema.json
+schema: "bricsen/manifest/v0"
+block:
+  name: "NAME"
+  version: "VERSION"
+  maturity: "pre-release"
+  kind: "library"
+  summary: "ONE LINE, 160 CHARACTERS AT MOST"
+  solves: "THE PROBLEM A PROJECT HAS, IN PLAIN WORDS."
+  capabilities:
+    - "A TERM FROM spec/capabilities.yaml"
+  languages:
+    - "LANGUAGE"
+  deployment:
+    targets:
+      - "container"
+      - "microvm"
+    requires: []
+source:
+  repo: "https://github.com/OWNER/REPO"
+  commit: "0000000000000000000000000000000000000000"
+artifacts:
+  - type: "archive"
+    url: "https://github.com/OWNER/REPO/releases/download/vVERSION/NAME-VERSION.tar.gz"
+    digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  - type: "git"
+    repo: "https://github.com/OWNER/REPO"
+    commit: "0000000000000000000000000000000000000000"
+claims:
+  - id: "A-SHORT-ID"
+    subjects:
+      - "THE FULL NAME OF A FUNCTION, BINARY OR IMAGE"
+    kind: "functional"
+    statement: "ONE CHECKABLE SENTENCE: THE PROPERTY, AND WHAT IT IS MEASURED AGAINST."
+    evidence: "asserted"
+    trusted: []
+    refs: []
+limitations: []

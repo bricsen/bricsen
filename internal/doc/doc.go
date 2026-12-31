@@ -661,6 +661,24 @@ func LoadLock(path string) (*Lock, error) {
 	return &l, nil
 }
 
+// LoadManifest reads one block.yaml, wherever it is kept, and checks it as the
+// index does: against the schema, and that its claims refer to each other
+// and to the block's capabilities soundly. It returns the file's digest too.
+func LoadManifest(path string) (*Manifest, string, error) {
+	var m Manifest
+	raw, err := load(path, ManifestSchema, whole, &m)
+	if err != nil {
+		return nil, "", err
+	}
+	if msg := m.checkMetBy(); msg != "" {
+		return nil, "", fmt.Errorf("%s: %s", path, msg)
+	}
+	if msg := m.checkClaimCapabilities(); msg != "" {
+		return nil, "", fmt.Errorf("%s: %s", path, msg)
+	}
+	return &m, Digest(raw), nil
+}
+
 // LoadIndex reads every block.yaml under dir/<name>/<version>/.
 func LoadIndex(dir string) ([]IndexedManifest, error) {
 	names, err := subfolders(dir)
@@ -684,22 +702,16 @@ func LoadIndex(dir string) ([]IndexedManifest, error) {
 	}
 	var out []IndexedManifest
 	for _, path := range paths {
-		var m Manifest
-		raw, err := load(path, ManifestSchema, whole, &m)
+		loaded, digest, err := LoadManifest(path)
 		if err != nil {
 			return nil, err
 		}
-		if msg := m.checkMetBy(); msg != "" {
-			return nil, fmt.Errorf("%s: %s", path, msg)
-		}
-		if msg := m.checkClaimCapabilities(); msg != "" {
-			return nil, fmt.Errorf("%s: %s", path, msg)
-		}
+		m := *loaded
 		folder := filepath.Dir(path)
 		if filepath.Base(folder) != m.Block.Version || filepath.Base(filepath.Dir(folder)) != m.Block.Name {
 			return nil, fmt.Errorf("%s: the folder does not match %s/%s", path, m.Block.Name, m.Block.Version)
 		}
-		out = append(out, IndexedManifest{Manifest: m, Digest: Digest(raw), Path: path})
+		out = append(out, IndexedManifest{Manifest: m, Digest: digest, Path: path})
 	}
 	return out, nil
 }
