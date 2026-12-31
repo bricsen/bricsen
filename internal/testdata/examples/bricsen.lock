@@ -1,0 +1,34 @@
+# An example lockfile. Its digests are those of the files in this repository:
+# examples/bricsen.policy.yaml, the manifest in index/, and the attestation in
+# examples/attestations/. "bricsen digest FILE" prints one, and the tests fail
+# when a file changes without its digest here.
+schema: bricsen/lock/v0
+policy_digest: sha256:328c0f49da65d12f08af04ccb2f131781cddbd2980381e41b9bfd1b72615e67a
+blocks:
+  - name: pruvo-json
+    version: 0.0.0+git.b240538
+    artifact:
+      type: git
+      repo: https://github.com/thepolytheist/pruvo
+      commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
+    manifest_digest: sha256:00b076dfacf91ae86fd1c8693eec613243ee22c685d1002de32c4352b471c74f
+    relied_on:
+      - claim: json-parse-exact
+        effective_level: proven
+        attestations: [sha256:c3dd9ed182b7ed43dd46162f2ff323eef86b4483077c668599196d68f4a64bcc]
+      - claim: json-parse-bounded-work
+        effective_level: proven
+        attestations: [sha256:c3dd9ed182b7ed43dd46162f2ff323eef86b4483077c668599196d68f4a64bcc]
+    acknowledged_limitations: [deep-values-overflow-on-drop, repeated-names-accepted]
+    # How the block was chosen. "bricsen verify" replays it when it is given the
+    # same index snapshot, and fails if the rule would choose another block.
+    selection:
+      request:
+        capabilities: [serialization.json.parse]
+        languages: [rust]
+      index: sha256:6867bfbf769f891eb96c1d647f6c26a4b6529344e7605bec19d5b9db3e44b8f3
+      date: 2027-01-15
+unvetted:
+  - dependency: some-crate
+    version: 1.4.2
+    reason: No block offers this yet

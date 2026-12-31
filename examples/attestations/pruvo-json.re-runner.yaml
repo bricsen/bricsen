@@ -2,15 +2,17 @@
 # out unsigned: who signed, about which artifact, and the predicate.
 # A real one is a signed in-toto statement. This file proves nothing about who
 # wrote it, the workflow it names does not exist yet, and the run URL is illustrative.
+# Nobody has re-run the proofs from this archive yet: it shows the shape of such
+# an attestation, and what a project would see once one exists.
 signer:
   identity: https://github.com/bricsen/bricsen/.github/workflows/attest.yml@refs/heads/main
   issuer: https://token.actions.githubusercontent.com
 subject:
-  type: git
-  repo: https://github.com/thepolytheist/pruvo
-  commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
+  type: archive
+  url: https://github.com/thepolytheist/pruvo/releases/download/json-v0.1.1/pruvo-json-0.1.1.tar.gz
+  digest: sha256:af5d6c5a14544cd9e8f03a53e11960506c1a1e265f966fc9a11a996cf0fe7a0a
 predicate:
-  manifest_digest: sha256:00b076dfacf91ae86fd1c8693eec613243ee22c685d1002de32c4352b471c74f
+  manifest_digest: sha256:573c2540405f517ecf5c3f2b91343776b612298f825399576f93834b52ac4ac5
   role: re-runner
   basis: first-hand
   claims:

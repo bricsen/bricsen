@@ -46,13 +46,14 @@ conditions and what it still rests on.
 | Path | Contents |
 |---|---|
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
-| `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
+| `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. Each is the file its publisher released, unchanged |
+| `provenance/` | The signed build provenance of each release in the index, as its publisher released it |
 | `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 
-Planned, not here yet: fetching from a registry, the MCP server, and a
+Planned, not here yet: fetching from a registry, and a
 GitHub Action that runs `bricsen verify`.
 
 ## The gate
@@ -64,8 +65,12 @@ go on, 1 when it may not, and 2 when it could not run.
 go build -o bricsen ./cmd/bricsen
 cd examples
 ../bricsen verify -index ../index
-../bricsen verify -index ../index -unsigned-attestations attestations
+../bricsen verify -index ../index -attestations ../provenance -unsigned-attestations attestations
 ```
+
+The first warns that nothing backs the example's claims and that its origin is
+not shown. The second reads the release's signed build provenance and the
+example attestation, and passes without a word about either.
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
 statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
@@ -198,7 +203,8 @@ workflow signs it through Sigstore, usually as one statement for every file
 of the release.
 
 Put a release's provenance bundle in the folder given as `-attestations`,
-beside the signed attestations. Bricsen checks its signature the same way
+beside the signed attestations. Those of the blocks in this index are in
+`provenance/`. Bricsen checks its signature the same way
 and then asks one question. Does one statement tie this block to its
 publisher? It does when the statement:
 
@@ -233,7 +239,8 @@ the manifest digest from the index, so neither is typed by hand, and it refuses 
 does not make:
 
 ```
-bricsen attest -index index -block pruvo-json@0.0.0+git.b240538 -role re-runner \
+bricsen attest -index index -block pruvo-json@0.1.1 -role re-runner \
+  -artifact sha256:af5d6c5a14544cd9e8f03a53e11960506c1a1e265f966fc9a11a996cf0fe7a0a \
   -confirm json-parse-exact=proven -dispute json-termination \
   -evidence ci-run=https://github.com/OWNER/REPO/actions/runs/ID -expires 2028-01-12
 ```

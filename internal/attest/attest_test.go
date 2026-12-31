@@ -27,6 +27,10 @@ import (
 
 const repoRoot = "../.."
 
+// fixtures holds a frozen index and examples for tests. See
+// internal/testdata/README.md.
+const fixtures = repoRoot + "/internal/testdata"
+
 // The example attestor, as examples/bricsen.policy.yaml trusts it.
 const (
 	identity = "https://github.com/bricsen/bricsen/.github/workflows/attest.yml@refs/heads/main"
@@ -35,7 +39,7 @@ const (
 
 func block(t *testing.T) *doc.IndexedManifest {
 	t.Helper()
-	index, err := doc.LoadIndex(filepath.Join(repoRoot, "index"))
+	index, err := doc.LoadIndex(filepath.Join(fixtures, "index"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +92,7 @@ func TestAStatementSurvivesSigningAndVerifying(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	examples, err := doc.LoadAttestations(filepath.Join(repoRoot, "examples", "attestations"))
+	examples, err := doc.LoadAttestations(filepath.Join(fixtures, "examples", "attestations"))
 	if err != nil || len(examples) != 1 {
 		t.Fatalf("examples: %d, %v", len(examples), err)
 	}
@@ -99,13 +103,13 @@ func TestAStatementSurvivesSigningAndVerifying(t *testing.T) {
 	}
 
 	in := &gate.Input{Today: "2027-01-15", Attestations: []doc.Attestation{*got}}
-	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(filepath.Join(repoRoot, "examples", "bricsen.policy.yaml")); err != nil {
+	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(filepath.Join(fixtures, "examples", "bricsen.policy.yaml")); err != nil {
 		t.Fatal(err)
 	}
-	if in.Lock, err = doc.LoadLock(filepath.Join(repoRoot, "examples", "bricsen.lock")); err != nil {
+	if in.Lock, err = doc.LoadLock(filepath.Join(fixtures, "examples", "bricsen.lock")); err != nil {
 		t.Fatal(err)
 	}
-	if in.Index, err = doc.LoadIndex(filepath.Join(repoRoot, "index")); err != nil {
+	if in.Index, err = doc.LoadIndex(filepath.Join(fixtures, "index")); err != nil {
 		t.Fatal(err)
 	}
 	// The claims hold. What remains is that no build signed the example
