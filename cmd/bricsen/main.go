@@ -221,6 +221,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 
 // snapshotOf identifies the index as it was given: every manifest, and every
 // attestation file in the folders named, whether or not it could be used.
+// A signed entry with nothing behind it, such as a link to nothing, has no
+// bytes to count: it is left out here, having been reported as rejected.
 func snapshotOf(index []doc.IndexedManifest, signedDir, unsignedDir string) (string, error) {
 	var manifests, attestations []string
 	for _, m := range index {
@@ -232,9 +234,12 @@ func snapshotOf(index []doc.IndexedManifest, signedDir, unsignedDir string) (str
 		if dir == "" {
 			continue
 		}
-		paths, err := doc.Files(dir, suffix)
+		paths, broken, err := doc.FilesAndBroken(dir, suffix)
 		if err != nil {
 			return "", err
+		}
+		if len(broken) > 0 && suffix != ".sigstore.json" {
+			return "", broken[0].Err
 		}
 		for _, path := range paths {
 			raw, err := os.ReadFile(path)

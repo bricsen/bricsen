@@ -402,15 +402,6 @@ func comparePre(a, b []string) int {
 	return 0
 }
 
-func trustedSigner(p *doc.Policy, a *doc.Attestation) bool {
-	for _, t := range p.Attestors {
-		if t.Identity == a.Signer.Identity && (t.Issuer == "" || t.Issuer == a.Signer.Issuer) {
-			return true
-		}
-	}
-	return false
-}
-
 // Entry builds the lockfile entry for a candidate. It relies on the claims
 // that earned the block its place: those at its best trusted level and those
 // at its best first-hand level, which can be different claims, or, when no
@@ -431,17 +422,9 @@ func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[s
 			continue
 		}
 		backing := []any{}
-		for i := range in.Attestations {
-			a := &in.Attestations[i]
-			p := &a.Predicate
-			if a.Source == "" || !a.Subject.Is(c.Artifact) || p.ManifestDigest != m.Digest ||
-				p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) || !trustedSigner(in.Policy, a) {
-				continue
-			}
-			for _, word := range a.Predicate.Claims {
-				if word.ID == claim.ID && word.Verdict == "confirmed" && level != "asserted" {
-					backing = append(backing, a.Source)
-				}
+		if level != "asserted" {
+			for _, source := range gate.Backing(in, m, c.Artifact, claim.ID) {
+				backing = append(backing, source)
 			}
 		}
 		relied = append(relied, map[string]any{"claim": claim.ID, "effective_level": level, "attestations": backing})
