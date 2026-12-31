@@ -194,6 +194,36 @@ func TestTheMCPToolsShowABlockWithdrawnSinceTheIndex(t *testing.T) {
 	}
 }
 
+// So it is for one claim taken back since the index: describe says so.
+func TestTheMCPToolsShowAClaimTakenBackSinceTheIndex(t *testing.T) {
+	index := indexOf(t, map[string]string{pruvoAt: callerManifest(t)})
+	level := func(s *served) claimLevel {
+		t.Helper()
+		var shown describeOut
+		if msg := mcpSession(t, s)("describe", describeArgs{Name: "pruvo-json"}, &shown); msg != "" {
+			t.Fatal(msg)
+		}
+		for _, l := range shown.Levels {
+			if l.Claim == "json-parse-exact" {
+				return l
+			}
+		}
+		t.Fatalf("describe shows no such claim: %+v", shown.Levels)
+		return claimLevel{}
+	}
+	s := servedExample(index)
+	before := level(s)
+	if before.TakenBack {
+		t.Fatalf("before the news nothing is taken back: %+v", before)
+	}
+	news := t.TempDir()
+	said(t, news, "back.yaml", index, pruvoBuild, "-role", "publisher", "-issued", "2027-01-10", "-withdraw", "json-parse-exact")
+	s.from.unsignedNews = news
+	if after := level(s); !after.TakenBack || after.Trusted != "asserted" {
+		t.Errorf("after the news: %+v", after)
+	}
+}
+
 // The publisher takes one claim back. A project that relies on it is told,
 // whether or not its policy trusts the publisher for anything.
 func TestAClaimTakenBackByItsPublisherReachesAPinnedProject(t *testing.T) {

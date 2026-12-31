@@ -404,7 +404,7 @@ func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchAr
 		if !match {
 			continue
 		}
-		_, f.Trusted = levelsOf(&w.in, m)
+		_, f.Trusted = levelsOf(w.asItStands(), m)
 		for _, l := range m.Limitations {
 			if l.Kind == "hazard" {
 				f.Hazards++
@@ -485,7 +485,7 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 		all = append(all, c.ID)
 	}
 	out := describeOut{Name: m.Block.Name, Version: m.Block.Version, ManifestDigest: m.Digest, Manifest: whole, Notes: lines(&notes)}
-	out.Levels, _ = levelsOf(&w.in, m)
+	out.Levels, _ = levelsOf(w.asItStands(), m)
 	if gone := w.withdrawn(m); gone != nil {
 		out.Withdrawn = gone.ByWhom() + " has withdrawn it: " + clean(gone.Reason)
 		if gone.See != "" {

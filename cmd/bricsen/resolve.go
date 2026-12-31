@@ -135,12 +135,20 @@ type world struct {
 // what was signed since. The command line and the server's tools all ask
 // here, so that none of them takes or shows as fine a block another refuses.
 func (w *world) withdrawn(m *doc.IndexedManifest) *gate.Withdrawal {
+	return gate.Withdrawn(w.asItStands(), m)
+}
+
+// asItStands is what was read, with what was signed since counted where it
+// takes something away. It is for saying what a block or a claim is worth
+// today. A choice is never made from it: verify replays a choice from the
+// index alone.
+func (w *world) asItStands() *gate.Input {
 	if len(w.news) == 0 {
-		return gate.Withdrawn(&w.in, m)
+		return &w.in
 	}
 	with := w.in
 	with.Attestations = append(append([]doc.Attestation(nil), w.in.Attestations...), gate.TakesAway(w.news)...)
-	return gate.Withdrawn(&with, m)
+	return &with
 }
 
 // loadWorld reads the policy, the index and the attestations for the given
