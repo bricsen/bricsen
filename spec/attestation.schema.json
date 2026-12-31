@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bricsen/bricsen/main/spec/attestation.schema.json",
+  "title": "Bricsen claim attestation predicate, v0",
+  "description": "The predicate of an in-toto statement whose predicateType is bricsen/claim-attestation/v0. The statement's subject is the artifact, and the signer's identity comes from the signature, so neither appears here.",
+  "type": "object",
+  "required": ["manifest_digest", "role", "basis", "claims", "issued"],
+  "additionalProperties": false,
+  "properties": {
+    "manifest_digest": { "$ref": "#/$defs/digest" },
+    "role": { "enum": ["publisher", "re-runner", "auditor", "curator"] },
+    "basis": {
+      "description": "first-hand: the signer did the work. recorded: the signer points to someone else's public report.",
+      "enum": ["first-hand", "recorded"]
+    },
+    "claims": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "verdict"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "verdict": { "enum": ["confirmed", "disputed", "withdrawn"] },
+          "level": { "enum": ["proven", "audited", "fuzzed", "tested"] },
+          "note": { "type": "string" }
+        },
+        "if": { "properties": { "verdict": { "const": "confirmed" } } },
+        "then": { "required": ["level"] }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "url"],
+        "additionalProperties": false,
+        "properties": {
+          "type": { "enum": ["ci-run", "report", "ledger-entry", "other"] },
+          "url": { "type": "string", "format": "uri" }
+        }
+      }
+    },
+    "issued": { "type": "string", "format": "date" },
+    "expires": { "type": "string", "format": "date" }
+  },
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+  }
+}

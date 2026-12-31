@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bricsen/bricsen/main/spec/policy.schema.json",
+  "title": "Bricsen project policy, v0",
+  "description": "bricsen.policy.yaml, written by a person in the consuming project.",
+  "type": "object",
+  "required": ["schema", "trust"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "bricsen/policy/v0" },
+    "trust": { "enum": ["trusted-only", "trusted-preferred", "open"] },
+    "attestors": {
+      "description": "Whose attestations count, and for which levels. Omitted: the registry's default list.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "identity", "levels"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+          "identity": {
+            "description": "The exact Sigstore identity, such as a workflow path at a ref.",
+            "type": "string",
+            "minLength": 1
+          },
+          "issuer": { "type": "string", "format": "uri" },
+          "levels": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "enum": ["proven", "audited", "fuzzed", "tested"] }
+          }
+        }
+      }
+    },
+    "require": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["capability", "min_evidence"],
+        "additionalProperties": false,
+        "properties": {
+          "capability": {
+            "description": "A capability term, or a prefix ending in .*",
+            "type": "string",
+            "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)*(\\.\\*)?$"
+          },
+          "min_evidence": { "enum": ["proven", "audited", "fuzzed", "tested", "asserted"] },
+          "basis": { "enum": ["any", "first-hand"], "default": "any" }
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["dependency", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "dependency": { "type": "string" },
+          "reason": { "type": "string", "minLength": 1 },
+          "expires": { "type": "string", "format": "date" }
+        }
+      }
+    }
+  }
+}

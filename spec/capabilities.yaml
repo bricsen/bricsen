@@ -1,0 +1,30 @@
+# The capability terms a manifest may use. Search matches these first.
+# Adding a term is a pull request to this file.
+#
+# A capability says what a block does, not where it is used. Policy rules match
+# by prefix, so everything that does one kind of thing shares a first part:
+# every parser is under serialization, whatever its format is mostly used for.
+# Where a block fits (configuration files, messages between services) goes in
+# the manifest's used_for field, with terms from spec/uses.yaml.
+#
+# config.* is for blocks whose job is configuration itself: loading, layering
+# or validating settings. A parser for a format that config files use is not one.
+capabilities:
+  serialization.json.parse: Turn JSON text into a value
+  serialization.json.ijson-check: Check a JSON value against the I-JSON profile (RFC 7493)
+  serialization.toml.parse: Turn TOML text into a value
+  serialization.yaml.parse: Turn YAML text into a value
+  config.load: Load settings from files, the environment and flags, and layer them
+  config.validate: Check settings against a schema before they are used
+  transport.tls: TLS between two services
+  transport.quic: QUIC between two services
+  transport.tunnel: An encrypted tunnel between hosts
+  crypto.primitives: Ciphers, hashes, signatures and key exchange
+  identity.workload: Give each workload a verifiable identity
+  identity.certificates: Issue and renew certificates
+  proxy.sidecar.mtls: A sidecar proxy that adds mutual TLS
+  proxy.l7: A proxy that routes by request content
+  rpc.grpc: gRPC client and server
+  rpc.http: HTTP client and server
+  discovery.dns: Find services by DNS name
+  messaging.pubsub: Publish and subscribe messaging

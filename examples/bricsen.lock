@@ -1,0 +1,24 @@
+# An example lockfile. Every sha256 digest here is a zero placeholder:
+# no manifest or attestation has been signed yet.
+schema: bricsen/lock/v0
+policy_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+blocks:
+  - name: pruvo-json
+    version: 0.0.0+git.b240538
+    artifact:
+      type: git
+      repo: https://github.com/thepolytheist/pruvo
+      commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
+    manifest_digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    relied_on:
+      - claim: parse-exact-agreement
+        effective_level: proven
+        attestations: [sha256:0000000000000000000000000000000000000000000000000000000000000000]
+      - claim: parse-linear-steps
+        effective_level: proven
+        attestations: [sha256:0000000000000000000000000000000000000000000000000000000000000000]
+    acknowledged_limitations: [depth-limit, repeated-names]
+unvetted:
+  - dependency: some-crate
+    version: 1.4.2
+    reason: No block offers this yet
