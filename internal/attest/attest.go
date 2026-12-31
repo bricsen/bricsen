@@ -100,11 +100,14 @@ func Statement(r Request) ([]byte, error) {
 		seen[c.ID] = true
 	}
 	subject := map[string]any{}
+	// The subject is the artifact's pin: an image that names its source
+	// commit is still attested to by its digest.
+	pin := r.Artifact.Pin()
 	switch {
-	case r.Artifact.Commit != "":
+	case strings.HasPrefix(pin, "gitCommit:"):
 		subject["name"] = r.Artifact.Repo
 		subject["digest"] = map[string]any{"gitCommit": r.Artifact.Commit}
-	case strings.HasPrefix(r.Artifact.Digest, "sha256:"):
+	case strings.HasPrefix(pin, "sha256:"):
 		name := r.Artifact.Name
 		if name == "" {
 			name = r.Artifact.Ref

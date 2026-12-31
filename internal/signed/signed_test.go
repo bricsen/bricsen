@@ -50,6 +50,10 @@ func gitSubject() []any {
 	return []any{map[string]any{"name": repo, "digest": map[string]any{"gitCommit": commit}}}
 }
 
+func digestOf(kind, value string) []any {
+	return []any{map[string]any{"name": "x", "digest": map[string]any{kind: value}}}
+}
+
 func TestASignedStatementBecomesAnAttestation(t *testing.T) {
 	sigstore, err := ca.NewVirtualSigstore()
 	if err != nil {
@@ -110,6 +114,9 @@ func TestWhatIsRefused(t *testing.T) {
 		{"another predicate type", statement(t, "https://slsa.dev/provenance/v1", gitSubject(), predicate()), "predicate type"},
 		{"two subjects", statement(t, PredicateType, two, predicate()), "exactly one"},
 		{"no usable digest", statement(t, PredicateType, md5, predicate()), "neither"},
+		{"a sha256 digest that is not one", statement(t, PredicateType, digestOf("sha256", "xyz"), predicate()), "64 lower-case hex"},
+		{"a sha256 digest in capitals", statement(t, PredicateType, digestOf("sha256", strings.Repeat("AB", 32)), predicate()), "64 lower-case hex"},
+		{"a commit that is not one", statement(t, PredicateType, digestOf("gitCommit", "main"), predicate()), "40 lower-case hex"},
 		{"a predicate off schema", statement(t, PredicateType, gitSubject(), offSchema), "off schema"},
 	}
 	for _, c := range cases {
@@ -188,5 +195,63 @@ func TestLoadDirRefusesAMissingFolder(t *testing.T) {
 	sigstore, _ := ca.NewVirtualSigstore()
 	if _, _, err := LoadDir(filepath.Join(t.TempDir(), "nowhere"), sigstore); err == nil {
 		t.Error("a missing folder was read as an empty one")
+	}
+}
+
+// One subject may carry a commit and a digest. Which one counts depends on
+// the artifact: an image is its digest, even when it says what commit it was
+// built from, and a git artifact is its commit.
+func TestASubjectWithBothPinsIsReadAgainstTheArtifact(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	hex := strings.Repeat("ab", 32)
+	other := strings.Repeat("cd", 32)
+	subjects := []any{map[string]any{"name": "ghcr.io/example/proxy", "digest": map[string]any{"gitCommit": commit, "sha256": hex}}}
+	entity, err := sigstore.Attest(identity, issuer, statement(t, PredicateType, subjects, predicate()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	both, err := Attestation(entity, sigstore, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entity, _ = sigstore.Attest(identity, issuer, statement(t, PredicateType, gitSubject(), predicate()))
+	source, err := Attestation(entity, sigstore, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name     string
+		subject  doc.Artifact
+		artifact doc.Artifact
+		want     bool
+	}{
+		{"both, against the image alone", both.Subject, doc.Artifact{Type: "oci-image", Ref: "x", Digest: "sha256:" + hex}, true},
+		{"both, against the image and its commit", both.Subject, doc.Artifact{Type: "oci-image", Ref: "x", Commit: commit, Digest: "sha256:" + hex}, true},
+		{"both, against the source", both.Subject, doc.Artifact{Type: "git", Repo: repo, Commit: commit}, true},
+		{"both, against another image from the commit", both.Subject, doc.Artifact{Type: "oci-image", Ref: "x", Commit: commit, Digest: "sha256:" + other}, false},
+		{"the source, against an image from the commit", source.Subject, doc.Artifact{Type: "oci-image", Ref: "x", Commit: commit, Digest: "sha256:" + hex}, false},
+		{"the source, against the source", source.Subject, doc.Artifact{Type: "git", Repo: repo, Commit: commit}, true},
+		{"both, against an artifact with no pin", both.Subject, doc.Artifact{Type: "git", Repo: repo}, false},
+	}
+	for _, c := range cases {
+		if got := c.subject.Is(c.artifact); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
+	}
+}
+
+// A link to nothing is one bad entry, not a reason to drop the folder.
+func TestLoadDirGoesOnPastALinkToNothing(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "broken.sigstore.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling.sigstore.json")); err != nil {
+		t.Skip("links are not available here:", err)
+	}
+	_, bad, err := LoadDir(dir, sigstore)
+	if err != nil || len(bad) != 2 {
+		t.Errorf("bad=%v err=%v", bad, err)
 	}
 }

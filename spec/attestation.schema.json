@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/bricsen/bricsen/main/spec/attestation.schema.json",
   "title": "Bricsen claim attestation predicate, v0",
-  "description": "The predicate of an in-toto statement whose predicateType is bricsen/claim-attestation/v0. The statement's subject is the artifact, and the signer's identity comes from the signature, so neither appears here.",
+  "description": "The predicate of an in-toto statement whose predicateType is https://github.com/bricsen/bricsen/attestation/v0. The statement's subject is the artifact, and the signer's identity comes from the signature, so neither appears here.",
   "type": "object",
   "required": ["manifest_digest", "role", "basis", "claims", "issued"],
   "additionalProperties": false,

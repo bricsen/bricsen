@@ -142,12 +142,14 @@ func TestTheStatementNamesTheBlockAsIndexed(t *testing.T) {
 func TestAContainerIsNamedByItsDigest(t *testing.T) {
 	r := request(t)
 	hex := strings.Repeat("ab", 32)
-	r.Artifact = doc.Artifact{Type: "oci", Ref: "ghcr.io/example/proxy", Digest: "sha256:" + hex}
+	// It says which commit it was built from, and is attested to by digest all the same.
+	r.Artifact = doc.Artifact{Type: "oci-image", Ref: "ghcr.io/example/proxy", Commit: strings.Repeat("1", 40), Digest: "sha256:" + hex}
 	body, err := Statement(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `"sha256": "`+hex+`"`) || !strings.Contains(string(body), `"name": "ghcr.io/example/proxy"`) {
+	if !strings.Contains(string(body), `"sha256": "`+hex+`"`) || !strings.Contains(string(body), `"name": "ghcr.io/example/proxy"`) ||
+		strings.Contains(string(body), "gitCommit") {
 		t.Errorf("statement = %s", body)
 	}
 }

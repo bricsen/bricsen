@@ -434,7 +434,7 @@ func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[s
 		for i := range in.Attestations {
 			a := &in.Attestations[i]
 			p := &a.Predicate
-			if a.Source == "" || a.Subject.Pin() != c.Artifact.Pin() || p.ManifestDigest != m.Digest ||
+			if a.Source == "" || !a.Subject.Is(c.Artifact) || p.ManifestDigest != m.Digest ||
 				p.Issued > in.Today || (p.Expires != "" && p.Expires < in.Today) || !trustedSigner(in.Policy, a) {
 				continue
 			}
