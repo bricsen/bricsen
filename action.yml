@@ -78,6 +78,9 @@ runs:
         IN_TRUSTED_ROOT: ${{ inputs.trusted-root }}
         IN_TODAY: ${{ inputs.today }}
       run: |
+        # The shell starts with -e. It is turned off so that a failing
+        # check still reaches the lines that report it.
+        set +e
         set -uo pipefail
         args=(-policy "$IN_POLICY" -lock "$IN_LOCK")
         args+=(-index "${IN_INDEX:-$ACTION_PATH/index}")
