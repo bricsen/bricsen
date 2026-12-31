@@ -23,6 +23,8 @@ import hashlib
 import json
 import os
 import platform
+import shlex
+import signal
 import subprocess
 import sys
 import tarfile
@@ -122,6 +124,8 @@ def main():
     if not runs:
         fail("the manifest has no proven claim")
 
+    # Absolute, because the steps run from inside the unpacked archive.
+    args.work = args.work.resolve()
     args.work.mkdir(parents=True, exist_ok=True)
     if any(args.work.iterdir()):
         fail(f"{args.work} is not empty")
@@ -164,18 +168,40 @@ def main():
             result["runs"].append(run)
             continue
         # One shell for the whole list: a step may set what a later one needs.
-        script = "set -euo pipefail\n" + "\n".join(steps) + "\n"
-        print(f"== running for {', '.join(claims)}:\n{script}", flush=True)
+        # Every step must end with status 0. "set -e" alone lets "a && b"
+        # pass when a fails, so the status is checked after each step. The
+        # last line leaves a marker, so a step that ends the shell early with
+        # status 0 does not count as the whole list passing. This catches
+        # mistakes; a publisher's steps are the proof, and can pass falsely
+        # in simpler ways.
+        done = args.work / "done"
+        done.unlink(missing_ok=True)
+        check = '\n__rerun_status=$?; if [ "$__rerun_status" -ne 0 ]; then exit "$__rerun_status"; fi\n'
+        script = "set -euo pipefail\n" + "".join(step + check for step in steps) + f": > {shlex.quote(str(done))}\n"
+        print(f"== running for {', '.join(claims)}:\n" + "\n".join(steps), flush=True)
         began = time.monotonic()
+        # A process group of its own, so that a run that takes too long is
+        # stopped with everything it started.
+        proc = subprocess.Popen(["bash", "-c", script], cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                start_new_session=True)
         try:
-            code = subprocess.run(["bash", "-c", script], cwd=root, env=env, stdin=subprocess.DEVNULL,
-                                  timeout=args.timeout).returncode
-            run["outcome"] = "passed" if code == 0 else f"exit {code}"
+            code = proc.wait(timeout=args.timeout)
+            if code != 0:
+                run["outcome"] = f"exit {code}"
+            elif not done.exists():
+                run["outcome"] = "ended before the last step"
+            else:
+                run["outcome"] = "passed"
         except subprocess.TimeoutExpired:
-            code = None
             run["outcome"] = f"no end after {args.timeout} seconds"
+        finally:
+            try:  # also what a finished shell left running
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
         run["seconds"] = round(time.monotonic() - began)
-        result["reproduced" if code == 0 else "not_reproduced"] += claims
+        result["reproduced" if run["outcome"] == "passed" else "not_reproduced"] += claims
         result["runs"].append(run)
 
     args.out.write_text(json.dumps(result, indent=2) + "\n")

@@ -30,6 +30,7 @@ on:
       - "index/**"
       - "scripts/rerun.py"
       - "scripts/rerun_statement.py"
+      - "scripts/rerun_statement.requirements.txt"
       - ".github/workflows/attest.yml"
 
 permissions: {}
@@ -103,6 +104,10 @@ jobs:
   statement:
     name: Statement for ${{ matrix.block }}
     needs: [list, rerun]
+    # Also when another block's re-run failed: each block stands by itself.
+    # A block whose own re-run failed gets no statement, because its result
+    # is refused below.
+    if: ${{ !cancelled() && needs.list.result == 'success' && needs.list.outputs.blocks != '[]' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -116,9 +121,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No cache is restored in this job. A cache is something an earlier
+      # job could have written, and what is built here writes the statement.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: result-${{ matrix.block }}
@@ -128,7 +140,7 @@ jobs:
         # manifest digest from the index, and refuses a claim the block does
         # not make, so a result cannot name anything of its own.
         run: |
-          python3 scripts/rerun_statement.py "$RUNNER_TEMP/result/result.json" "$BLOCK" > "$RUNNER_TEMP/args"
+          python scripts/rerun_statement.py "$RUNNER_TEMP/result/result.json" "$BLOCK" > "$RUNNER_TEMP/args"
           go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
           xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
             -evidence "ci-run=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -145,7 +157,10 @@ jobs:
     needs: [list, rerun]
     # By hand, on main, and asked for. The identity that signs is this
     # workflow file at refs/heads/main, which is what a policy trusts.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign
+    # As with "statement", one block's failed re-run does not hold back another's.
+    if: >-
+      ${{ !cancelled() && needs.list.result == 'success' && needs.list.outputs.blocks != '[]'
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -160,9 +175,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # No cache is restored in this job. A cache is something an earlier
+      # job could have written, and what is built here signs.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: result-${{ matrix.block }}
@@ -171,7 +193,7 @@ jobs:
         # As in "statement": the result is data, and nothing from the
         # manifest or the archive runs here.
         run: |
-          python3 scripts/rerun_statement.py "$RUNNER_TEMP/result/result.json" "$BLOCK" > "$RUNNER_TEMP/args"
+          python scripts/rerun_statement.py "$RUNNER_TEMP/result/result.json" "$BLOCK" > "$RUNNER_TEMP/args"
           go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
           mkdir "$RUNNER_TEMP/signed"
           xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \

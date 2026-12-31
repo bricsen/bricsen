@@ -6,14 +6,17 @@
 Prints one argument per line. The result file comes from a job that ran a
 publisher's commands, so nothing in it is trusted: every value used must have
 the exact form expected, the result must be about the manifest in this index,
-byte for byte, and it must be about the block asked for. Nothing from it is
-run.
+byte for byte, it must be about the block asked for, and the claims it calls
+reproduced must be exactly the claims that manifest marks proven. Nothing
+from it is run.
 """
 import hashlib
 import json
 import re
 import sys
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
@@ -43,7 +46,8 @@ def main():
     if r.get("block") != name or r.get("version") != version:
         fail(f"the result is about {r.get('block')}@{r.get('version')}, not {name}@{version}")
     manifest = ROOT / "index" / name / version / "block.yaml"
-    here = "sha256:" + hashlib.sha256(manifest.read_bytes()).hexdigest()
+    held = manifest.read_bytes()
+    here = "sha256:" + hashlib.sha256(held).hexdigest()
     if r.get("manifest_digest") != here:
         fail(f"the result is about manifest {r.get('manifest_digest')}, and the index holds {here}")
     artifact = (r.get("artifact") or {}).get("digest")
@@ -55,9 +59,14 @@ def main():
     for claim in reproduced:
         if not isinstance(claim, str) or not ID.fullmatch(claim):
             fail(f"{claim!r} is not a claim id")
+    # A re-run confirms the claims the manifest marks proven, all of them and
+    # no other: a result cannot add a claim that no proof was run for.
+    proven = sorted(c["id"] for c in yaml.safe_load(held).get("claims", []) if c.get("evidence") == "proven")
+    if len(set(reproduced)) != len(reproduced) or sorted(reproduced) != proven:
+        fail(f"the result calls {sorted(reproduced)} reproduced, and the manifest's proven claims are {proven}")
 
     args = ["-block", f"{name}@{version}", "-artifact", artifact, "-role", "re-runner", "-basis", "first-hand"]
-    for claim in reproduced:
+    for claim in proven:
         args += ["-confirm", f"{claim}=proven"]
     print("\n".join(args))
 
