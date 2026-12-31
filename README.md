@@ -47,10 +47,10 @@ conditions and what it still rests on.
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
 | `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
-| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `gate` decides whether a lockfile still holds |
+| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 
-Planned, not here yet: `bricsen attest`, fetching from a registry, the MCP server, and a
+Planned, not here yet: fetching from a registry, the MCP server, and a
 GitHub Action that runs `bricsen verify`.
 
 ## The gate
@@ -77,9 +77,9 @@ transparency log, and that its predicate fits the schema. The signer is the iden
 certificate proves, and the gate compares that with the policy's attestors. A bundle that fails
 any check is reported and never counts.
 
-It cannot yet fetch bundles from a registry or make them: there is no `bricsen attest`, so no
-signed Bricsen attestation exists so far. `-unsigned-attestations` reads plain files for trying
-things out. Nothing proves who wrote those, so do not gate a real build on it.
+It cannot yet fetch bundles from a registry, and no signed Bricsen attestation has been made so
+far. `-unsigned-attestations` reads plain files for trying things out, and proves nothing about
+who wrote them.
 
 What a finding does depends on the project's trust level:
 
@@ -92,6 +92,28 @@ What a finding does depends on the project's trust level:
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
 
 A block's evidence under a policy rule is the best level among the claims the lockfile relies on.
+
+## Attesting
+
+`bricsen attest` writes what an attestor found about a block's claims. It takes the artifact and
+the manifest digest from the index, so neither is typed by hand, and it refuses a claim the block
+does not make:
+
+```
+bricsen attest -index index -block pruvo-json@0.0.0+git.b240538 -role re-runner \
+  -confirm json.parse.exact=proven -dispute json.termination \
+  -evidence ci-run=https://github.com/OWNER/REPO/actions/runs/ID -expires 2028-01-12
+```
+
+That prints the statement unsigned, to look at. Adding `-sign -out FILE.sigstore.json` signs it
+with Sigstore: a certificate authority turns the signer's identity into a short-lived
+certificate, and the signature goes into a transparency log. **With Sigstore's public services
+that log entry, which names the signer, is public and cannot be removed**, so signing never
+happens unless `-sign` is given. The identity comes from the GitHub Actions job it runs in (the
+job needs the `id-token: write` permission), or from a token in `SIGSTORE_ID_TOKEN`.
+
+After signing, the bundle is read back exactly as `bricsen verify` reads it. Signing against real
+services has not been run yet: the tests sign with a throwaway certificate authority.
 
 ## Check your changes
 
