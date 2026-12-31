@@ -233,7 +233,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	// A pinned index never changes, so what was withdrawn after it was
 	// published has to be looked for somewhere newer.
 	var unchecked string
-	if in.News, unchecked, err = loadNews(*newsFrom, *unsignedNews, at.pinned, trust, stderr); err != nil {
+	if in.News, unchecked, err = loadNews(*newsFrom, *unsignedNews, at, trust, stderr); err != nil {
 		fmt.Fprintln(stderr, "bricsen verify:", err)
 		return 2
 	}

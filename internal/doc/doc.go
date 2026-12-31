@@ -357,7 +357,10 @@ type Attestation struct {
 	} `json:"signer"`
 	Subject Artifact `json:"subject"`
 	// Source is the digest of the file the attestation was read from.
-	Source    string `json:"-"`
+	Source string `json:"-"`
+	// News marks a statement that was signed after the index a lockfile
+	// pins and read from somewhere newer. See gate.TakesAway.
+	News      bool `json:"-"`
 	Predicate struct {
 		ManifestDigest string `json:"manifest_digest"`
 		Role           string `json:"role"`

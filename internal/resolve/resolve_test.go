@@ -677,10 +677,18 @@ func TestAWithdrawnBlockIsNeverChosen(t *testing.T) {
 	back.Predicate.Issued = "2027-01-20"
 	in.Attestations = append(in.Attestations, back)
 	res = Select(in, req)
+	found := false
 	for _, c := range res.Ranked {
-		if c.Ref() == "alpha@1.0.0" && (c.Meets || c.Why != `its publisher has taken back its claim "main"`) {
+		if c.Ref() != "alpha@1.0.0" {
+			continue
+		}
+		found = true
+		if c.Meets || c.Why != `its publisher has taken back its claim "main"` {
 			t.Errorf("alpha after its publisher took the claim back: meets %v, %q", c.Meets, c.Why)
 		}
+	}
+	if !found {
+		t.Errorf("a claim taken back lowers a block and does not exclude it: ranked %v", res.Ranked)
 	}
 	if res.Ranked[0].Ref() == "alpha@1.0.0" {
 		t.Error("a block whose claim was taken back is still the first choice")

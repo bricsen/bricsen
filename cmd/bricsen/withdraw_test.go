@@ -139,6 +139,9 @@ func TestAttestRefusesAWordOnTheBlockThatSaysNothing(t *testing.T) {
 		args []string
 	}{
 		{"say opposite things", []string{"-withdraw-block", "x", "-restore-block"}},
+		{"needs the reason", []string{"-withdraw-block", ""}},
+		{"needs the reason", []string{"-withdraw-block", "  ", "-confirm", "json-parse-exact=tested"}},
+		{"say opposite things", []string{"-withdraw-block", "", "-restore-block"}},
 		{"-see goes with", []string{"-see", "https://example.com/a", "-confirm", "json-parse-exact=tested"}},
 		{"at least one claim, or about the block as a whole", nil},
 	} {
@@ -169,10 +172,26 @@ func TestVerifyLooksForNewsInTheRegistry(t *testing.T) {
 	if code != 0 || strings.Contains(stdout, "news-not-checked") {
 		t.Fatalf("the pinned index is the newest: exit %d\n%s%s", code, stdout, stderr)
 	}
+	// A bundle in the news that fails its checks is named, not passed over.
+	news := t.TempDir()
+	if err := os.WriteFile(filepath.Join(news, "bad.sigstore.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trusted := filepath.Join("..", "..", "internal", "testdata", "sigstore", "trusted_root.json")
+	code, stdout, stderr = cli("verify", "-lock", lock, "-news", news, "-trusted-root", trusted)
+	if code != 0 || !strings.Contains(stderr, "ignored news") || !strings.Contains(stderr, "bad.sigstore.json") {
+		t.Fatalf("a bad bundle as news: exit %d\n%s%s", code, stdout, stderr)
+	}
 	s.Close()
 	code, stdout, stderr = cli("verify", "-lock", lock)
 	if code != 0 || !strings.Contains(stdout, "WARN") || !strings.Contains(stdout, "news-not-checked") {
 		t.Fatalf("the registry is gone and the index is cached: exit %d\n%s%s", code, stdout, stderr)
+	}
+	// Reading attestations from somewhere else does not turn the look for
+	// news off: the index still came from the registry.
+	_, stdout, stderr = cli("verify", "-lock", lock, "-unsigned-attestations", t.TempDir())
+	if !strings.Contains(stdout, "news-not-checked") {
+		t.Fatalf("other attestations, and the registry is gone:\n%s%s", stdout, stderr)
 	}
 	code, stdout, stderr = cli("verify", "-lock", lock, "-news", "off")
 	if code != 0 || strings.Contains(stdout, "news-not-checked") {

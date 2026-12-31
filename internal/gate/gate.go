@@ -74,24 +74,17 @@ func ByPublisherBuild(a *doc.Attestation, m *doc.IndexedManifest) bool {
 	}, m.Source.Repo)
 }
 
-// TakesAway keeps of each statement only what takes something away: its
-// word on the block as a whole, and each claim it disputes or withdraws.
-// A statement that only confirms is left out. This is what a project reads
-// from statements newer than the index it pinned: news may cost a block its
-// standing and may never add to it.
+// TakesAway marks statements as news: signed after the index a project
+// pinned, and read from somewhere newer. News may cost a block its standing
+// and never adds to it. A word on the block as a whole counts as it would in
+// the index, and so does a claim disputed or withdrawn. A confirmation gives
+// no level; it only undoes what the same signer took away in the news before
+// it, which leaves the index's own word standing. The statements given are
+// not changed.
 func TakesAway(news []doc.Attestation) []doc.Attestation {
-	var out []doc.Attestation
+	out := make([]doc.Attestation, 0, len(news))
 	for _, a := range news {
-		kept := a.Predicate.Claims[:0:0]
-		for _, c := range a.Predicate.Claims {
-			if c.Verdict != "confirmed" {
-				kept = append(kept, c)
-			}
-		}
-		if len(kept) == 0 && a.Predicate.Block == nil {
-			continue
-		}
-		a.Predicate.Claims = kept
+		a.News = true
 		out = append(out, a)
 	}
 	return out
@@ -203,6 +196,8 @@ func contains(list []string, s string) bool {
 // word is what one attestor says about one claim in one attestation.
 type word struct {
 	verdict, level, basis, issued, source string
+	// news is set for a word that was signed after the pinned index.
+	news bool
 }
 
 // latestWords gives each trusted attestor's newest word on a claim, by
@@ -211,6 +206,8 @@ type word struct {
 // attestations recorded as backing it cannot disagree.
 func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claimID string) (map[string]word, map[string][]string) {
 	latest := map[string]word{}
+	// held is the same from the chosen index alone, without the news.
+	held := map[string]word{}
 	levels := map[string][]string{}
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
@@ -233,16 +230,42 @@ func latestWords(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, claim
 			if c.ID != claimID {
 				continue
 			}
-			w := word{c.Verdict, c.Level, p.Basis, p.Issued, a.Source}
-			// The publisher taking its own claim back counts whether or
-			// not the policy trusts it, under a name of its own. Its
-			// confirmations count only as any attestor's do.
-			if own && c.Verdict != "confirmed" {
+			w := word{c.Verdict, c.Level, p.Basis, p.Issued, a.Source, a.News}
+			// The publisher's word is also followed under a name of its
+			// own, whether or not the policy trusts it, so that its
+			// newest word is the one that counts there too.
+			if own {
 				newest(latest, ThePublisher, w, nil)
+				if !a.News {
+					newest(held, ThePublisher, w, nil)
+				}
 			}
 			if t != nil {
 				newest(latest, t.ID, w, t.Levels)
+				if !a.News {
+					newest(held, t.ID, w, t.Levels)
+				}
 			}
+		}
+	}
+	for id, w := range latest {
+		// News only takes away. A confirmation that arrives as news gives
+		// no level, and it does undo what the same signer took away in
+		// the news before it: what counts is then the index's own word.
+		if w.news && w.verdict == "confirmed" {
+			old, had := held[id]
+			if !had {
+				delete(latest, id)
+				continue
+			}
+			w = old
+			latest[id] = w
+		}
+		// Under its own name the publisher only takes back. What its
+		// confirmation is worth is the policy's to say, under the
+		// attestor's id.
+		if id == ThePublisher && w.verdict == "confirmed" {
+			delete(latest, id)
 		}
 	}
 	return latest, levels

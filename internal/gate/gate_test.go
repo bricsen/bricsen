@@ -836,6 +836,10 @@ func TestThePublisherTakingAClaimBack(t *testing.T) {
 	}
 	// Nobody has to trust a publisher to believe it when it takes its own
 	// claim back: the policy here does not name this build.
+	proven.Source = "sha256:" + strings.Repeat("a", 64)
+	if b := Backing(input("trusted-only", proven), &input("trusted-only").Index[0], artifact, claimExact); len(b) != 1 {
+		t.Fatalf("before anything is taken back the claim should have backing, got %v", b)
+	}
 	for _, verdict := range []string{"withdrawn", "disputed"} {
 		in := input("trusted-only", proven, own("2027-01-05", verdict, ""))
 		if l := level(in); !l.Withdrawn || l.Any != "asserted" || l.FirstHand != "asserted" {
@@ -852,6 +856,25 @@ func TestThePublisherTakingAClaimBack(t *testing.T) {
 		if got := codes(Evaluate(input(trust, proven, own("2027-01-05", "withdrawn", "")))); got != want {
 			t.Errorf("%s: %s, want %s", trust, got, want)
 		}
+	}
+	// The publisher's newest word counts: confirming again later undoes
+	// its own withdrawal, in the index and as news, and an earlier
+	// confirmation does not.
+	in := input("trusted-only", proven, own("2027-01-05", "withdrawn", ""), own("2027-01-08", "confirmed", "proven"))
+	if l := level(in); l.Withdrawn || l.Any != "proven" {
+		t.Errorf("withdrawn and then confirmed again by the publisher: %+v", l)
+	}
+	if b := Backing(in, &in.Index[0], artifact, claimExact); len(b) != 1 {
+		t.Errorf("the curator's backing should stand again, got %v", b)
+	}
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{own("2027-01-05", "withdrawn", ""), own("2027-01-08", "confirmed", "proven")}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("withdrawn and confirmed again, both as news: %s", got)
+	}
+	in = input("trusted-only", proven, own("2027-01-03", "confirmed", "proven"), own("2027-01-05", "withdrawn", ""))
+	if l := level(in); !l.Withdrawn {
+		t.Errorf("confirmed and then withdrawn by the publisher: %+v", l)
 	}
 	// Its confirmation is worth what the policy says, which here is nothing.
 	if l := level(input("trusted-only", own("2027-01-05", "confirmed", "proven"))); l.Withdrawn || l.Any != "asserted" {
@@ -882,14 +905,29 @@ func TestNewsOnlyTakesAway(t *testing.T) {
 	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
 		t.Errorf("a dispute as news: %s", got)
 	}
-	// Of a statement that confirms one claim and disputes another, only
-	// the dispute is kept.
-	both := att(curator, "first-hand", "2027-01-10", [3]string{claimExact, "confirmed", "proven"}, [3]string{"other", "disputed", ""})
-	kept := TakesAway([]doc.Attestation{both, proven})
-	if len(kept) != 1 || len(kept[0].Predicate.Claims) != 1 || kept[0].Predicate.Claims[0].ID != "other" {
-		t.Errorf("kept %+v", kept)
+	// The same signer confirming again, later and also as news, undoes its
+	// dispute. What counts is then the index's own word, and no more: a
+	// higher level in the news is not taken.
+	stated := in.Index[0].Claims[0].Evidence
+	again := att(curator, "first-hand", "2027-01-12", [3]string{claimExact, "confirmed", "proven"})
+	in.News = []doc.Attestation{disputed, again}
+	if got := codes(Evaluate(in)); got != "" {
+		t.Errorf("a dispute and a later confirmation as news: %s", got)
 	}
-	if len(both.Predicate.Claims) != 2 {
-		t.Error("the statement given was changed")
+	tested := att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "tested"})
+	in = input("trusted-only", tested)
+	in.News = []doc.Attestation{disputed, again}
+	if got := codes(Evaluate(in)); got != "FAIL claim-weakened" {
+		t.Errorf("news must not raise a level (stated %s): %s", stated, got)
+	}
+	// An earlier confirmation in the news does not undo a later dispute.
+	in = input("trusted-only", proven)
+	in.News = []doc.Attestation{disputed, att(curator, "first-hand", "2027-01-08", [3]string{claimExact, "confirmed", "proven"})}
+	if got := codes(Evaluate(in)); got != "FAIL claim-disputed" {
+		t.Errorf("a confirmation and a later dispute as news: %s", got)
+	}
+	marked := TakesAway([]doc.Attestation{proven})
+	if len(marked) != 1 || !marked[0].News || proven.News {
+		t.Errorf("marked %+v, and the statement given says news: %v", marked, proven.News)
 	}
 }

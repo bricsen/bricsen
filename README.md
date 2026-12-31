@@ -545,14 +545,16 @@ A lockfile names the exact index its blocks were chosen from, and that index
 never changes. So `verify` also looks at the newest index of the same
 registry and reads from it only what takes something away: a block
 withdrawn or restored, a claim disputed or withdrawn. A confirmation found
-there adds nothing, and the choice is still replayed from the pinned index
-alone. The build of an unchanged project can therefore start to fail on the
+there gives no level. It only undoes what the same signer took away in the
+news before it, which leaves the pinned index's own word standing. The
+choice is still replayed from the pinned index alone. The build of an unchanged project can therefore start to fail on the
 day a block it uses is withdrawn, which is the point.
 
 `-news` names another place to look, a registry index or a folder of signed
 bundles, and `-news off` turns it off. When the registry cannot be reached,
-`verify` goes on and warns `news-not-checked`. An index read from a folder
-has no registry to ask, so give `-news` there.
+`verify` goes on and warns `news-not-checked`. Reading attestations from
+another place with `-attestations` does not turn the look for news off. An
+index read from a folder has no registry to ask, so give `-news` there.
 
 A copy of `bricsen` from before this format does not know the `block` field.
 It sets such a statement aside as off schema, and so does not see the

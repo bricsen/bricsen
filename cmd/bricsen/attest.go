@@ -92,10 +92,16 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 	for _, id := range withdraw {
 		r.Claims = append(r.Claims, attest.Claim{ID: id, Verdict: "withdrawn"})
 	}
+	// An empty reason, as from an unset variable, must not turn the
+	// command into another one, so what counts is that the flag was given.
+	withdrawing := false
+	fs.Visit(func(f *flag.Flag) { withdrawing = withdrawing || f.Name == "withdraw-block" })
 	switch {
-	case *withdrawBlock != "" && *restoreBlock:
+	case withdrawing && *restoreBlock:
 		return fail("-withdraw-block and -restore-block say opposite things; give one")
-	case *withdrawBlock != "":
+	case withdrawing && strings.TrimSpace(*withdrawBlock) == "":
+		return fail("-withdraw-block needs the reason, in words")
+	case withdrawing:
 		r.Withdrawal = &attest.Block{Verdict: "withdrawn", Reason: *withdrawBlock, See: *see}
 	case *restoreBlock:
 		r.Withdrawal = &attest.Block{Verdict: "restored", See: *see}

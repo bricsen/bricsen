@@ -503,12 +503,13 @@ func TestAWithdrawalSurvivesSigningAndVerifying(t *testing.T) {
 		t.Errorf("the gate reads %+v", w)
 	}
 
+	valid := *r.Withdrawal
 	for name, change := range map[string]func(*Block){
 		"a withdrawal with no reason": func(b *Block) { b.Reason = "" },
 		"a verdict of its own":        func(b *Block) { b.Verdict = "paused" },
 		"a see that is not a URL":     func(b *Block) { b.See = "ask me" },
 	} {
-		bad := *r.Withdrawal
+		bad := valid
 		change(&bad)
 		r.Withdrawal = &bad
 		if _, err := Statement(r); err == nil {
