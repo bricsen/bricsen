@@ -479,11 +479,12 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 
 // originNote says in one line whether anything signed shows where a block's
 // files came from. It is told apart from the claims: it changes no level.
+// verify is what acts on it.
 func originNote(o gate.Origin) string {
 	if o.Shown {
 		return "origin: built by " + o.Builder + " (build provenance " + o.Statement + ")"
 	}
-	return "origin not shown: " + o.Why + ". This changes no level."
+	return "origin not shown: " + o.Why + ". This changes no level, and verify reports it: it fails under trusted-only."
 }
 
 // stated is the level a manifest states for one of its claims.

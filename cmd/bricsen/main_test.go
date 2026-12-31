@@ -36,7 +36,9 @@ func verifyExamples(t *testing.T, extra ...string) (int, string, string) {
 // the digests in examples/bricsen.lock: run "bricsen digest" on the changed file.
 func TestExamplesHoldWithTheirAttestation(t *testing.T) {
 	code, out, errs := verifyExamples(t, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
-	if code != 0 || !strings.Contains(out, "0 failure(s), 0 warning(s)") {
+	// The one warning: the example manifest was written by hand, so no
+	// build signed it, and the example policy only warns of that.
+	if code != 0 || !strings.Contains(out, "0 failure(s), 1 warning(s)") || !strings.Contains(out, "WARN [origin-not-shown]") {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
 	}
 	if !strings.Contains(errs, "Nothing proves who wrote them") {

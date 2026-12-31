@@ -44,6 +44,7 @@ func input(trust string, atts ...doc.Attestation) *Input {
 	m.Block.Capabilities = []string{"serialization.json.parse"}
 	m.Artifacts = []doc.Artifact{artifact}
 	m.Digest = digestM
+	m.Source.Repo = sourceRepo
 	m.Claims = append(m.Claims, doc.Claim{ID: claimExact, Evidence: "proven"})
 	m.Limitations = append(m.Limitations, doc.Limitation{ID: "depth-limit"})
 
@@ -61,7 +62,42 @@ func input(trust string, atts ...doc.Attestation) *Input {
 		Lock:         &doc.Lock{PolicyDigest: digestP, Blocks: []doc.LockedBlock{b}},
 		Index:        []doc.IndexedManifest{m},
 		Attestations: atts,
+		Provenance:   []doc.Provenance{releaseProvenance()},
 		Today:        today,
+	}
+}
+
+const sourceRepo = "https://github.com/example/json"
+
+// releaseProvenance is the publisher's build saying it made the manifest.
+// The artifact is a git commit, which needs no covering.
+func releaseProvenance() doc.Provenance {
+	p := doc.Provenance{Files: []string{digestM}, Source: "sha256:provenance"}
+	p.Builder.Identity = sourceRepo + "/.github/workflows/release.yml@refs/heads/main"
+	p.Builder.Issuer = "https://token.actions.githubusercontent.com"
+	return p
+}
+
+// A block whose files nothing ties to its publisher fails where only what
+// can be trusted is taken, and warns elsewhere.
+func TestABlockWithNoShownOrigin(t *testing.T) {
+	for trust, want := range map[string]Severity{"trusted-only": Fail, "trusted-preferred": Warn, "open": Warn} {
+		in := input(trust, att(curator, "first-hand", "2027-01-01", [3]string{claimExact, "confirmed", "proven"}))
+		if got := Evaluate(in); len(got) != 0 {
+			t.Fatalf("%s, origin shown: %v", trust, got)
+		}
+		elsewhere := releaseProvenance()
+		elsewhere.Builder.Identity = "https://github.com/someone-else/json/.github/workflows/release.yml@refs/heads/main"
+		for name, ps := range map[string][]doc.Provenance{"none": nil, "a build of another repository": {elsewhere}} {
+			in.Provenance = ps
+			got := Evaluate(in)
+			if len(got) != 1 || got[0].Code != "origin-not-shown" || got[0].Severity != want {
+				t.Errorf("%s, %s: %v, want one %s origin-not-shown", trust, name, got, want)
+			}
+			if Failed(got) != (want == Fail) {
+				t.Errorf("%s, %s: Failed() = %v", trust, name, Failed(got))
+			}
+		}
 	}
 }
 
