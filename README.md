@@ -52,6 +52,7 @@ conditions and what it still rests on.
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
+| `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
 
 Planned, not here yet: fetching from a registry, and a
 GitHub Action that runs `bricsen verify`.
@@ -232,6 +233,31 @@ Only the statement's subjects and its certificate are read, never its
 predicate. The build is taken to belong to a repository when the certificate
 names that repository as the source, or when GitHub Actions issued the
 certificate and the workflow sits in the repository.
+
+## Re-running proofs
+
+A publisher's "proven" is its own word until someone else runs the proof.
+`scripts/rerun.py` does that for one block: it downloads the release archive
+the manifest pins, checks its digest, unpacks it, and runs each proven
+claim's `reproduce` steps there. It writes down which claims it reproduced.
+
+```
+scripts/rerun.py index/pruvo-json/0.1.1/block.yaml --work /tmp/rerun --out result.json
+```
+
+Those steps are commands the publisher wrote, so run them only where they can
+do no harm. The workflow `.github/workflows/attest.yml` runs them in a job
+that holds no secrets, can only read this repository and has no signing
+identity. Two other jobs, which run nothing from a manifest or an archive,
+write the attestation with `bricsen attest`. They go on for a block only when
+GitHub records that the block's own re-run job succeeded, because a job that
+runs one publisher's commands cannot change how another job ended, and they
+read the result as data that must agree with the index. One writes the
+attestation unsigned on every run. The other signs it
+with Sigstore, and runs only when someone starts the workflow by hand on
+`main` and asks for a signature, because a signature's log entry is public
+and permanent. The signed bundle is kept with the run. Nothing is written
+back to the repository.
 
 ## Attesting
 

@@ -1,0 +1,4 @@
+# What scripts/rerun_statement.py needs, pinned by hash because the job that
+# signs installs it: the wheel for CPython 3.13 on x86-64 Linux.
+PyYAML==6.0.3 \
+    --hash=sha256:0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6
