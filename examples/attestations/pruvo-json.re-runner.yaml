@@ -10,7 +10,7 @@ subject:
   repo: https://github.com/thepolytheist/pruvo
   commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
 predicate:
-  manifest_digest: sha256:106796077c54f01c0d265c7c09d277173ab6c81ec1b9311b2a4afb1638061635
+  manifest_digest: sha256:aebf735fcbafe1bf06f813698936cf52d84069b39540312dd61e662fa9b2a2d6
   role: re-runner
   basis: first-hand
   claims:

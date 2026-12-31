@@ -365,7 +365,13 @@
                   }
                 },
                 "reproduce": {
-                  "type": "string"
+                  "description": "Commands that re-run the proof. Run them in order in one shell, from the top of the source. Each must exit with 0.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 },
                 "checked_by": {
                   "description": "Scripts or tests that check the claim beside the proof tool.",
