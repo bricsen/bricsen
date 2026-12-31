@@ -27,7 +27,7 @@ func predicate() map[string]any {
 		"manifest_digest": zeros,
 		"role":            "re-runner",
 		"basis":           "first-hand",
-		"claims":          []any{map[string]any{"id": "json.parse.exact", "verdict": "confirmed", "level": "proven"}},
+		"claims":          []any{map[string]any{"id": "json-parse-exact", "verdict": "confirmed", "level": "proven"}},
 		"issued":          "2027-01-12",
 	}
 }
@@ -71,7 +71,7 @@ func TestASignedStatementBecomesAnAttestation(t *testing.T) {
 	}
 	p := a.Predicate
 	if p.ManifestDigest != zeros || p.Role != "re-runner" || p.Basis != "first-hand" || p.Issued != "2027-01-12" ||
-		len(p.Claims) != 1 || p.Claims[0].ID != "json.parse.exact" || p.Claims[0].Level != "proven" {
+		len(p.Claims) != 1 || p.Claims[0].ID != "json-parse-exact" || p.Claims[0].Level != "proven" {
 		t.Errorf("predicate = %+v", p)
 	}
 }
@@ -159,7 +159,7 @@ func TestTheGateTrustsOnlyTheProvenIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		in := &gate.Input{Policy: policy, Attestations: []doc.Attestation{*a}, Today: "2027-01-15"}
-		return gate.EffectiveLevel(in, &m, artifact, "json.parse.exact", "proven").Any
+		return gate.EffectiveLevel(in, &m, artifact, "json-parse-exact", "proven").Any
 	}
 	if got := level(identity); got != "proven" {
 		t.Errorf("the trusted workflow: %s", got)
