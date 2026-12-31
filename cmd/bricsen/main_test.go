@@ -150,6 +150,76 @@ func TestAMissingTrustedRootIsAUsageError(t *testing.T) {
 	}
 }
 
+func attestExample(extra ...string) (int, string, string) {
+	args := append([]string{"attest", "-index", filepath.Join(repoRoot, "index"),
+		"-block", "pruvo-json@0.0.0+git.b240538", "-role", "re-runner",
+		"-confirm", "json-parse-exact=proven", "-dispute", "json-termination",
+		"-evidence", "ci-run=https://github.com/bricsen/bricsen/actions/runs/0",
+		"-issued", "2027-01-12"}, extra...)
+	var out, errs bytes.Buffer
+	code := run(args, &out, &errs)
+	return code, out.String(), errs.String()
+}
+
+// Without -sign, attest prints the statement and says plainly that it is unsigned.
+func TestAttestPrintsAnUnsignedStatement(t *testing.T) {
+	code, out, errs := attestExample()
+	if code != 0 || !strings.Contains(out, `"gitCommit": "b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f"`) ||
+		!strings.Contains(out, `"verdict": "disputed"`) {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+	if !strings.Contains(errs, "not signed") {
+		t.Errorf("the unsigned note is missing:\n%s", errs)
+	}
+
+	path := filepath.Join(t.TempDir(), "statement.json")
+	if code, out, _ := attestExample("-out", path); code != 0 || out != "" {
+		t.Errorf("-out: exit %d, printed %q", code, out)
+	}
+	if raw, err := os.ReadFile(path); err != nil || !strings.Contains(string(raw), "in-toto.io/Statement/v1") {
+		t.Errorf("-out wrote %q, %v", raw, err)
+	}
+}
+
+// Signing is never a side effect: it takes -sign, a file to write, and an
+// identity. With none at hand it stops before it contacts anything.
+func TestAttestSignsOnlyWhenAskedAndAble(t *testing.T) {
+	for _, name := range []string{"SIGSTORE_ID_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	if code, _, errs := attestExample("-sign"); code != 2 || !strings.Contains(errs, "-out") {
+		t.Errorf("-sign with no -out: exit %d\n%s", code, errs)
+	}
+	path := filepath.Join(t.TempDir(), "a.sigstore.json")
+	code, _, errs := attestExample("-sign", "-out", path)
+	if code != 2 || !strings.Contains(errs, "no identity to sign with") {
+		t.Errorf("-sign with no identity: exit %d\n%s", code, errs)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("a file was written although nothing was signed")
+	}
+}
+
+func TestAttestBadInputIsAUsageError(t *testing.T) {
+	index := filepath.Join(repoRoot, "index")
+	block := "pruvo-json@0.0.0+git.b240538"
+	cases := map[string][]string{
+		"no role":             {"attest", "-index", index, "-block", block, "-confirm", "json-parse-exact=proven"},
+		"no version":          {"attest", "-index", index, "-block", "pruvo-json", "-role", "auditor", "-dispute", "json-termination"},
+		"an unknown block":    {"attest", "-index", index, "-block", "nothing@1", "-role", "auditor", "-dispute", "json-termination"},
+		"an unknown claim":    {"attest", "-index", index, "-block", block, "-role", "auditor", "-dispute", "json.is-fast"},
+		"confirm, no level":   {"attest", "-index", index, "-block", block, "-role", "auditor", "-confirm", "json-parse-exact"},
+		"nothing to say":      {"attest", "-index", index, "-block", block, "-role", "auditor"},
+		"an unknown artifact": {"attest", "-index", index, "-block", block, "-role", "auditor", "-dispute", "json-termination", "-artifact", "sha256:00"},
+	}
+	for name, args := range cases {
+		var out, errs bytes.Buffer
+		if code := run(args, &out, &errs); code != 2 || out.Len() != 0 {
+			t.Errorf("%s: exit %d, want 2\n%s%s", name, code, out.String(), errs.String())
+		}
+	}
+}
+
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
@@ -194,5 +264,41 @@ func TestAMissingIndexIsAUsageError(t *testing.T) {
 		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(t.TempDir(), "nowhere")}
 	if code := run(args, &out, &errs); code != 2 || out.Len() != 0 {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
+	}
+}
+
+// Signing makes a public log entry that cannot be taken back, so a place for
+// the bundle is secured before anything is signed.
+func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
+	for _, name := range []string{"ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("SIGSTORE_ID_TOKEN", "a-token")
+	dir := t.TempDir()
+	for name, path := range map[string]string{"a folder that is not there": filepath.Join(dir, "missing", "a.sigstore.json"), "a folder": dir} {
+		code, _, errs := attestExample("-sign", "-out", path)
+		if code != 2 || !strings.Contains(errs, "nothing was signed") {
+			t.Errorf("%s: exit %d\n%s", name, code, errs)
+		}
+	}
+
+	path := filepath.Join(dir, "a.sigstore.json")
+	keep, err := reserve(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := keep.save([]byte("bundle\n"))
+	got, _ := os.ReadFile(path)
+	if err != nil || at != path || string(got) != "bundle\n" {
+		t.Errorf("saved at %q, %v, holding %q", at, err, got)
+	}
+	// A reservation that is given up leaves nothing behind.
+	keep, err = reserve(filepath.Join(dir, "b.sigstore.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep.discard()
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("%d files are left, and one was saved", len(left))
 	}
 }
