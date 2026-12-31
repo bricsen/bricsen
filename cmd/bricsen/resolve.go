@@ -140,15 +140,16 @@ func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
 		if err != nil {
 			return nil, fmt.Errorf("could not load the Sigstore trusted root: %w", err)
 		}
-		good, bad, err := signed.LoadDir(from.signed, trusted)
+		got, err := signed.LoadDir(from.signed, trusted)
 		if err != nil {
 			return nil, err
 		}
-		for _, r := range bad {
+		for _, r := range got.Rejected {
 			fmt.Fprintf(notes, "ignored %s: %v\n", r.Path, r.Err)
 		}
-		files.addSigned(good, bad)
-		in.Attestations = append(in.Attestations, good...)
+		files.addSigned(got)
+		in.Provenance = got.Provenance
+		in.Attestations = append(in.Attestations, got.Attestations...)
 	}
 	w.snapshot = snapshotOf(in.Index, files)
 	return w, nil
@@ -168,6 +169,7 @@ type choice struct {
 	result resolve.Result
 	used   *resolve.Candidate
 	entry  map[string]any
+	origin gate.Origin
 	err    string
 }
 
@@ -227,6 +229,8 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		}
 	}
 	used := out.used
+	out.origin = gate.OriginOf(used.Block, used.Artifact, in.Provenance)
+	fmt.Fprintln(notes, originNote(out.origin))
 	rely := func(claim string) map[string]any { return resolve.Relied(in, used, claim) }
 	if msg := takeOn(&used.Block.Manifest, entry, acc.acknowledge, acc.ensure, acc.through, rely, notes); msg != "" {
 		out.err = msg
@@ -471,6 +475,16 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 		}
 	}
 	return ""
+}
+
+// originNote says in one line whether anything signed shows where a block's
+// files came from. It is told apart from the claims: it changes no level.
+// verify is what acts on it.
+func originNote(o gate.Origin) string {
+	if o.Shown {
+		return "origin: built by " + o.Builder + " (build provenance " + o.Statement + ")"
+	}
+	return "origin not shown: " + o.Why + ". This changes no level, and verify reports it: it fails under trusted-only."
 }
 
 // stated is the level a manifest states for one of its claims.

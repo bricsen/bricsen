@@ -25,16 +25,14 @@ type Options struct {
 	RequireSCT bool
 }
 
-// Attestation checks the bundle's signature against the trusted root and
-// returns its statement as an attestation.
-//
-// It does not decide whether the signer is one the project trusts. It reports
-// the identity that the certificate proves, and the gate compares that with
-// the policy.
-//
-// The statement must have Bricsen's predicate type and exactly one subject,
-// whose digest is a sha256 digest or a git commit.
-func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts Options) (*doc.Attestation, error) {
+// ProvenanceTypes are the in-toto predicate types of SLSA build provenance.
+// Only the statement's subjects and its certificate are read, and they are
+// the same in both.
+var ProvenanceTypes = []string{"https://slsa.dev/provenance/v1", "https://slsa.dev/provenance/v0.2"}
+
+// check verifies the bundle's signature against the trusted root and returns
+// what it proves: a certificate and an in-toto statement.
+func check(entity verify.SignedEntity, trusted root.TrustedMaterial, opts Options) (*verify.VerificationResult, error) {
 	// The signature must be in a transparency log, and the log's time says when
 	// it was made, so a certificate that has since expired still counts.
 	config := []verify.VerifierOption{verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1)}
@@ -46,8 +44,8 @@ func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts 
 		return nil, err
 	}
 	// Neither "unsafe" skips the signature check. The statement names its own
-	// subject, which is read below, and any identity is accepted here because
-	// the gate does the matching against the policy.
+	// subject, which the caller reads, and any identity is accepted here
+	// because the gate does the matching.
 	result, err := verifier.Verify(entity, verify.NewPolicy(verify.WithoutArtifactUnsafe(), verify.WithoutIdentitiesUnsafe()))
 	if err != nil {
 		return nil, fmt.Errorf("the signature does not verify: %w", err)
@@ -64,6 +62,100 @@ func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts 
 	if st.Type != "https://in-toto.io/Statement/v1" && st.Type != "https://in-toto.io/Statement/v0.1" {
 		return nil, fmt.Errorf("the statement type is %q, not an in-toto Statement v1 or v0.1", st.Type)
 	}
+	if result.Signature.Certificate.SubjectAlternativeName == "" {
+		return nil, fmt.Errorf("the certificate names no identity")
+	}
+	return result, nil
+}
+
+func isProvenance(predicateType string) bool {
+	for _, t := range ProvenanceTypes {
+		if predicateType == t {
+			return true
+		}
+	}
+	return false
+}
+
+// Provenance checks the bundle's signature against the trusted root and
+// returns its statement as build provenance.
+//
+// One statement may cover several files, as a release's does: the archive
+// and the manifest that describes it. Every subject must carry a sha256
+// digest. The predicate is not read. What counts is who signed, which the
+// certificate proves, and which files the signature covers.
+//
+// It does not decide whether the builder is the block's publisher. The gate
+// compares it with the manifest.
+func Provenance(entity verify.SignedEntity, trusted root.TrustedMaterial, opts Options) (*doc.Provenance, error) {
+	result, err := check(entity, trusted, opts)
+	if err != nil {
+		return nil, err
+	}
+	return provenance(result)
+}
+
+func provenance(result *verify.VerificationResult) (*doc.Provenance, error) {
+	st := result.Statement
+	if !isProvenance(st.PredicateType) {
+		return nil, fmt.Errorf("the predicate type is %q, not build provenance", st.PredicateType)
+	}
+	if len(st.Subject) == 0 {
+		return nil, fmt.Errorf("the statement covers no files")
+	}
+	var p doc.Provenance
+	cert := result.Signature.Certificate
+	p.Builder.Identity, p.Builder.Issuer = cert.SubjectAlternativeName, cert.Issuer
+	p.Repo, p.Commit = source(cert.Issuer, cert.SourceRepositoryURI, cert.SourceRepositoryDigest,
+		cert.GithubWorkflowRepository, cert.GithubWorkflowSHA)
+	for _, subject := range st.Subject {
+		sum := subject.Digest["sha256"]
+		if !lowerHex(sum, 64) {
+			return nil, fmt.Errorf("the subject %q has no sha256 digest of 64 lower-case hex digits", subject.Name)
+		}
+		p.Files = append(p.Files, "sha256:"+sum)
+	}
+	return &p, nil
+}
+
+// githubActions is the issuer of certificates for GitHub Actions jobs.
+const githubActions = "https://token.actions.githubusercontent.com"
+
+// source is the repository and commit a certificate says the build ran from.
+// An older GitHub Actions certificate says so only in fields of its own:
+// the repository as OWNER/NAME and the commit. They are read when the newer
+// fields are absent, so that the commit is still there to be compared.
+func source(issuer, repo, commit, githubRepo, githubCommit string) (string, string) {
+	if issuer == githubActions {
+		if repo == "" && githubRepo != "" {
+			repo = "https://github.com/" + githubRepo
+		}
+		if commit == "" {
+			commit = githubCommit
+		}
+	}
+	return repo, commit
+}
+
+// Attestation checks the bundle's signature against the trusted root and
+// returns its statement as an attestation.
+//
+// It does not decide whether the signer is one the project trusts. It reports
+// the identity that the certificate proves, and the gate compares that with
+// the policy.
+//
+// The statement must have Bricsen's predicate type and exactly one subject,
+// whose digest is a sha256 digest or a git commit.
+func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts Options) (*doc.Attestation, error) {
+	result, err := check(entity, trusted, opts)
+	if err != nil {
+		return nil, err
+	}
+	return attestation(result)
+}
+
+func attestation(result *verify.VerificationResult) (*doc.Attestation, error) {
+	st := result.Statement
 	if st.PredicateType != PredicateType {
 		return nil, fmt.Errorf("the predicate type is %q, not %q", st.PredicateType, PredicateType)
 	}
@@ -74,9 +166,6 @@ func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts 
 	var a doc.Attestation
 	a.Signer.Identity = result.Signature.Certificate.SubjectAlternativeName
 	a.Signer.Issuer = result.Signature.Certificate.Issuer
-	if a.Signer.Identity == "" {
-		return nil, fmt.Errorf("the certificate names no identity")
-	}
 
 	// One subject may name the artifact by a commit, by a digest, or by
 	// both. Both are kept, since which one counts depends on the artifact
@@ -142,42 +231,64 @@ type Rejected struct {
 	Digest string
 }
 
-// LoadDir reads every *.sigstore.json bundle in dir. A bundle that fails any
-// check is left out and reported, since one bad file must not hide the rest,
-// and must never count.
+// Loaded is what a folder of bundles held.
+type Loaded struct {
+	Attestations []doc.Attestation
+	Provenance   []doc.Provenance
+	Rejected     []Rejected
+}
+
+// LoadDir reads every *.sigstore.json bundle in dir. A bundle is an
+// attestation of claims or build provenance, by its predicate type. One that
+// fails any check is left out and reported, since one bad file must not hide
+// the rest, and must never count.
 //
 // Each file is read once. The bytes that are checked are the bytes whose
 // digest names the file, in a lockfile and in an index snapshot, so a file
 // replaced while this runs cannot be counted under another file's name.
-func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rejected, error) {
+func LoadDir(dir string, trusted root.TrustedMaterial) (Loaded, error) {
+	var out Loaded
 	paths, broken, err := doc.FilesAndBroken(dir, ".sigstore.json")
 	if err != nil {
-		return nil, nil, err
+		return out, err
 	}
-	var good []doc.Attestation
-	var bad []Rejected
 	for _, b := range broken {
-		bad = append(bad, Rejected{Path: b.Path, Err: b.Err})
+		out.Rejected = append(out.Rejected, Rejected{Path: b.Path, Err: b.Err})
 	}
 	for _, path := range paths {
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			bad = append(bad, Rejected{Path: path, Err: err})
+			out.Rejected = append(out.Rejected, Rejected{Path: path, Err: err})
 			continue
 		}
 		digest := doc.Digest(raw)
 		b := new(bundle.Bundle)
 		if err := b.UnmarshalJSON(raw); err != nil {
-			bad = append(bad, Rejected{path, err, digest})
+			out.Rejected = append(out.Rejected, Rejected{path, err, digest})
 			continue
 		}
-		a, err := Attestation(b, trusted, Options{RequireSCT: true})
+		result, err := check(b, trusted, Options{RequireSCT: true})
 		if err != nil {
-			bad = append(bad, Rejected{path, err, digest})
+			out.Rejected = append(out.Rejected, Rejected{path, err, digest})
+			continue
+		}
+		if isProvenance(result.Statement.PredicateType) {
+			p, err := provenance(result)
+			if err != nil {
+				out.Rejected = append(out.Rejected, Rejected{path, err, digest})
+				continue
+			}
+			p.Source = digest
+			out.Provenance = append(out.Provenance, *p)
+			continue
+		}
+		a, err := attestation(result)
+		if err != nil {
+			out.Rejected = append(out.Rejected, Rejected{path, err, digest})
 			continue
 		}
 		a.Source = digest
-		good = append(good, *a)
+		out.Attestations = append(out.Attestations, *a)
 	}
-	return good, bad, nil
+	return out, nil
 }

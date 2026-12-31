@@ -36,6 +36,7 @@ type Input struct {
 	Lock         *doc.Lock
 	Index        []doc.IndexedManifest
 	Attestations []doc.Attestation
+	Provenance   []doc.Provenance
 	Today        string // YYYY-MM-DD
 }
 
@@ -270,6 +271,14 @@ func Evaluate(in *Input) []Finding {
 			add(Fail, "manifest-changed", name,
 				"the manifest is not the one that was pinned (pinned %s, found %s)", b.ManifestDigest, m.Digest)
 			continue
+		}
+
+		// Where the files came from is asked apart from what they do. A
+		// project that takes only what it can trust does not take files
+		// that nothing ties to their publisher.
+		if o := OriginOf(m, b.Artifact, in.Provenance); !o.Shown {
+			add(severity(trust, Fail, Warn, Warn), "origin-not-shown", name,
+				"nothing signed shows that these files came from the publisher's repository: %s", o.Why)
 		}
 
 		stated := map[string]string{}

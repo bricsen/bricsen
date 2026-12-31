@@ -1,0 +1,231 @@
+# Written by scripts/block.py from Pruvo's claims file. The exact Verus statements are in x-pruvo-claims.
+schema: "bricsen/manifest/v0"
+block:
+  name: "pruvo-toml"
+  version: "0.1.1"
+  maturity: "pre-release"
+  kind: "library"
+  summary: "TOML 1.1.0 parser proven equal to a formal specification"
+  solves: "Reading TOML configuration files without crashes, hangs, or disagreement about what a file means."
+  capabilities:
+    - "serialization.toml.parse"
+  used_for:
+    - "config"
+  languages:
+    - "rust"
+  interfaces:
+    - type: "rust-crate"
+      name: "pruvo-toml"
+  deployment:
+    targets:
+      - "container"
+      - "microvm"
+    requires: []
+source:
+  repo: "https://github.com/thepolytheist/pruvo"
+  commit: "f785bfb00e7a0486186613f2573c791399fef0a9"
+  path: "formats/toml/parser"
+artifacts:
+  - type: "archive"
+    url: "https://github.com/thepolytheist/pruvo/releases/download/toml-v0.1.1/pruvo-toml-0.1.1.tar.gz"
+    digest: "sha256:895cba64a954c87c59ed7f03399fbba63edc4160b2e833294952c850c4149e34"
+  - type: "git"
+    repo: "https://github.com/thepolytheist/pruvo"
+    commit: "f785bfb00e7a0486186613f2573c791399fef0a9"
+claims:
+  - id: "toml-memory-safety"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "safety"
+    statement: "The crate's code has no unsafe block, and no access out of bounds."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/toml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      checked_by:
+        - "scripts/check-parser.sh"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "toml-no-panics"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "safety"
+    statement: "The crate's code never panics: no failed index, no arithmetic overflow and no unwrap."
+    evidence: "proven"
+    proof:
+      same_as: "toml-memory-safety"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "toml-termination"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "safety"
+    statement: "Every function of the crate ends on every input."
+    evidence: "proven"
+    proof:
+      same_as: "toml-memory-safety"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "toml-parse-exact"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same value, the same rule for a rejection, or the same limit. So it accepts what the spec accepts and nothing else."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/toml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      statements:
+        - "formats/toml/parser/src/theorems.rs"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer checked the definitions of the spec against the standard, and confirmed it on 2026-12-30, after the pull request that added them (#283) had merged."
+    refs:
+      - "TOML 1.1.0"
+  - id: "toml-parse-bounded-work"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "resource"
+    statement: "For an input of n bytes it takes at most 600 * (n + 1) * (lg n + 1) steps, whatever the outcome. Allocating k elements counts k steps, so memory is bounded too."
+    evidence: "proven"
+    proof:
+      same_as: "toml-parse-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+  - id: "toml-spec-one-document"
+    subjects: []
+    kind: "functional"
+    statement: "No text writes two different documents, so the spec's answer does not depend on a choice."
+    evidence: "proven"
+    proof:
+      same_as: "toml-parse-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer checked the definitions of the spec against the standard, and confirmed it on 2026-12-30, after the pull request that added them (#283) had merged."
+    refs:
+      - "TOML 1.1.0"
+  - id: "toml-conformance-suite"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "compatibility"
+    statement: "toml-test's list for TOML 1.1.0: its 218 valid files give the expected values, and its 502 invalid ones are rejected."
+    evidence: "tested"
+    trusted:
+      - "test-harness"
+    refs:
+      - "TOML 1.1.0"
+      - "formats/toml/parser/tests/suite.rs"
+  - id: "toml-differential-fuzzing"
+    subjects:
+      - "pruvo_toml::parse::parse"
+    kind: "compatibility"
+    statement: "6,779,426 texts against tomli, toml-rs, toml++ and BurntSushi/toml on 2026-12-27, with no unexplained difference."
+    evidence: "fuzzed"
+    trusted:
+      - "test-harness"
+    refs:
+      - "TOML 1.1.0"
+      - "formats/toml/fuzz/README.md"
+limitations:
+  - id: "deep-values-overflow-on-drop"
+    kind: "hazard"
+    text: "Freeing a parsed value recurses as deep as it nests, and Rust ends the process if the stack overflows. A nesting of 1,000,000 overflowed an 8 MiB stack, and one of 10,000 did not."
+    caller_must: "Pass a small max_depth, such as 128."
+  - id: "toml-1-0"
+    kind: "scope"
+    text: "TOML 1.0.0 is not covered. Some texts that 1.1.0 accepts are not TOML 1.0.0."
+  - id: "byte-order-mark-rejected"
+    kind: "behavior"
+    text: "A leading byte order mark is rejected."
+  - id: "second-60-accepted"
+    kind: "behavior"
+    text: "Second 60 is accepted in any date or time, since telling a leap second takes a table."
+  - id: "line-ends-kept"
+    kind: "behavior"
+    text: "Line ends in a multi-line string stay as they are written, LF or CRLF."
+  - id: "text-is-code-points"
+    kind: "behavior"
+    text: "Text and numbers are vectors of Unicode code points (Vec<u32>), and numbers keep their text. Nothing converts them to machine types."
+    caller_must: "Convert numbers and strings, and handle values that do not fit."
+  - id: "no-other-interfaces"
+    kind: "missing"
+    text: "There is no C interface, command line, serde support, streaming or writer for TOML."
+  - id: "steps-are-not-time"
+    kind: "unproven"
+    text: "The bounds on work count steps. Their constants are loose and say nothing about seconds."
+  - id: "no-side-channel-claims"
+    kind: "unproven"
+    text: "Nothing is claimed about timing or other side channels."
+pins_ref: "PINS.md"
+x-pruvo-claims: "https://github.com/thepolytheist/pruvo/releases/download/toml-v0.1.1/pruvo-toml-0.1.1.claims.json"

@@ -172,19 +172,23 @@ func verify(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "bricsen verify: could not load the Sigstore trusted root:", err)
 			return 2
 		}
-		good, bad, err := signed.LoadDir(*signedDir, trusted)
+		got, err := signed.LoadDir(*signedDir, trusted)
 		if err != nil {
 			fmt.Fprintln(stderr, "bricsen verify:", err)
 			return 2
 		}
 		// A bundle that fails its checks never counts. It is reported, and the
 		// gate then judges the claims without it.
-		for _, r := range bad {
+		for _, r := range got.Rejected {
 			fmt.Fprintf(stderr, "ignored %s: %v\n", r.Path, r.Err)
 		}
-		files.addSigned(good, bad)
-		in.Attestations = append(in.Attestations, good...)
-		fmt.Fprintf(stderr, "%d signed attestation(s) verified, %d ignored\n", len(good), len(bad))
+		files.addSigned(got)
+		in.Provenance = got.Provenance
+		in.Attestations = append(in.Attestations, got.Attestations...)
+		fmt.Fprintf(stderr, "%d signed attestation(s) verified, %d ignored\n", len(got.Attestations), len(got.Rejected))
+		if n := len(got.Provenance); n > 0 {
+			fmt.Fprintf(stderr, "%d build provenance statement(s) verified. They back no claim.\n", n)
+		}
 	}
 	switch {
 	case *unsignedDir != "":
@@ -241,13 +245,17 @@ func (o *offered) addUnsigned(as []doc.Attestation) {
 	}
 }
 
-// addSigned counts the rejected bundles too. One with nothing behind it,
-// such as a link to nothing, has no bytes to count and is left out.
-func (o *offered) addSigned(good []doc.Attestation, bad []signed.Rejected) {
-	for i := range good {
-		o.signed = append(o.signed, good[i].Source)
+// addSigned counts every bundle offered: attestations, build provenance and
+// the rejected. One with nothing behind it, such as a link to nothing, has
+// no bytes to count and is left out.
+func (o *offered) addSigned(got signed.Loaded) {
+	for i := range got.Attestations {
+		o.signed = append(o.signed, got.Attestations[i].Source)
 	}
-	for _, r := range bad {
+	for i := range got.Provenance {
+		o.signed = append(o.signed, got.Provenance[i].Source)
+	}
+	for _, r := range got.Rejected {
 		if r.Digest != "" {
 			o.signed = append(o.signed, r.Digest)
 		}

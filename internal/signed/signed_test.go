@@ -2,6 +2,7 @@ package signed
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,15 +205,16 @@ func TestLoadDirReportsWhatItRejects(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ignored.yaml"), []byte("x: 1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	good, bad, err := LoadDir(dir, sigstore)
-	if err != nil || len(good) != 0 || len(bad) != 1 || filepath.Base(bad[0].Path) != "broken.sigstore.json" {
+	got, err := LoadDir(dir, sigstore)
+	good, bad := got.Attestations, got.Rejected
+	if err != nil || len(got.Provenance) != 0 || len(good) != 0 || len(bad) != 1 || filepath.Base(bad[0].Path) != "broken.sigstore.json" {
 		t.Errorf("good=%d bad=%v err=%v", len(good), bad, err)
 	}
 }
 
 func TestLoadDirRefusesAMissingFolder(t *testing.T) {
 	sigstore, _ := ca.NewVirtualSigstore()
-	if _, _, err := LoadDir(filepath.Join(t.TempDir(), "nowhere"), sigstore); err == nil {
+	if _, err := LoadDir(filepath.Join(t.TempDir(), "nowhere"), sigstore); err == nil {
 		t.Error("a missing folder was read as an empty one")
 	}
 }
@@ -269,7 +271,8 @@ func TestLoadDirGoesOnPastALinkToNothing(t *testing.T) {
 	if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling.sigstore.json")); err != nil {
 		t.Skip("links are not available here:", err)
 	}
-	_, bad, err := LoadDir(dir, sigstore)
+	got, err := LoadDir(dir, sigstore)
+	bad := got.Rejected
 	if err != nil || len(bad) != 2 {
 		t.Errorf("bad=%v err=%v", bad, err)
 	}
@@ -303,7 +306,8 @@ func TestLoadDirNamesARejectedBundleByItsBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	linked := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "dangling.sigstore.json")) == nil
-	_, bad, err := LoadDir(dir, sigstore)
+	got, err := LoadDir(dir, sigstore)
+	bad := got.Rejected
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,5 +325,87 @@ func TestLoadDirNamesARejectedBundleByItsBytes(t *testing.T) {
 	}
 	if want := map[bool]int{true: 2, false: 1}[linked]; len(bad) != want {
 		t.Errorf("%d rejected, want %d", len(bad), want)
+	}
+}
+
+func files(sums ...string) []any {
+	var out []any
+	for i, sum := range sums {
+		out = append(out, map[string]any{"name": fmt.Sprintf("file-%d", i), "digest": map[string]any{"sha256": sum}})
+	}
+	return out
+}
+
+// A release signs one statement for all its files: the archive, and the
+// manifest that describes it.
+func TestBuildProvenanceMayCoverSeveralFiles(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	a, b, c := strings.Repeat("a1", 32), strings.Repeat("b2", 32), strings.Repeat("c3", 32)
+	builder := repo + "/.github/workflows/release.yml@refs/heads/main"
+	for _, kind := range ProvenanceTypes {
+		entity, err := sigstore.Attest(builder, issuer, statement(t, kind, files(a, b, c), map[string]any{"anything": "is not read"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := Provenance(entity, sigstore, Options{})
+		if err != nil {
+			t.Fatal(kind, err)
+		}
+		if p.Builder.Identity != builder || p.Builder.Issuer != issuer {
+			t.Errorf("builder = %+v", p.Builder)
+		}
+		if got := strings.Join(p.Files, " "); got != "sha256:"+a+" sha256:"+b+" sha256:"+c {
+			t.Errorf("files = %s", got)
+		}
+		// It is not an attestation of claims, and is never read as one.
+		if _, err := Attestation(entity, sigstore, Options{}); err == nil {
+			t.Error("build provenance was read as an attestation of claims")
+		}
+	}
+}
+
+func TestBuildProvenanceThatIsRefused(t *testing.T) {
+	sigstore, _ := ca.NewVirtualSigstore()
+	other, _ := ca.NewVirtualSigstore()
+	good := strings.Repeat("a1", 32)
+	kind := ProvenanceTypes[0]
+	for name, tc := range map[string]struct {
+		kind     string
+		subjects []any
+		root     *ca.VirtualSigstore
+	}{
+		"no files":              {kind, []any{}, sigstore},
+		"a file with no sha256": {kind, append(files(good), gitSubject()...), sigstore},
+		"an upper-case digest":  {kind, files(strings.ToUpper(good)), sigstore},
+		"a claim attestation":   {PredicateType, files(good), sigstore},
+		"another root of trust": {kind, files(good), other},
+		"some other predicate":  {"https://example.com/sbom/v1", files(good), sigstore},
+	} {
+		entity, err := sigstore.Attest(identity, issuer, statement(t, tc.kind, tc.subjects, map[string]any{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, err := Provenance(entity, tc.root, Options{}); err == nil {
+			t.Errorf("%s: accepted as %+v", name, p)
+		}
+	}
+}
+
+// An older GitHub Actions certificate names its source only in fields of its
+// own. The commit must still be read, or nothing would compare it.
+func TestTheSourceIsReadFromOlderCertificateFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in        [5]string
+		repo, sha string
+	}{
+		"the newer fields":              {[5]string{githubActions, repo, commit, "", ""}, repo, commit},
+		"only the older fields":         {[5]string{githubActions, "", "", "thepolytheist/pruvo", commit}, repo, commit},
+		"the newer fields come first":   {[5]string{githubActions, repo, commit, "someone/else", "0000"}, repo, commit},
+		"another issuer's are not read": {[5]string{"https://accounts.example.com", "", "", "thepolytheist/pruvo", commit}, "", ""},
+		"neither":                       {[5]string{githubActions, "", "", "", ""}, "", ""},
+	} {
+		if r, c := source(tc.in[0], tc.in[1], tc.in[2], tc.in[3], tc.in[4]); r != tc.repo || c != tc.sha {
+			t.Errorf("%s: %q %q", name, r, c)
+		}
 	}
 }

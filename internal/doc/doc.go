@@ -89,6 +89,10 @@ type Manifest struct {
 			Targets []string `json:"targets"`
 		} `json:"deployment"`
 	} `json:"block"`
+	Source struct {
+		Repo   string `json:"repo"`
+		Commit string `json:"commit"`
+	} `json:"source"`
 	Artifacts   []Artifact   `json:"artifacts"`
 	Claims      []Claim      `json:"claims"`
 	Limitations []Limitation `json:"limitations"`
@@ -251,6 +255,25 @@ type Lock struct {
 		Version    string `json:"version"`
 		Reason     string `json:"reason"`
 	} `json:"unvetted"`
+}
+
+// Provenance is a signed statement by a build that it made some files. It
+// says where files came from and nothing about what they do, so it backs no
+// claim.
+type Provenance struct {
+	// Builder is the identity the signing certificate proves: for a build
+	// service, the workflow that ran.
+	Builder struct {
+		Identity string
+		Issuer   string
+	}
+	// Repo and Commit are the source the certificate says the build ran
+	// from. They are empty when the certificate does not say.
+	Repo, Commit string
+	// Files are the digests of everything the one statement covers.
+	Files []string
+	// Source is the digest of the file the statement was read from.
+	Source string
 }
 
 // Attestation is an attestation as the gate uses it: who signed, about which

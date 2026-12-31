@@ -46,13 +46,14 @@ conditions and what it still rests on.
 | Path | Contents |
 |---|---|
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
-| `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/` |
+| `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. Each is the file its publisher released, unchanged |
+| `provenance/` | The signed build provenance of each release in the index, as its publisher released it |
 | `examples/` | An example project: its policy, its lockfile, and an unsigned attestation |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 
-Planned, not here yet: fetching from a registry, the MCP server, and a
+Planned, not here yet: fetching from a registry, and a
 GitHub Action that runs `bricsen verify`.
 
 ## The gate
@@ -63,9 +64,14 @@ go on, 1 when it may not, and 2 when it could not run.
 ```bash
 go build -o bricsen ./cmd/bricsen
 cd examples
-../bricsen verify -index ../index
-../bricsen verify -index ../index -unsigned-attestations attestations
+../bricsen verify -index ../index -today 2027-01-15
+../bricsen verify -index ../index -today 2027-01-15 -attestations ../provenance -unsigned-attestations attestations
 ```
+
+`-today` is given because the example attestation is dated in January 2027.
+The first warns that nothing backs the example's claims and that its origin is
+not shown. The second reads the release's signed build provenance and the
+example attestation, and passes without a word about either.
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
 statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
@@ -90,6 +96,7 @@ What a finding does depends on the project's trust level:
 | The pinned manifest or artifact changed, the block is not in the index, or the policy changed after the lockfile was written | Fails | Fails | Fails |
 | A claim the project relies on is weaker than when it was pinned, or a trusted attestor disputes it | Fails | Warns | Warns |
 | The block has a known hazard the lockfile does not acknowledge, or a claim relied on has a condition left to the caller that the lockfile does not say the project ensures | Fails | Warns | Warns |
+| Nothing signed shows that the block's files came from its publisher's repository ([where a block's files came from](#where-a-blocks-files-came-from)) | Fails | Warns | Warns |
 | A condition is met by going through another claim's subject, and that claim is weaker than the claim it protects | Warns | Warns | Warns |
 | A block is below the policy's minimum evidence | Fails | Warns | Passes |
 | A dependency is not a block | Fails | Warns | Passes |
@@ -189,6 +196,43 @@ it. The server reads the policy and the index afresh on every call.
 The server writes nothing unless it is started with `-lock FILE`, and then only when a `resolve`
 call asks with `write_lock`.
 
+## Where a block's files came from
+
+An attestation says something about what a block does. Build provenance says
+something else: that a build made certain files. A publisher's release
+workflow signs it through Sigstore, usually as one statement for every file
+of the release.
+
+Put a release's provenance bundle in the folder given as `-attestations`,
+beside the signed attestations. Those of the blocks in this index are in
+`provenance/`. Bricsen checks its signature the same way
+and then asks one question. Does one statement tie this block to its
+publisher? It does when the statement:
+
+- is signed by a build of the repository the manifest names as its source,
+- comes from the commit the manifest names, where the certificate names one,
+- covers `block.yaml` itself, byte for byte, and
+- covers the artifact, when the artifact is pinned by a digest.
+
+The manifest and the artifact must be covered by the same statement. That is
+what shows that this manifest describes that artifact. So a publisher signs
+its `block.yaml` together with its archive, and the index holds that file
+unchanged.
+
+`resolve` and the MCP server's `describe` and `resolve` say whether the
+origin is shown, and what is missing when it is not. This is told apart
+from the claims on purpose. It backs no claim, raises no level, and does not
+change which block is chosen.
+
+`verify` acts on it. A block whose origin is not shown fails under
+`trusted-only` and warns under the other two levels. Give `verify` the
+provenance bundles with `-attestations`, as for signed attestations.
+
+Only the statement's subjects and its certificate are read, never its
+predicate. The build is taken to belong to a repository when the certificate
+names that repository as the source, or when GitHub Actions issued the
+certificate and the workflow sits in the repository.
+
 ## Attesting
 
 `bricsen attest` writes what an attestor found about a block's claims. It takes the artifact and
@@ -196,7 +240,8 @@ the manifest digest from the index, so neither is typed by hand, and it refuses 
 does not make:
 
 ```
-bricsen attest -index index -block pruvo-json@0.0.0+git.b240538 -role re-runner \
+bricsen attest -index index -block pruvo-json@0.1.1 -role re-runner \
+  -artifact sha256:af5d6c5a14544cd9e8f03a53e11960506c1a1e265f966fc9a11a996cf0fe7a0a \
   -confirm json-parse-exact=proven -dispute json-termination \
   -evidence ci-run=https://github.com/OWNER/REPO/actions/runs/ID -expires 2028-01-12
 ```

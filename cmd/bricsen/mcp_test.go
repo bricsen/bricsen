@@ -61,16 +61,16 @@ func mcpSession(t *testing.T, s *served) func(tool string, args any, out any) st
 
 func servedExample(index string) *served {
 	return &served{today: "2027-01-15", from: sources{
-		policy:   filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		policy:   filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
 		index:    index,
-		unsigned: filepath.Join(repoRoot, "examples", "attestations"),
+		unsigned: filepath.Join(fixtures, "examples", "attestations"),
 	}}
 }
 
 // An agent and a person must get the same block: the tool's lockfile entry
 // is the one the command line prints for the same request.
 func TestTheMCPServerResolvesAsTheCommandLineDoes(t *testing.T) {
-	call := mcpSession(t, servedExample(filepath.Join(repoRoot, "index")))
+	call := mcpSession(t, servedExample(filepath.Join(fixtures, "index")))
 	var got resolveOut
 	args := resolveArgs{Capabilities: []string{"serialization.json.parse"}, Languages: []string{"rust"},
 		Acknowledge: []string{"deep-values-overflow-on-drop"}}
@@ -140,7 +140,7 @@ func TestTheMCPServerResolvesAsTheCommandLineDoes(t *testing.T) {
 // What an agent reads is what it acts on, so hazards and caller conditions
 // arrive whole, with the way through and how strong that way is.
 func TestTheMCPServerSaysWhatTheCallerMustDoInFull(t *testing.T) {
-	manifest, err := os.ReadFile(filepath.Join(repoRoot, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	manifest, err := os.ReadFile(filepath.Join(fixtures, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,5 +331,50 @@ func TestTheMCPServerKeepsEveryEntryWhenCallsOverlap(t *testing.T) {
 	wg.Wait()
 	if got := len(strings.Fields(lockedNames(t, s.lock))); got != n {
 		t.Errorf("%d of %d entries survived", got, n)
+	}
+}
+
+// Where a block's files came from is told beside the choice, apart from the
+// claims: the same choice and the same levels, with or without it.
+func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
+	s := servedExample(filepath.Join(fixtures, "index"))
+	var notes strings.Builder
+	w, err := s.world(&notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := doc.Request{Capabilities: []string{"serialization.json.parse"}}
+	without := choose(w, req, accepting{}, &notes)
+	if without.err != "" || without.origin.Shown || !strings.Contains(notes.String(), "origin not shown: no build provenance covers this manifest") {
+		t.Fatalf("without provenance: %+v %s\n%s", without.origin, without.err, notes.String())
+	}
+
+	m := without.used.Block
+	var p doc.Provenance
+	p.Builder.Identity = m.Source.Repo + "/.github/workflows/release.yml@refs/heads/main"
+	p.Builder.Issuer = "https://token.actions.githubusercontent.com"
+	p.Files, p.Source = []string{"sha256:archive", m.Digest}, "sha256:statement"
+	w.in.Provenance = []doc.Provenance{p}
+	notes.Reset()
+	with := choose(w, req, accepting{}, &notes)
+	if !with.origin.Shown || !strings.Contains(notes.String(), "origin: built by "+p.Builder.Identity+" (build provenance sha256:statement)") {
+		t.Fatalf("with provenance: %+v\n%s", with.origin, notes.String())
+	}
+	if !reflect.DeepEqual(with.entry, without.entry) {
+		t.Errorf("the origin changed the lockfile entry:\n%v\n%v", with.entry, without.entry)
+	}
+
+	// And through the server, for describe and resolve.
+	call := mcpSession(t, s)
+	var d describeOut
+	if msg := call("describe", describeArgs{Name: m.Block.Name}, &d); msg != "" {
+		t.Fatal(msg)
+	}
+	var r resolveOut
+	if msg := call("resolve", resolveArgs{Capabilities: req.Capabilities}, &r); msg != "" {
+		t.Fatal(msg)
+	}
+	if d.Origin.Shown || d.Origin.Why == "" || r.Origin == nil || r.Origin.Shown || r.Origin.Why != d.Origin.Why {
+		t.Errorf("describe says %+v and resolve says %+v", d.Origin, r.Origin)
 	}
 }
