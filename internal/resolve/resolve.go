@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/bricsen/bricsen/internal/doc"
@@ -59,8 +58,9 @@ type Candidate struct {
 	Stated string
 	// Extra counts the capabilities the block has beyond the request.
 	Extra int
-	// Levels holds each claim's effective level.
-	Levels map[string]string
+	// Levels holds each claim's effective level, and FirstHandLevels the
+	// level it has from first-hand work alone.
+	Levels, FirstHandLevels map[string]string
 }
 
 // Ref is the candidate as NAME@VERSION.
@@ -144,7 +144,7 @@ func Select(in *gate.Input, req doc.Request) Result {
 			continue
 		}
 		c := Candidate{Block: m, Preferred: -1, Trusted: "asserted", FirstHand: "asserted", Stated: "asserted",
-			Extra: len(b.Capabilities) - len(req.Capabilities), Levels: map[string]string{}}
+			Extra: len(b.Capabilities) - len(req.Capabilities), Levels: map[string]string{}, FirstHandLevels: map[string]string{}}
 		if p, ok := prefer[b.Name]; ok {
 			c.Preferred = p
 		}
@@ -171,6 +171,7 @@ func Select(in *gate.Input, req doc.Request) Result {
 		for _, claim := range m.Claims {
 			l := gate.EffectiveLevel(in, m, c.Artifact, claim.ID, claim.Evidence)
 			c.Levels[claim.ID] = l.Any
+			c.FirstHandLevels[claim.ID] = l.FirstHand
 			if l.Disputed != "" && disputed == "" {
 				disputed = fmt.Sprintf("attestor %q disputes its claim %q", l.Disputed, claim.ID)
 			}
@@ -256,29 +257,84 @@ func Select(in *gate.Input, req doc.Request) Result {
 	return res
 }
 
-// semver splits MAJOR.MINOR.PATCH[-PRE][+BUILD]. ok is false for anything else.
-func semver(v string) (core [3]uint64, pre []string, ok bool) {
-	v, _, _ = strings.Cut(v, "+")
+// number reports whether s is a number as Semantic Versioning writes one:
+// digits only, with no leading zero.
+func number(s string) bool {
+	if s == "" || (len(s) > 1 && s[0] == '0') {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// identifiers splits the dotted text after a "-" or a "+". Each part must be
+// made of letters, digits and hyphens, and a part of digits alone must be a
+// number when numbers is set, as pre-release parts must.
+func identifiers(text string, numbers bool) ([]string, bool) {
+	parts := strings.Split(text, ".")
+	for _, p := range parts {
+		if p == "" {
+			return nil, false
+		}
+		digits := true
+		for i := 0; i < len(p); i++ {
+			c := p[i]
+			switch {
+			case c >= '0' && c <= '9':
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '-':
+				digits = false
+			default:
+				return nil, false
+			}
+		}
+		if numbers && digits && !number(p) {
+			return nil, false
+		}
+	}
+	return parts, true
+}
+
+// compareNumbers compares two numbers of any size. Neither has a leading
+// zero, so the longer is the greater.
+func compareNumbers(a, b string) int {
+	if len(a) != len(b) {
+		if len(a) > len(b) {
+			return 1
+		}
+		return -1
+	}
+	return strings.Compare(a, b)
+}
+
+// semver splits MAJOR.MINOR.PATCH[-PRE][+BUILD] as Semantic Versioning 2.0.0
+// defines it. ok is false for anything else. The numbers stay as text, so
+// that no size is too large to compare.
+func semver(v string) (core [3]string, pre []string, ok bool) {
+	v, build, hasBuild := strings.Cut(v, "+")
+	if hasBuild {
+		if _, ok := identifiers(build, false); !ok {
+			return core, nil, false
+		}
+	}
 	main, preText, hasPre := strings.Cut(v, "-")
 	parts := strings.Split(main, ".")
 	if len(parts) != 3 {
 		return core, nil, false
 	}
 	for i, p := range parts {
-		if p == "" || (len(p) > 1 && p[0] == '0') {
+		if !number(p) {
 			return core, nil, false
 		}
-		n, err := strconv.ParseUint(p, 10, 64)
-		if err != nil {
-			return core, nil, false
-		}
-		core[i] = n
+		core[i] = p
 	}
 	if hasPre {
-		if preText == "" {
+		if pre, ok = identifiers(preText, true); !ok {
 			return core, nil, false
 		}
-		pre = strings.Split(preText, ".")
 	}
 	return core, pre, true
 }
@@ -296,8 +352,8 @@ func NewerVersion(a, b string) bool {
 	}
 	if aok {
 		for i := range ac {
-			if ac[i] != bc[i] {
-				return ac[i] > bc[i]
+			if c := compareNumbers(ac[i], bc[i]); c != 0 {
+				return c > 0
 			}
 		}
 		if c := comparePre(ap, bp); c != 0 {
@@ -323,17 +379,13 @@ func comparePre(a, b []string) int {
 		if a[i] == b[i] {
 			continue
 		}
-		an, aerr := strconv.ParseUint(a[i], 10, 64)
-		bn, berr := strconv.ParseUint(b[i], 10, 64)
+		an, bn := number(a[i]), number(b[i])
 		switch {
-		case aerr == nil && berr == nil:
-			if an > bn {
-				return 1
-			}
+		case an && bn:
+			return compareNumbers(a[i], b[i])
+		case an:
 			return -1
-		case aerr == nil:
-			return -1
-		case berr == nil:
+		case bn:
 			return 1
 		case a[i] > b[i]:
 			return 1
@@ -360,14 +412,19 @@ func trustedSigner(p *doc.Policy, a *doc.Attestation) bool {
 }
 
 // Entry builds the lockfile entry for a candidate. It relies on the claims
-// that earned the block its place: those at its best trusted level, or, when
-// no trusted attestor backs any, those at the publisher's best stated level.
+// that earned the block its place: those at its best trusted level and those
+// at its best first-hand level, which can be different claims, or, when no
+// trusted attestor backs any, those at the publisher's best stated level.
+// Relying on both is what lets verify find again every level the policy was
+// checked against.
 func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[string]any {
 	m := c.Block
 	var relied []any
 	for _, claim := range m.Claims {
 		level := c.Levels[claim.ID]
-		if c.Trusted != "asserted" && level != c.Trusted {
+		best := level == c.Trusted ||
+			(c.FirstHand != "asserted" && c.FirstHandLevels[claim.ID] == c.FirstHand)
+		if c.Trusted != "asserted" && !best {
 			continue
 		}
 		if c.Trusted == "asserted" && claim.Evidence != c.Stated {
@@ -433,7 +490,14 @@ func Replay(in *gate.Input, snapshot string) ([]gate.Finding, int) {
 			rule = c.Ref()
 		}
 		locked := b.Name + "@" + b.Version
+		choosable := false
+		for i := range again.Ranked {
+			choosable = choosable || again.Ranked[i].Ref() == locked
+		}
 		switch {
+		case sel.Override != nil && !choosable:
+			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name,
+				Message: "the override takes a block that cannot be chosen for this request"})
 		case sel.Override != nil && sel.Override.InsteadOf != rule:
 			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name,
 				Message: fmt.Sprintf("the override says the rule chose %s, and it chose %s", sel.Override.InsteadOf, rule)})
