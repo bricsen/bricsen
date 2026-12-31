@@ -239,6 +239,7 @@ type Request struct {
 type Selection struct {
 	Request  Request `json:"request"`
 	Index    string  `json:"index"`
+	Source   string  `json:"source,omitempty"`
 	Date     string  `json:"date"`
 	Override *struct {
 		InsteadOf string `json:"instead_of"`

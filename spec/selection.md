@@ -47,6 +47,11 @@ once, and the bytes that were checked are the bytes the digest is of.
 Each digest is of the file's bytes. The lines are sorted as bytes, repeats are dropped, and each
 line ends with a newline. When revocations get a format, their files join as `revocation` lines.
 
+When the manifests and the attestations all came from one index in a registry, the lockfile
+also records where to fetch it again, as `selection.source`: the registry reference pinned by
+its digest. The snapshot stays what identifies the index. The source only says where to find it,
+and the same files read from a folder give the same snapshot.
+
 Attestations are part of the snapshot because they change the order. Two people with the same
 manifests and different attestations do not have the same index.
 

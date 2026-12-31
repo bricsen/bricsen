@@ -16,14 +16,15 @@ inputs:
     default: bricsen.lock
   index:
     description: >-
-      A folder holding the block index, relative to working-directory.
-      Default: the index that comes with the version of this action in use.
+      A folder holding the block index, relative to working-directory, or
+      oci://REGISTRY/NAME for an index in a registry. Default: the index that
+      comes with the version of this action in use.
     default: ""
   attestations:
     description: >-
       A folder of signed files (Sigstore bundles), relative to
-      working-directory. Default: the signed files that come with the version
-      of this action in use.
+      working-directory. Default: the signed files that come with the index,
+      whether that is the one in this action or one from a registry.
     default: ""
   trusted-root:
     description: >-
@@ -85,7 +86,13 @@ runs:
         set -uo pipefail
         args=(-policy "$IN_POLICY" -lock "$IN_LOCK")
         args+=(-index "${IN_INDEX:-$ACTION_PATH/index}")
-        args+=(-attestations "${IN_ATTESTATIONS:-$ACTION_PATH/signed}")
+        # An index from a registry brings its own signed files. With any
+        # other index, the signed files here are read unless others are named.
+        if [ -n "$IN_ATTESTATIONS" ]; then
+          args+=(-attestations "$IN_ATTESTATIONS")
+        elif [[ "$IN_INDEX" != oci://* ]]; then
+          args+=(-attestations "$ACTION_PATH/signed")
+        fi
         if [ -n "$IN_TRUSTED_ROOT" ]; then args+=(-trusted-root "$IN_TRUSTED_ROOT"); fi
         if [ -n "$IN_TODAY" ]; then args+=(-today "$IN_TODAY"); fi
 

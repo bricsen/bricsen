@@ -26,6 +26,7 @@ Usage:
   bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen mcp [flags]        serve search, describe and resolve to an agent, as an MCP server on stdin and stdout
+  bricsen index push [flags] publish the index to a registry
   bricsen digest FILE...     print the sha256 digest the formats use for a file
 
 Run a command with -h for its flags.
@@ -96,6 +97,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return resolveCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
+	case "index":
+		return indexCmd(args[1:], stdout, stderr)
 	case "mcp":
 		return mcpCmd(args[1:], os.Stdin, keepOpen{stdout}, stderr)
 	case "digest":
@@ -125,7 +128,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	policyPath := fs.String("policy", "bricsen.policy.yaml", "the project's policy")
 	lockPath := fs.String("lock", "bricsen.lock", "the project's lockfile")
-	indexDir := fs.String("index", "", "a local copy of the block index (required)")
+	indexDir := fs.String("index", "", indexUsage+" (default: the registry index the lockfile's blocks were chosen from)")
 	signedDir := fs.String("attestations", "",
 		"read signed attestations (*.sigstore.json bundles) from this folder and check their signatures")
 	rootPath := fs.String("trusted-root", "",
@@ -136,10 +139,6 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
-	if *indexDir == "" {
-		fmt.Fprintln(stderr, "bricsen verify: -index is required; this version reads the index from a local folder")
-		return 2
-	}
 	in := gate.Input{Today: *today}
 	if in.Today == "" {
 		in.Today = time.Now().UTC().Format("2006-01-02")
@@ -149,10 +148,25 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	}
 	var err error
 	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(*policyPath); err == nil {
-		if in.Lock, err = doc.LoadLock(*lockPath); err == nil {
-			if in.Index, err = doc.LoadIndex(*indexDir); err == nil && *unsignedDir != "" {
-				in.Attestations, err = doc.LoadAttestations(*unsignedDir)
-			}
+		in.Lock, err = doc.LoadLock(*lockPath)
+	}
+	if err == nil && *indexDir == "" {
+		// The lockfile says which index its blocks were chosen from. Reading
+		// that one checks the choices against exactly what they were made from.
+		if *indexDir, err = lockedIndex(in.Lock); err == nil && *indexDir == "" {
+			err = errors.New("-index is required, since the lockfile names no registry index: " +
+				"give a folder, or oci://REGISTRY/NAME for an index in a registry")
+		}
+	}
+	if err == nil {
+		var at located
+		if at, err = locate(*indexDir, *signedDir, *unsignedDir, stderr); err == nil {
+			*indexDir, *signedDir = at.index, at.signed
+		}
+	}
+	if err == nil {
+		if in.Index, err = doc.LoadIndex(*indexDir); err == nil && *unsignedDir != "" {
+			in.Attestations, err = doc.LoadAttestations(*unsignedDir)
 		}
 	}
 	if err != nil {
