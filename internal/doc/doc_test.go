@@ -235,3 +235,25 @@ func TestAnArchiveArtifactNeedsItsURLAndDigest(t *testing.T) {
 		}
 	}
 }
+
+// met_by has to lead somewhere a caller can go: another claim of the same
+// manifest, about a named subject.
+func TestMetByMustNameAnotherClaimWithASubject(t *testing.T) {
+	build := func(metBy string) *Manifest {
+		var m Manifest
+		m.Claims = []Claim{
+			{ID: "exact", Subjects: []string{"parse"}, Conditions: []Condition{{ID: "size", Enforced: "caller", MetBy: []string{metBy}}}},
+			{ID: "checked", Subjects: []string{"parse_checked"}},
+			{ID: "about-the-spec"},
+		}
+		return &m
+	}
+	if msg := build("checked").checkMetBy(); msg != "" {
+		t.Errorf("a claim with a subject was refused: %s", msg)
+	}
+	for _, bad := range []string{"missing", "exact", "about-the-spec"} {
+		if build(bad).checkMetBy() == "" {
+			t.Errorf("met_by %q was accepted", bad)
+		}
+	}
+}

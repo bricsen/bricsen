@@ -537,14 +537,14 @@ func TestAConditionWordedTwoWaysIsAcceptedClaimByClaim(t *testing.T) {
 		return map[string]any{"relied_on": relied}
 	}
 	var errs strings.Builder
-	if msg := takeOn(&m, entry(), nil, []string{"input"}, &errs); !strings.Contains(msg, "CLAIM=CONDITION") {
+	if msg := takeOn(&m, entry(), nil, []string{"input"}, nil, nil, &errs); !strings.Contains(msg, "CLAIM=CONDITION") {
 		t.Errorf("the id alone was taken for both wordings: %q", msg)
 	}
-	if msg := takeOn(&m, entry(), nil, []string{"=input"}, &errs); msg == "" {
+	if msg := takeOn(&m, entry(), nil, []string{"=input"}, nil, nil, &errs); msg == "" {
 		t.Error("an empty claim was taken to mean every claim")
 	}
 	e := entry()
-	if msg := takeOn(&m, e, nil, []string{"one=input", "same"}, &errs); msg != "" {
+	if msg := takeOn(&m, e, nil, []string{"one=input", "same"}, nil, nil, &errs); msg != "" {
 		t.Fatal(msg)
 	}
 	var got []string
@@ -571,5 +571,79 @@ func TestTheSnapshotCountsWhatWasLoaded(t *testing.T) {
 	want := resolve.Snapshot(nil, []string{"sha256:s", "sha256:bad"}, []string{"sha256:u"})
 	if got := snapshotOf(nil, files); got != want {
 		t.Errorf("snapshot = %s, want %s", got, want)
+	}
+}
+
+// A condition left to the caller can be met by going through what another
+// claim is about, when the manifest names that claim for it. The entry then
+// relies on that claim too, and says when it is the weaker of the two.
+func TestAConditionCanBeMetThroughAnotherClaim(t *testing.T) {
+	var m doc.Manifest
+	limits := []doc.Condition{{ID: "input-size", Text: "The input is under 1 MiB.", Enforced: "caller", MetBy: []string{"checked"}}}
+	m.Claims = []doc.Claim{
+		{ID: "exact", Subjects: []string{"parse"}, Evidence: "proven", Conditions: limits},
+		{ID: "bounded", Subjects: []string{"parse"}, Evidence: "proven", Conditions: limits},
+		{ID: "checked", Subjects: []string{"parse_checked"}, Evidence: "tested"},
+		{ID: "unrelated", Subjects: []string{"format"}, Evidence: "tested"},
+	}
+	entry := func() map[string]any {
+		return map[string]any{"relied_on": []any{
+			map[string]any{"claim": "exact", "effective_level": "proven", "attestations": []any{}},
+			map[string]any{"claim": "bounded", "effective_level": "proven", "attestations": []any{}},
+		}}
+	}
+	rely := func(claim string) map[string]any {
+		return map[string]any{"claim": claim, "effective_level": "tested", "attestations": []any{}}
+	}
+	var errs strings.Builder
+	if msg := takeOn(&m, entry(), nil, nil, []string{"nowhere"}, rely, &errs); !strings.Contains(msg, "no claim by that id") {
+		t.Errorf("a claim the block does not make: %q", msg)
+	}
+	if msg := takeOn(&m, entry(), nil, nil, []string{"unrelated"}, rely, &errs); !strings.Contains(msg, "does not name that claim") {
+		t.Errorf("a claim that meets nothing: %q", msg)
+	}
+
+	errs.Reset()
+	if msg := takeOn(&m, entry(), nil, nil, nil, rely, &errs); msg != "" {
+		t.Fatal(msg)
+	}
+	if !strings.Contains(errs.String(), "NOT accepted") || !strings.Contains(errs.String(), "go through parse_checked and pass -through checked") {
+		t.Errorf("the way through is not offered:\n%s", errs.String())
+	}
+
+	errs.Reset()
+	e := entry()
+	if msg := takeOn(&m, e, nil, nil, []string{"checked"}, rely, &errs); msg != "" {
+		t.Fatal(msg)
+	}
+	var got []string
+	for _, r := range e["relied_on"].([]any) {
+		r := r.(map[string]any)
+		got = append(got, fmt.Sprint(r["claim"], " ", r["effective_level"], " ", r["met_by"]))
+	}
+	want := []string{
+		"exact proven [map[claim:checked condition:input-size]]",
+		"bounded proven [map[claim:checked condition:input-size]]",
+		"checked tested <nil>",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for _, say := range []string{"met through parse_checked", "which claim checked backs as tested", "weaker than what it protects"} {
+		if !strings.Contains(errs.String(), say) {
+			t.Errorf("resolve does not say %q:\n%s", say, errs.String())
+		}
+	}
+	if strings.Contains(errs.String(), "NOT accepted") {
+		t.Errorf("a condition met through a claim is shown as open:\n%s", errs.String())
+	}
+	// What the entry records has to be an entry verify accepts.
+	lock := map[string]any{"schema": "bricsen/lock/v0", "policy_digest": "sha256:" + strings.Repeat("0", 64), "blocks": []any{map[string]any{
+		"name": "x", "version": "1.0.0", "manifest_digest": "sha256:" + strings.Repeat("0", 64),
+		"artifact":  map[string]any{"type": "git", "repo": "https://example.test/x", "commit": strings.Repeat("a", 40)},
+		"relied_on": e["relied_on"],
+	}}}
+	if err := doc.Validate(doc.LockSchema, lock); err != nil {
+		t.Errorf("the entry is off schema: %v", err)
 	}
 }

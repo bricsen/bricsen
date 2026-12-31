@@ -97,16 +97,40 @@ type Manifest struct {
 // Claim is the part of a manifest's claim the gate reads.
 type Claim struct {
 	ID         string      `json:"id"`
+	Subjects   []string    `json:"subjects,omitempty"`
 	Evidence   string      `json:"evidence"`
 	Conditions []Condition `json:"conditions,omitempty"`
 }
 
 // Condition is something a claim needs in order to hold. Enforced says who
-// sees to it: "always", "run-time" or "caller".
+// sees to it: "always", "run-time" or "caller". MetBy names other claims of
+// the manifest whose subjects see to a condition left to the caller, so that
+// a project going through one of those subjects need not ensure it itself.
 type Condition struct {
-	ID       string `json:"id"`
-	Text     string `json:"text"`
-	Enforced string `json:"enforced"`
+	ID       string   `json:"id"`
+	Text     string   `json:"text"`
+	Enforced string   `json:"enforced"`
+	MetBy    []string `json:"met_by,omitempty"`
+}
+
+// checkMetBy returns what is wrong with the claims a manifest's conditions
+// name in met_by, or "". Each must be another claim, about something a
+// caller can go through.
+func (m *Manifest) checkMetBy() string {
+	subjects := map[string]int{}
+	for _, c := range m.Claims {
+		subjects[c.ID] = len(c.Subjects)
+	}
+	for _, c := range m.Claims {
+		for _, cond := range c.Conditions {
+			for _, other := range cond.MetBy {
+				if n, ok := subjects[other]; !ok || other == c.ID || n == 0 {
+					return fmt.Sprintf("claim %q: condition %q: met_by must name another claim that has a subject, and %q is not one", c.ID, cond.ID, other)
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // Limitation is something the block does not do, or does in a way that can
@@ -150,6 +174,14 @@ type Relied struct {
 	EffectiveLevel string   `json:"effective_level"`
 	Attestations   []string `json:"attestations"`
 	CallerEnsures  []string `json:"caller_ensures,omitempty"`
+	MetBy          []Met    `json:"met_by,omitempty"`
+}
+
+// Met records that a project meets one of a claim's conditions by going
+// through the subjects of another claim, which it relies on for that.
+type Met struct {
+	Condition string `json:"condition"`
+	Claim     string `json:"claim"`
 }
 
 // LockedBlock is one pinned block in a lockfile.
@@ -539,6 +571,9 @@ func LoadIndex(dir string) ([]IndexedManifest, error) {
 		raw, err := load(path, ManifestSchema, whole, &m)
 		if err != nil {
 			return nil, err
+		}
+		if msg := m.checkMetBy(); msg != "" {
+			return nil, fmt.Errorf("%s: %s", path, msg)
 		}
 		folder := filepath.Dir(path)
 		if filepath.Base(folder) != m.Block.Version || filepath.Base(filepath.Dir(folder)) != m.Block.Name {

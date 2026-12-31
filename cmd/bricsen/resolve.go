@@ -41,6 +41,8 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	var acknowledge, ensure list
 	fs.Var(&acknowledge, "acknowledge", "a known hazard of the chosen block that the project accepts, by its id (repeatable)")
 	fs.Var(&ensure, "ensure", "a condition the project's own code meets, as CLAIM=CONDITION (repeatable)")
+	var through list
+	fs.Var(&through, "through", "a claim of the chosen block whose subject the project calls, so that the conditions it sees to are met by it (repeatable)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -149,7 +151,8 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "warning: %s is the best there is, and it does not meet the policy: %s\n", rule, chosen.Why)
 		}
 	}
-	if msg := takeOn(&used.Block.Manifest, entry, acknowledge, ensure, stderr); msg != "" {
+	rely := func(claim string) map[string]any { return resolve.Relied(&in, used, claim) }
+	if msg := takeOn(&used.Block.Manifest, entry, acknowledge, ensure, through, rely, stderr); msg != "" {
 		return fail(msg)
 	}
 	// Through JSON first, so that the entry carries the formats' own field
@@ -214,13 +217,63 @@ func checkRequest(req doc.Request) string {
 // entry, and records in the entry the duties the flags say it accepts. A
 // duty that is not accepted stays out of the entry, so that verify reports
 // it. It returns what is wrong with the flags, or "".
-func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string, stderr io.Writer) string {
+//
+// A condition is accepted in one of two ways. With -ensure, the project says
+// its own code meets it. With -through, the project says it goes through the
+// subject of another claim, which the manifest names as seeing to the
+// condition. The entry then relies on that claim as well, so its level and
+// attestations are recorded and checked like any other: rely builds that
+// record.
+func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through []string,
+	rely func(claim string) map[string]any, stderr io.Writer) string {
 	relied := entry["relied_on"].([]any)
 	var claims []string
+	on := map[string]bool{}
 	for _, r := range relied {
-		claims = append(claims, r.(map[string]any)["claim"].(string))
+		id := r.(map[string]any)["claim"].(string)
+		claims = append(claims, id)
+		on[id] = true
 	}
+	made := map[string]bool{}
+	for _, c := range m.Claims {
+		made[c.ID] = true
+	}
+	via := map[string]bool{}
+	for _, id := range through {
+		if !made[id] {
+			return fmt.Sprintf("-through %q: the chosen block makes no claim by that id", id)
+		}
+		if !via[id] && !on[id] {
+			claims = append(claims, id)
+		}
+		via[id] = true
+	}
+	// The claims gone through are relied on too, so their own conditions
+	// and what they in turn can be met by are among the duties.
 	duties := gate.Duties(m, claims)
+	for _, id := range through {
+		useful := false
+		for _, d := range duties {
+			for _, other := range d.MetBy {
+				useful = useful || other == id
+			}
+		}
+		if !useful {
+			return fmt.Sprintf("-through %q: the manifest does not name that claim as meeting a condition of a claim the entry relies on", id)
+		}
+	}
+	for _, id := range through {
+		if !on[id] {
+			relied = append(relied, rely(id))
+			on[id] = true
+		}
+	}
+	entry["relied_on"] = relied
+	level := map[string]string{}
+	for _, r := range relied {
+		r := r.(map[string]any)
+		level[r["claim"].(string)], _ = r["effective_level"].(string)
+	}
 
 	// A flag is used when it accepts something. One that accepts nothing is
 	// a mistake, and saying nothing would leave the duty looking accepted.
@@ -261,7 +314,7 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string,
 		taken[[2]string{claim, condition}] = true
 	}
 
-	ensured := map[string][]string{}
+	ensured, met := map[string][]string{}, map[string][]any{}
 	open := 0
 	for _, d := range duties {
 		if d.Claims == nil {
@@ -273,11 +326,28 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string,
 			fmt.Fprintf(stderr, "hazard %s (%s): %s\n", d.ID, mark, d.Sentence())
 			continue
 		}
-		missing := 0
+		// The first claim named for the condition that the project goes
+		// through, in the manifest's sorted order, so the entry does not
+		// depend on the order of the flags.
+		other := ""
+		for _, id := range d.MetBy {
+			if via[id] && other == "" {
+				other = id
+			}
+		}
+		missing, byOther := 0, 0
+		var weaker []string
 		for _, c := range d.Claims {
-			if taken[[2]string{"", d.ID}] || taken[[2]string{c, d.ID}] {
+			switch {
+			case taken[[2]string{"", d.ID}] || taken[[2]string{c, d.ID}]:
 				ensured[c] = append(ensured[c], d.ID)
-			} else {
+			case other != "" && other != c:
+				met[c] = append(met[c], map[string]any{"condition": d.ID, "claim": other})
+				byOther++
+				if gate.Weaker(level[other], level[c]) {
+					weaker = append(weaker, fmt.Sprintf("%s is %s", c, level[c]))
+				}
+			default:
 				missing++
 			}
 		}
@@ -287,11 +357,24 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string,
 			mark = "NOT accepted"
 		case missing > 0:
 			mark = fmt.Sprintf("NOT accepted for %d of them", missing)
+		case byOther == len(d.Claims):
+			mark = "met through " + gate.Subjects(m, other)
 		}
 		if missing > 0 {
 			open++
 		}
 		fmt.Fprintf(stderr, "condition %s (%s): %s only if the caller ensures this, and nothing checks it: %s\n", d.ID, mark, d.Holds(), d.Sentence())
+		if byOther > 0 {
+			fmt.Fprintf(stderr, "  met by going through %s, which claim %s backs as %s\n", gate.Subjects(m, other), other, level[other])
+			if len(weaker) > 0 {
+				fmt.Fprintf(stderr, "  note: that is weaker than what it protects (%s). The condition is only as sure as claim %s.\n", strings.Join(weaker, "; "), other)
+			}
+		}
+		if missing > 0 {
+			for _, id := range d.MetBy {
+				fmt.Fprintf(stderr, "  or go through %s and pass -through %s (claim %s, %s)\n", gate.Subjects(m, id), id, id, stated(m, id))
+			}
+		}
 	}
 	if open > 0 {
 		fmt.Fprintf(stderr, "Not accepted: %d. Accept a hazard with -acknowledge ID and a condition with -ensure CONDITION, once the project's code handles it. Until then verify reports them.\n", open)
@@ -303,6 +386,19 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string,
 		r := r.(map[string]any)
 		if ids := ensured[r["claim"].(string)]; len(ids) > 0 {
 			r["caller_ensures"] = ids
+		}
+		if m := met[r["claim"].(string)]; len(m) > 0 {
+			r["met_by"] = m
+		}
+	}
+	return ""
+}
+
+// stated is the level a manifest states for one of its claims.
+func stated(m *doc.Manifest, claim string) string {
+	for _, c := range m.Claims {
+		if c.ID == claim {
+			return "stated " + c.Evidence
 		}
 	}
 	return ""

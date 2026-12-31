@@ -90,6 +90,7 @@ What a finding does depends on the project's trust level:
 | The pinned manifest or artifact changed, the block is not in the index, or the policy changed after the lockfile was written | Fails | Fails | Fails |
 | A claim the project relies on is weaker than when it was pinned, or a trusted attestor disputes it | Fails | Warns | Warns |
 | The block has a known hazard the lockfile does not acknowledge, or a claim relied on has a condition left to the caller that the lockfile does not say the project ensures | Fails | Warns | Warns |
+| A condition is met by going through another claim's subject, and that claim is weaker than the claim it protects | Warns | Warns | Warns |
 | A block is below the policy's minimum evidence | Fails | Warns | Passes |
 | A dependency is not a block | Fails | Warns | Passes |
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
@@ -125,6 +126,32 @@ bricsen resolve ... -acknowledge deep-values-overflow-on-drop -ensure input-size
 only one. Claims that state the same condition in the same words share one line here and one
 finding in `verify`. When claims word one condition differently, each wording is a line of its
 own and has to be accepted as `CLAIM=CONDITION`.
+
+**A checked way in.** A publisher may offer something that sees to a condition for the caller:
+a checked entry point, a wrapper, a hardened image. The manifest says so on the condition, by
+naming the claim that covers it:
+
+```yaml
+conditions:
+  - id: input-size
+    text: The input is at most 1 MiB.
+    enforced: caller
+    met_by: [checked-entry]   # a claim about parse_checked, which refuses larger input
+```
+
+`resolve` then offers that way beside `-ensure`. A project that goes through the subject of
+that claim says so with `-through CLAIM`:
+
+```
+bricsen resolve ... -through checked-entry
+```
+
+The entry records that the condition is met by that claim, and relies on the claim as well, so
+its level and attestations are pinned and checked like any other. The condition is only as sure
+as that claim. When it is weaker than the claim it protects, say a tested wrapper in front of a
+proven parser, `resolve` says so and `verify` warns at every trust level. It does not fail, and
+it does not lower the protected claim's level: a tested wrapper is still surer than a project's
+unchecked word that its own code keeps the limit.
 
 `verify` reports each one the lockfile does not record, at every trust level.
 

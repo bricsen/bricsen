@@ -277,6 +277,7 @@ func Evaluate(in *Input) []Finding {
 			stated[c.ID] = c.Evidence
 		}
 		best := Level{Any: "asserted", FirstHand: "asserted"}
+		now := map[string]string{} // what each claim relied on is worth today
 		for _, r := range b.ReliedOn {
 			st, ok := stated[r.Claim]
 			if !ok {
@@ -284,6 +285,7 @@ func Evaluate(in *Input) []Finding {
 				continue
 			}
 			l := EffectiveLevel(in, m, b.Artifact, r.Claim, st)
+			now[r.Claim] = l.Any
 			switch {
 			case l.Disputed != "":
 				add(severity(trust, Fail, Warn, Warn), "claim-disputed", name,
@@ -314,11 +316,19 @@ func Evaluate(in *Input) []Finding {
 
 		// What the project has to do itself. A proof says nothing once a
 		// condition it rests on is broken, and nothing else will say so.
+		// A condition can also be met by going through what another claim
+		// is about, when the manifest names that claim for the condition and
+		// the project relies on it too. The condition is then as sure as
+		// that claim, so a weaker one is said out loud.
 		relied, ensured := []string{}, map[[2]string]bool{}
+		through := map[[2]string]string{}
 		for _, r := range b.ReliedOn {
 			relied = append(relied, r.Claim)
 			for _, id := range r.CallerEnsures {
 				ensured[[2]string{r.Claim, id}] = true
+			}
+			for _, met := range r.MetBy {
+				through[[2]string{r.Claim, met.Condition}] = met.Claim
 			}
 		}
 		for _, d := range Duties(&m.Manifest, relied) {
@@ -331,10 +341,27 @@ func Evaluate(in *Input) []Finding {
 			}
 			var open []string
 			for _, claim := range d.Claims {
-				if !ensured[[2]string{claim, d.ID}] {
+				key := [2]string{claim, d.ID}
+				other, named := through[key]
+				_, reliedOn := now[other]
+				switch {
+				case ensured[key]:
+				case named && contains(d.MetBy, other) && reliedOn:
+					if rank[now[other]] < rank[now[claim]] {
+						add(Warn, "condition-met-by-weaker-claim", name,
+							"claim %q is %s, and its condition %q is met by going through %s, which claim %q backs only as %s",
+							claim, now[claim], d.ID, Subjects(&m.Manifest, other), other, now[other])
+					}
+				default:
 					open = append(open, claim)
 				}
-				delete(ensured, [2]string{claim, d.ID})
+				if named && (!contains(d.MetBy, other) || !reliedOn) {
+					add(Warn, "unknown-condition", name,
+						"the lockfile says claim %q meets %q for claim %q, and the manifest does not name it for that, or the lockfile does not rely on it",
+						other, d.ID, claim)
+				}
+				delete(ensured, key)
+				delete(through, key)
 			}
 			if len(open) > 0 {
 				add(severity(trust, Fail, Warn, Warn), "condition-not-ensured", name,
@@ -347,6 +374,12 @@ func Evaluate(in *Input) []Finding {
 				if ensured[[2]string{r.Claim, id}] {
 					add(Warn, "unknown-condition", name,
 						"the lockfile says the project ensures %q for claim %q, which is not a condition of that claim left to the caller", id, r.Claim)
+				}
+			}
+			for _, met := range r.MetBy {
+				if _, left := through[[2]string{r.Claim, met.Condition}]; left {
+					add(Warn, "unknown-condition", name,
+						"the lockfile says claim %q meets %q for claim %q, which is not a condition of that claim left to the caller", met.Claim, met.Condition, r.Claim)
 				}
 			}
 		}
@@ -413,9 +446,11 @@ func holds(claims []string) string {
 // Duty is something the code around a block has to do, which nothing checks
 // for it: a known hazard of the block, or a condition that is left to the
 // caller. Claims lists the claims a condition belongs to, and is nil for a
-// hazard. Claims that state the same condition, by id and text, share a duty.
+// hazard. Claims that state the same condition, by id and text and by the
+// claims named as meeting it, share a duty.
 type Duty struct {
 	Claims     []string
+	MetBy      []string // claims whose subjects see to a condition; nil for a hazard
 	ID         string
 	Text       string
 	CallerMust string
@@ -448,7 +483,7 @@ func Duties(m *doc.Manifest, relied []string) []Duty {
 	for _, id := range relied {
 		on[id] = true
 	}
-	at := map[[2]string]int{}
+	at := map[[3]string]int{}
 	for _, c := range m.Claims {
 		if !on[c.ID] {
 			continue
@@ -457,15 +492,31 @@ func Duties(m *doc.Manifest, relied []string) []Duty {
 			if cond.Enforced != "caller" {
 				continue
 			}
-			key := [2]string{cond.ID, cond.Text}
+			metBy := append([]string(nil), cond.MetBy...)
+			sort.Strings(metBy)
+			key := [3]string{cond.ID, cond.Text, strings.Join(metBy, "\n")}
 			i, seen := at[key]
 			if !seen {
 				i = len(out)
 				at[key] = i
-				out = append(out, Duty{Claims: []string{}, ID: cond.ID, Text: cond.Text})
+				out = append(out, Duty{Claims: []string{}, MetBy: metBy, ID: cond.ID, Text: cond.Text})
 			}
 			out[i].Claims = append(out[i].Claims, c.ID)
 		}
 	}
 	return out
 }
+
+// Subjects names what a claim is about, for a sentence: the functions,
+// binaries or images a caller goes through.
+func Subjects(m *doc.Manifest, claim string) string {
+	for _, c := range m.Claims {
+		if c.ID == claim {
+			return strings.Join(c.Subjects, ", ")
+		}
+	}
+	return ""
+}
+
+// Weaker reports whether evidence level a is below level b.
+func Weaker(a, b string) bool { return rank[a] < rank[b] }

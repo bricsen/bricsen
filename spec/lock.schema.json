@@ -36,6 +36,19 @@
                   "type": "array",
                   "uniqueItems": true,
                   "items": { "type": "string" }
+                },
+                "met_by": {
+                  "description": "This claim's conditions left to the caller that the project meets by going through the subjects of another claim, which the manifest names for that condition (met_by) and which this entry also relies on.",
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["condition", "claim"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "condition": { "type": "string" },
+                      "claim": { "type": "string" }
+                    }
+                  }
                 }
               }
             }

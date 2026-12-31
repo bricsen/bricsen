@@ -425,13 +425,7 @@ func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[s
 		if c.Trusted == "asserted" && claim.Evidence != c.Stated {
 			continue
 		}
-		backing := []any{}
-		if level != "asserted" {
-			for _, source := range gate.Backing(in, m, c.Artifact, claim.ID) {
-				backing = append(backing, source)
-			}
-		}
-		relied = append(relied, map[string]any{"claim": claim.ID, "effective_level": level, "attestations": backing})
+		relied = append(relied, Relied(in, c, claim.ID))
 	}
 	return map[string]any{
 		"name":            m.Block.Name,
@@ -441,6 +435,22 @@ func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[s
 		"relied_on":       relied,
 		"selection":       map[string]any{"request": req, "index": snapshot, "date": in.Today},
 	}
+}
+
+// Relied is the lockfile's record of relying on one claim of a candidate:
+// what the claim is worth today, and the attestations that level rests on.
+func Relied(in *gate.Input, c *Candidate, claim string) map[string]any {
+	level := c.Levels[claim]
+	if level == "" {
+		level = "asserted"
+	}
+	backing := []any{}
+	if level != "asserted" {
+		for _, source := range gate.Backing(in, c.Block, c.Artifact, claim) {
+			backing = append(backing, source)
+		}
+	}
+	return map[string]any{"claim": claim, "effective_level": level, "attestations": backing}
 }
 
 // Replay checks the selection records in a lockfile. Every record is

@@ -96,6 +96,11 @@ for path in sorted((ROOT / "index").glob("*/*/block.yaml")):
                 fail(where, f"claim {claim['id']}: proof.same_as must name a claim with a full proof")
         for dup in duplicates([c["id"] for c in claim.get("conditions", [])]):
             fail(where, f"claim {claim['id']}: condition id {dup!r} is used twice")
+        for cond in claim.get("conditions", []):
+            for other in cond.get("met_by", []):
+                target = by_id.get(other)
+                if target is None or other == claim["id"] or not target["subjects"]:
+                    fail(where, f"claim {claim['id']}: condition {cond['id']!r}: met_by must name another claim that has a subject")
     manifests[(block["name"], block["version"])] = doc
     digests[(block["name"], block["version"])] = "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -143,6 +148,17 @@ for path in sorted(EXAMPLES.glob("*.lock")):
             for cond in relied.get("caller_ensures", []):
                 if cond not in left_to_caller:
                     fail(where, f"{key[0]}: {cond!r} is not a condition of {relied['claim']!r} left to the caller")
+            can_meet = {
+                (cond["id"], other)
+                for c in manifest["claims"] if c["id"] == relied["claim"]
+                for cond in c.get("conditions", []) for other in cond.get("met_by", [])
+            }
+            relied_claims = {r["claim"] for r in entry["relied_on"]}
+            for met in relied.get("met_by", []):
+                if (met["condition"], met["claim"]) not in can_meet:
+                    fail(where, f"{key[0]}: the manifest does not say {met['claim']!r} meets {met['condition']!r} of {relied['claim']!r}")
+                elif met["claim"] not in relied_claims:
+                    fail(where, f"{key[0]}: {met['claim']!r} meets a condition and is not itself relied on")
         for cap in entry.get("selection", {}).get("request", {}).get("capabilities", []):
             if cap not in capabilities:
                 fail(where, f"{key[0]}: requested capability {cap!r} is not in spec/capabilities.yaml")

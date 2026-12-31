@@ -489,3 +489,62 @@ func TestAnImageIsPinnedByItsDigest(t *testing.T) {
 		t.Error("an artifact is not itself")
 	}
 }
+
+// A condition left to the caller is met when the project goes through what
+// another claim is about, the manifest names that claim for the condition,
+// and the lockfile relies on it. A claim weaker than the one it protects is
+// allowed, and said.
+func TestAConditionMetThroughAnotherClaim(t *testing.T) {
+	build := func(checkedLevel string) *Input {
+		in := input("trusted-only", att(curator, "first-hand", "2027-01-01",
+			[3]string{claimExact, "confirmed", "proven"}, [3]string{"checked", "confirmed", checkedLevel}))
+		in.Index[0].Claims[0].Subjects = []string{"parse"}
+		in.Index[0].Claims[0].Conditions = []doc.Condition{
+			{ID: "size-limit", Text: "The input is under 1 MiB.", Enforced: "caller", MetBy: []string{"checked"}}}
+		in.Index[0].Claims = append(in.Index[0].Claims,
+			doc.Claim{ID: "checked", Subjects: []string{"parse_checked"}, Evidence: checkedLevel},
+			doc.Claim{ID: "other", Subjects: []string{"format"}, Evidence: "proven"})
+		return in
+	}
+	met := []doc.Met{{Condition: "size-limit", Claim: "checked"}}
+
+	in := build("proven")
+	b := &in.Lock.Blocks[0]
+	if fs := Evaluate(in); codes(fs) != "FAIL condition-not-ensured" {
+		t.Fatalf("nothing accepted: %v", fs)
+	}
+	// Named in the lockfile, and not relied on: the claim's level is unknown.
+	b.ReliedOn[0].MetBy = met
+	if fs := Evaluate(in); codes(fs) != "FAIL condition-not-ensured, WARN unknown-condition" {
+		t.Fatalf("met by a claim the lockfile does not rely on: %v", fs)
+	}
+	b.ReliedOn = append(b.ReliedOn, doc.Relied{Claim: "checked", EffectiveLevel: "proven"})
+	if fs := Evaluate(in); len(fs) != 0 {
+		t.Fatalf("met through a claim as strong: %v", fs)
+	}
+	// A claim the manifest does not name for the condition meets nothing.
+	b.ReliedOn[0].MetBy = []doc.Met{{Condition: "size-limit", Claim: "other"}}
+	b.ReliedOn = append(b.ReliedOn, doc.Relied{Claim: "other", EffectiveLevel: "asserted"})
+	if fs := Evaluate(in); codes(fs) != "FAIL condition-not-ensured, WARN unknown-condition" {
+		t.Fatalf("met by a claim the manifest does not name: %v", fs)
+	}
+	// A condition the claim does not have.
+	b.ReliedOn[0].MetBy = []doc.Met{{Condition: "size-limit", Claim: "checked"}, {Condition: "no-such", Claim: "checked"}}
+	if fs := Evaluate(in); codes(fs) != "WARN unknown-condition" {
+		t.Fatalf("a condition the claim does not have: %v", fs)
+	}
+
+	in = build("tested")
+	b = &in.Lock.Blocks[0]
+	b.ReliedOn[0].MetBy = met
+	b.ReliedOn = append(b.ReliedOn, doc.Relied{Claim: "checked", EffectiveLevel: "tested"})
+	fs := Evaluate(in)
+	if codes(fs) != "WARN condition-met-by-weaker-claim" {
+		t.Fatalf("met through a weaker claim: %v", fs)
+	}
+	for _, want := range []string{"proven", "tested", "parse_checked", "size-limit"} {
+		if !strings.Contains(fs[0].Message, want) {
+			t.Errorf("the finding does not say %q: %s", want, fs[0].Message)
+		}
+	}
+}
