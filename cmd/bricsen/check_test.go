@@ -127,6 +127,12 @@ func TestCheckComparesAReleasedFileWithThePins(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "is served from exactly") {
 		t.Fatalf("a file at another address: exit %d, want 1:\n%s", code, out)
 	}
+	// The address starts at the first "=http", also when it holds another.
+	nested := "http://example.com/get?mirror=https://example.com/pkg.tar.gz"
+	code, out = checkRun(t, "-file", archive+"="+nested, pinned)
+	if code != 1 || !strings.Contains(out, "is served from exactly "+nested) {
+		t.Fatalf("an address that holds another: exit %d, want 1 and the whole address:\n%s", code, out)
+	}
 	// A digest on a git artifact pins nothing: the commit does.
 	onGit := change("  - type: \"git\"\n    repo: \"https://github.com/thepolytheist/pruvo\"",
 		"  - type: \"git\"\n    digest: \""+digest+"\"\n    repo: \"https://github.com/thepolytheist/pruvo\"")

@@ -60,6 +60,13 @@ jobs:
           digest="sha256:$(sha256sum "dist/${NAME}.tar.gz" | cut -d' ' -f1)"
           zeros40="$(printf '0%.0s' $(seq 40))"
           zeros64="$(printf '0%.0s' $(seq 64))"
+          # The one placeholder digest is the archive's. Any other artifact's
+          # digest must be in the manifest before this step.
+          left="$(grep -o "sha256:${zeros64}" bricsen/block.yaml | wc -l || true)"
+          if [ "${left}" -ne 1 ]; then
+            echo "expected one placeholder digest, for the archive, and found ${left}" >&2
+            exit 1
+          fi
           sed -e "s/sha256:${zeros64}/${digest}/g" -e "s/${zeros40}/${GITHUB_SHA}/g" \
             bricsen/block.yaml > dist/block.yaml
           # The manifest must pin this archive, at the address this release

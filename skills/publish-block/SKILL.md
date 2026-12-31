@@ -222,7 +222,11 @@ For a block that is an image, the workflow builds and pushes the image
 first, lists it as `type: oci-image` with the digest the push returned, and
 signs the manifest and the image in one statement by passing both to the
 attestation step as checksums. A git commit and an image tag are not pins.
-Only the digest is.
+Only the digest is. The workflow's fill-in step puts the archive's digest
+in place of the one placeholder digest and stops when it finds more than
+one. So add a step before it that writes the image's own digest into the
+manifest, in place of a marker of your own choosing, and never give two
+artifacts the placeholder of zeros.
 
 ## 3. Check
 

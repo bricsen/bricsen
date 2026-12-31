@@ -63,11 +63,15 @@ func checkCmd(args []string, stdout, stderr io.Writer) int {
 	for _, f := range files {
 		r := releasedFile{path: f}
 		// A URL may follow the path. A path may hold a "=" of its own.
+		// The first one counts: a URL may hold another in its query.
+		at := -1
 		for _, scheme := range []string{"=https://", "=http://"} {
-			if i := strings.Index(f, scheme); i >= 0 {
-				r.path, r.url = f[:i], f[i+1:]
-				break
+			if i := strings.Index(f, scheme); i >= 0 && (at < 0 || i < at) {
+				at = i
 			}
+		}
+		if at >= 0 {
+			r.path, r.url = f[:at], f[at+1:]
 		}
 		if r.digest, err = fileDigest(r.path); err != nil {
 			fmt.Fprintln(stderr, "bricsen check:", err)
