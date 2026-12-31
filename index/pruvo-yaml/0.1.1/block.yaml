@@ -1,0 +1,417 @@
+# Written by scripts/block.py from Pruvo's claims file. The exact Verus statements are in x-pruvo-claims.
+schema: "bricsen/manifest/v0"
+block:
+  name: "pruvo-yaml"
+  version: "0.1.1"
+  maturity: "pre-release"
+  kind: "library"
+  summary: "YAML 1.2.2 parser and loader proven equal to a formal specification"
+  solves: "Reading untrusted YAML without crashes, hangs, exploding aliases, or disagreement about what a file means."
+  capabilities:
+    - "serialization.yaml.parse"
+  used_for:
+    - "config"
+  languages:
+    - "rust"
+  interfaces:
+    - type: "rust-crate"
+      name: "pruvo-yaml"
+  deployment:
+    targets:
+      - "container"
+      - "microvm"
+    requires: []
+source:
+  repo: "https://github.com/thepolytheist/pruvo"
+  commit: "f785bfb00e7a0486186613f2573c791399fef0a9"
+  path: "formats/yaml/parser"
+artifacts:
+  - type: "archive"
+    url: "https://github.com/thepolytheist/pruvo/releases/download/yaml-v0.1.1/pruvo-yaml-0.1.1.tar.gz"
+    digest: "sha256:eabfec6114338bfd548e4ef2b7d87b6a7d2f69b6d48b288299180ad912f3b8a5"
+  - type: "git"
+    repo: "https://github.com/thepolytheist/pruvo"
+    commit: "f785bfb00e7a0486186613f2573c791399fef0a9"
+claims:
+  - id: "yaml-memory-safety"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+      - "pruvo_yaml::load::load"
+    kind: "safety"
+    statement: "The crate's code has no unsafe block, and no access out of bounds."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/yaml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      checked_by:
+        - "scripts/check-parser.sh"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "yaml-no-panics"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+      - "pruvo_yaml::load::load"
+    kind: "safety"
+    statement: "The crate's code never panics: no failed index, no arithmetic overflow and no unwrap."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-memory-safety"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "yaml-termination"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+      - "pruvo_yaml::load::load"
+    kind: "safety"
+    statement: "Every function of the crate ends on every input."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-memory-safety"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "yaml-parse-exact"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same documents, the same rule for a rejection, or the same limit. So it accepts what the spec accepts and nothing else."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/yaml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      statements:
+        - "formats/yaml/parser/src/theorems.rs"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-parse-bounded-work"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+    kind: "resource"
+    statement: "For an input of n bytes it takes at most 140,000 * (n + 1) * (lg n + 1) steps, whatever the outcome. Allocating k elements counts k steps, so memory is bounded too."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-parse-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+  - id: "yaml-load-exact"
+    subjects:
+      - "pruvo_yaml::load::load"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same values, the same rule for a rejection, or the same limit. So it accepts what the spec accepts and nothing else."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/yaml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      statements:
+        - "formats/yaml/parser/src/load_theorems.rs"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-load-bounded-work"
+    subjects:
+      - "pruvo_yaml::load::load"
+    kind: "resource"
+    statement: "With m for the input's length plus one plus what its aliases copy within max_copied, it takes at most 6,000,000 * m * ((lg m + 1)^2 + max_key_digits) steps. A text whose aliases copy more than the limit costs no more than one without aliases."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-load-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-load-bounded-output"
+    subjects:
+      - "pruvo_yaml::load::load"
+    kind: "functional"
+    statement: "The values of an accepted input of n bytes have a total size of at most 2 * (n + 1) + max_copied, and none nests deeper than max_depth. So a text with exploding aliases stops at a limit. It is proven of the spec's outcome, which yaml.load.exact makes the loader's."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-load-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-load-unique-keys"
+    subjects:
+      - "pruvo_yaml::load::load"
+    kind: "functional"
+    statement: "No mapping in an accepted value has two equal keys. It is proven of the spec's outcome, which yaml.load.exact makes the loader's. Keys under a tag that the Core schema does not define are compared as text."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-load-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-load-monotone-limits"
+    subjects:
+      - "pruvo_yaml::load::load"
+    kind: "functional"
+    statement: "An input accepted within some limits is accepted within any larger ones, with the same values. It is proven of the spec's outcome, which yaml.load.exact makes the loader's."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-load-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is."
+        enforced: "always"
+      - id: "max-copied"
+        text: "limits.max_copied is at most usize::MAX / 2."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-spec-one-stream"
+    subjects: []
+    kind: "functional"
+    statement: "No text writes two different lists of documents, so the spec's answer does not depend on a choice."
+    evidence: "proven"
+    proof:
+      same_as: "yaml-parse-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The maintainer ticked the review of the spec and statements in the pull requests that added them (#298 and #310)."
+    refs:
+      - "YAML 1.2.2"
+  - id: "yaml-conformance-suite"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+      - "pruvo_yaml::load::load"
+    kind: "compatibility"
+    statement: "The YAML test suite agrees on all but two of its 402 inputs, on which the standard's text and the suite differ. JSONTestSuite's valid texts are accepted."
+    evidence: "tested"
+    trusted:
+      - "test-harness"
+    refs:
+      - "YAML 1.2.2"
+      - "formats/yaml/parser/tests/suite.rs"
+  - id: "yaml-differential-fuzzing"
+    subjects:
+      - "pruvo_yaml::parse::parse"
+      - "pruvo_yaml::load::load"
+    kind: "compatibility"
+    statement: "7,674,081 texts against libfyaml, saphyr, eemeli/yaml, snakeyaml-engine and libyaml on 2026-12-28, and about 748,000 for values, with no unexplained difference."
+    evidence: "fuzzed"
+    trusted:
+      - "test-harness"
+    refs:
+      - "YAML 1.2.2"
+      - "formats/yaml/fuzz/README.md"
+limitations:
+  - id: "deep-values-overflow-on-drop"
+    kind: "hazard"
+    text: "Freeing a document or value recurses as deep as it nests, and Rust ends the process if the stack overflows. A nesting of 1,000,000 overflowed an 8 MiB stack, and one of 10,000 did not."
+    caller_must: "Pass a small max_depth, such as 128."
+  - id: "yaml-1-1"
+    kind: "scope"
+    text: "YAML 1.1's rules are not covered: yes and no are strings, and merge keys (<<) are ordinary keys."
+  - id: "core-schema-only"
+    kind: "scope"
+    text: "load knows the Core schema only. A value with any other tag keeps the tag, and its scalars are text."
+  - id: "self-reference-rejected"
+    kind: "behavior"
+    text: "load rejects an alias inside the node it names, which YAML allows, because such a value has no end. parse accepts it."
+  - id: "follows-the-standard"
+    kind: "behavior"
+    text: "Where most parsers depart from the standard's text, this follows the text. The ledger lists the cases."
+  - id: "text-is-code-points"
+    kind: "behavior"
+    text: "Text and numbers are vectors of Unicode code points (Vec<u32>), and numbers keep their text. Nothing converts them to machine types."
+    caller_must: "Convert numbers and strings, and handle values that do not fit."
+  - id: "no-other-interfaces"
+    kind: "missing"
+    text: "There is no C interface, command line, serde support, streaming or writer for YAML."
+  - id: "steps-are-not-time"
+    kind: "unproven"
+    text: "The bounds on work count steps. Their constants are loose and say nothing about seconds."
+  - id: "no-side-channel-claims"
+    kind: "unproven"
+    text: "Nothing is claimed about timing or other side channels."
+pins_ref: "PINS.md"
+x-pruvo-claims: "https://github.com/thepolytheist/pruvo/releases/download/yaml-v0.1.1/pruvo-yaml-0.1.1.claims.json"

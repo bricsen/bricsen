@@ -19,12 +19,17 @@ import (
 
 const repoRoot = "../.."
 
+// fixtures holds a frozen index of one block, with a policy, a lockfile and
+// an attestation that go with it. The tests work on these and not on the
+// repository's own index and examples, which change as blocks are added.
+const fixtures = repoRoot + "/internal/testdata"
+
 func verifyExamples(t *testing.T, extra ...string) (int, string, string) {
 	t.Helper()
 	args := append([]string{"verify",
-		"-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
-		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"),
-		"-index", filepath.Join(repoRoot, "index"),
+		"-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(fixtures, "examples", "bricsen.lock"),
+		"-index", filepath.Join(fixtures, "index"),
 		"-today", "2027-01-15"}, extra...)
 	var out, errs bytes.Buffer
 	code := run(args, &out, &errs)
@@ -35,7 +40,7 @@ func verifyExamples(t *testing.T, extra ...string) (int, string, string) {
 // This fails when the policy, the manifest or the attestation changes without
 // the digests in examples/bricsen.lock: run "bricsen digest" on the changed file.
 func TestExamplesHoldWithTheirAttestation(t *testing.T) {
-	code, out, errs := verifyExamples(t, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
+	code, out, errs := verifyExamples(t, "-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations"))
 	if code != 0 || !strings.Contains(out, "0 failure(s), 0 warning(s)") {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
 	}
@@ -54,12 +59,12 @@ func TestExamplesWarnWithoutAttestations(t *testing.T) {
 
 func TestTheLockfileNamesTheAttestationByDigest(t *testing.T) {
 	var out, errs bytes.Buffer
-	path := filepath.Join(repoRoot, "examples", "attestations", "pruvo-json.re-runner.yaml")
+	path := filepath.Join(fixtures, "examples", "attestations", "pruvo-json.re-runner.yaml")
 	if code := run([]string{"digest", path}, &out, &errs); code != 0 {
 		t.Fatal(errs.String())
 	}
 	digest := strings.Fields(out.String())[0]
-	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	lock, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +75,7 @@ func TestTheLockfileNamesTheAttestationByDigest(t *testing.T) {
 
 func TestVerifyFailsUnderTrustedOnly(t *testing.T) {
 	dir := t.TempDir()
-	policy, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"))
+	policy, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.policy.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +85,8 @@ func TestVerifyFailsUnderTrustedOnly(t *testing.T) {
 	}
 	var out, errs bytes.Buffer
 	code := run([]string{"verify", "-policy", strict,
-		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"),
-		"-index", filepath.Join(repoRoot, "index"), "-today", "2027-01-15"}, &out, &errs)
+		"-lock", filepath.Join(fixtures, "examples", "bricsen.lock"),
+		"-index", filepath.Join(fixtures, "index"), "-today", "2027-01-15"}, &out, &errs)
 	// The policy file changed, so the lockfile is stale, and nothing backs the claims.
 	if code != 1 || !strings.Contains(out.String(), "FAIL [policy-changed]") || !strings.Contains(out.String(), "FAIL [claim-weakened]") {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
@@ -98,10 +103,10 @@ func TestBadInputIsAUsageError(t *testing.T) {
 		"no command":          {},
 		"unknown command":     {"frobnicate"},
 		"no index":            {"verify"},
-		"a bad date":          {"verify", "-index", filepath.Join(repoRoot, "index"), "-today", "soon"},
-		"a policy off schema": {"verify", "-index", filepath.Join(repoRoot, "index"), "-policy", bad},
-		"a missing lockfile": {"verify", "-index", filepath.Join(repoRoot, "index"),
-			"-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"), "-lock", filepath.Join(dir, "none")},
+		"a bad date":          {"verify", "-index", filepath.Join(fixtures, "index"), "-today", "soon"},
+		"a policy off schema": {"verify", "-index", filepath.Join(fixtures, "index"), "-policy", bad},
+		"a missing lockfile": {"verify", "-index", filepath.Join(fixtures, "index"),
+			"-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"), "-lock", filepath.Join(dir, "none")},
 	} {
 		var out, errs bytes.Buffer
 		if code := run(args, &out, &errs); code != 2 {
@@ -157,7 +162,7 @@ func TestAMissingTrustedRootIsAUsageError(t *testing.T) {
 }
 
 func attestExample(extra ...string) (int, string, string) {
-	args := append([]string{"attest", "-index", filepath.Join(repoRoot, "index"),
+	args := append([]string{"attest", "-index", filepath.Join(fixtures, "index"),
 		"-block", "pruvo-json@0.0.0+git.b240538", "-role", "re-runner",
 		"-confirm", "json-parse-exact=proven", "-dispute", "json-termination",
 		"-evidence", "ci-run=https://github.com/bricsen/bricsen/actions/runs/0",
@@ -207,7 +212,7 @@ func TestAttestSignsOnlyWhenAskedAndAble(t *testing.T) {
 }
 
 func TestAttestBadInputIsAUsageError(t *testing.T) {
-	index := filepath.Join(repoRoot, "index")
+	index := filepath.Join(fixtures, "index")
 	block := "pruvo-json@0.0.0+git.b240538"
 	cases := map[string][]string{
 		"no role":             {"attest", "-index", index, "-block", block, "-confirm", "json-parse-exact=proven"},
@@ -228,9 +233,9 @@ func TestAttestBadInputIsAUsageError(t *testing.T) {
 
 func resolveExample(extra ...string) (int, string, string) {
 	args := append([]string{"resolve",
-		"-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
-		"-index", filepath.Join(repoRoot, "index"),
-		"-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"),
+		"-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
+		"-index", filepath.Join(fixtures, "index"),
+		"-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations"),
 		"-today", "2027-01-15"}, extra...)
 	var out, errs bytes.Buffer
 	code := run(args, &out, &errs)
@@ -244,7 +249,7 @@ func TestResolveGivesTheChoiceTheExampleLockfileRecords(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "name: pruvo-json") || !strings.Contains(out, "version: 0.0.0+git.b240538") {
 		t.Fatalf("exit %d\n%s%s", code, out, errs)
 	}
-	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	lock, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +257,7 @@ func TestResolveGivesTheChoiceTheExampleLockfileRecords(t *testing.T) {
 	if i < 0 || !strings.Contains(string(lock), strings.TrimSpace(out[i:i+len("index: sha256:")+64])) {
 		t.Errorf("the lockfile does not record this snapshot; run resolve and copy its index line.\n%s", out)
 	}
-	code, vout, verrs := verifyExamples(t, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
+	code, vout, verrs := verifyExamples(t, "-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations"))
 	if code != 0 || strings.Contains(verrs, "not replayed") || strings.Contains(vout, "selection") {
 		t.Errorf("verify did not replay the choice cleanly: exit %d\n%s%s", code, vout, verrs)
 	}
@@ -286,7 +291,7 @@ func TestResolveBadInputIsAUsageError(t *testing.T) {
 // A lockfile that names a block the rule would not choose fails, unless it
 // records the override.
 func TestVerifyCatchesAChoiceTheRuleWouldNotMake(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	raw, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -299,9 +304,9 @@ func TestVerifyCatchesAChoiceTheRuleWouldNotMake(t *testing.T) {
 	if err := os.WriteFile(path, []byte(changed), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"), "-lock", path,
-		"-index", filepath.Join(repoRoot, "index"), "-today", "2027-01-15",
-		"-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations")}
+	args := []string{"verify", "-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"), "-lock", path,
+		"-index", filepath.Join(fixtures, "index"), "-today", "2027-01-15",
+		"-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations")}
 	var out, errs bytes.Buffer
 	if code := run(args, &out, &errs); code != 1 || !strings.Contains(out.String(), "FAIL [selection-mismatch]") {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
@@ -320,8 +325,8 @@ func TestAFailedWriteIsNotSuccess(t *testing.T) {
 		t.Errorf("digest: exit %d\n%s", code, errs.String())
 	}
 	errs.Reset()
-	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
-		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(repoRoot, "index")}
+	args := []string{"verify", "-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(fixtures, "examples", "bricsen.lock"), "-index", filepath.Join(fixtures, "index")}
 	if code := run(args, brokenWriter{}, &errs); code != 2 {
 		t.Errorf("verify: exit %d\n%s", code, errs.String())
 	}
@@ -348,8 +353,8 @@ func TestAStrayArgumentIsRefused(t *testing.T) {
 
 func TestAMissingIndexIsAUsageError(t *testing.T) {
 	var out, errs bytes.Buffer
-	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
-		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(t.TempDir(), "nowhere")}
+	args := []string{"verify", "-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(fixtures, "examples", "bricsen.lock"), "-index", filepath.Join(t.TempDir(), "nowhere")}
 	if code := run(args, &out, &errs); code != 2 || out.Len() != 0 {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
 	}
@@ -384,7 +389,7 @@ func TestResolveShowsWhatTheCallerMustDo(t *testing.T) {
 // The example lockfile acknowledges the block's one hazard. Without that
 // line verify says so, in the publisher's words.
 func TestVerifyReportsAHazardNobodyAcknowledged(t *testing.T) {
-	lock, err := os.ReadFile(filepath.Join(repoRoot, "examples", "bricsen.lock"))
+	lock, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.lock"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +402,7 @@ func TestVerifyReportsAHazardNobodyAcknowledged(t *testing.T) {
 	if err := os.WriteFile(path, []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errs := verifyExamples(t, "-lock", path, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
+	code, out, errs := verifyExamples(t, "-lock", path, "-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations"))
 	if code != 0 || !strings.Contains(out, "WARN [hazard-not-acknowledged]") || !strings.Contains(out, "Pass a small max_depth") {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
 	}
@@ -407,7 +412,7 @@ func TestVerifyReportsAHazardNobodyAcknowledged(t *testing.T) {
 // records it once the project says its code ensures it, and verify accepts
 // exactly the lockfile that records it.
 func TestAConditionLeftToTheCallerGoesFromResolveToVerify(t *testing.T) {
-	manifest, err := os.ReadFile(filepath.Join(repoRoot, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	manifest, err := os.ReadFile(filepath.Join(fixtures, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +431,7 @@ func TestAConditionLeftToTheCallerGoesFromResolveToVerify(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(block, "block.yaml"), []byte(edited), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	policy := filepath.Join(repoRoot, "examples", "bricsen.policy.yaml")
+	policy := filepath.Join(fixtures, "examples", "bricsen.policy.yaml")
 	resolve := func(extra ...string) (int, string, string) {
 		args := append([]string{"resolve", "-policy", policy, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15",
 			"-capability", "serialization.json.parse", "-acknowledge", "deep-values-overflow-on-drop"}, extra...)

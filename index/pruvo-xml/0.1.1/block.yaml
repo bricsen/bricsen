@@ -1,0 +1,280 @@
+# Written by scripts/block.py from Pruvo's claims file. The exact Verus statements are in x-pruvo-claims.
+schema: "bricsen/manifest/v0"
+block:
+  name: "pruvo-xml"
+  version: "0.1.1"
+  maturity: "pre-release"
+  kind: "library"
+  summary: "XML 1.0 parser with namespaces, proven equal to a formal specification"
+  solves: "Parsing untrusted XML without crashes, hangs, exploding entities, external entities, or disagreement about what a document means."
+  capabilities:
+    - "serialization.xml.parse"
+  used_for:
+    - "messaging"
+    - "config"
+  languages:
+    - "rust"
+  interfaces:
+    - type: "rust-crate"
+      name: "pruvo-xml"
+    - type: "rust-crate"
+      name: "pruvo-xml-ffi-core"
+  deployment:
+    targets:
+      - "container"
+      - "microvm"
+    requires: []
+source:
+  repo: "https://github.com/thepolytheist/pruvo"
+  commit: "f785bfb00e7a0486186613f2573c791399fef0a9"
+  path: "formats/xml/parser"
+artifacts:
+  - type: "archive"
+    url: "https://github.com/thepolytheist/pruvo/releases/download/xml-v0.1.1/pruvo-xml-0.1.1.tar.gz"
+    digest: "sha256:0a7d4f78358dae6537385985d22f0211c3aac575bfacfe7506e263811e1d08e1"
+  - type: "git"
+    repo: "https://github.com/thepolytheist/pruvo"
+    commit: "f785bfb00e7a0486186613f2573c791399fef0a9"
+claims:
+  - id: "xml-memory-safety"
+    subjects:
+      - "pruvo_xml::parse::parse"
+    kind: "safety"
+    statement: "The crate's code has no unsafe block, and no access out of bounds."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/xml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      checked_by:
+        - "scripts/check-parser.sh"
+    conditions:
+      - id: "input-size"
+        text: "The input is at most 16,777,216 bytes long."
+        enforced: "caller"
+      - id: "budget-size"
+        text: "Each field of the budget is at most 16,777,216. DEFAULT_BUDGET is within that."
+        enforced: "caller"
+      - id: "platform-64-bit"
+        text: "The platform is 64-bit."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "xml-no-panics"
+    subjects:
+      - "pruvo_xml::parse::parse"
+    kind: "safety"
+    statement: "The crate's code never panics: no failed index, no arithmetic overflow and no unwrap."
+    evidence: "proven"
+    proof:
+      same_as: "xml-memory-safety"
+    conditions:
+      - id: "input-size"
+        text: "The input is at most 16,777,216 bytes long."
+        enforced: "caller"
+      - id: "budget-size"
+        text: "Each field of the budget is at most 16,777,216. DEFAULT_BUDGET is within that."
+        enforced: "caller"
+      - id: "platform-64-bit"
+        text: "The platform is 64-bit."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "xml-termination"
+    subjects:
+      - "pruvo_xml::parse::parse"
+    kind: "safety"
+    statement: "Every function of the crate ends on every input."
+    evidence: "proven"
+    proof:
+      same_as: "xml-memory-safety"
+    conditions:
+      - id: "input-size"
+        text: "The input is at most 16,777,216 bytes long."
+        enforced: "caller"
+      - id: "budget-size"
+        text: "Each field of the budget is at most 16,777,216. DEFAULT_BUDGET is within that."
+        enforced: "caller"
+      - id: "platform-64-bit"
+        text: "The platform is 64-bit."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "xml-parse-exact"
+    subjects:
+      - "pruvo_xml::parse::parse"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same document, the same rule for a rejection, the same feature that is out of scope, or the same limit."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/xml/parser/src"
+        - "cargo verus verify --workspace --locked"
+      statements:
+        - "formats/xml/parser/src/theorems.rs"
+    conditions:
+      - id: "input-size"
+        text: "The input is at most 16,777,216 bytes long."
+        enforced: "caller"
+      - id: "budget-size"
+        text: "Each field of the budget is at most 16,777,216. DEFAULT_BUDGET is within that."
+        enforced: "caller"
+      - id: "platform-64-bit"
+        text: "The platform is 64-bit."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "partly-recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "Most of the pull requests that added or changed the spec have the maintainer's review ticked. Some merged without the tick."
+    refs:
+      - "XML 1.0 (Fifth Edition)"
+      - "Namespaces in XML 1.0 (Third Edition)"
+  - id: "xml-parse-bounded-work"
+    subjects:
+      - "pruvo_xml::parse::parse"
+    kind: "resource"
+    statement: "Its steps are within 4,194,304 * (lg N + 1) times the sum of N, a term for reading parameter entities and a term for the entities that default values reach. N is the input's length, the budget's size and count, and the output's size, plus one. Allocating k elements counts k steps, so memory is bounded too. The output can grow with the square of the input, since each element holds the namespaces in scope."
+    evidence: "proven"
+    proof:
+      same_as: "xml-parse-exact"
+    conditions:
+      - id: "input-size"
+        text: "The input is at most 16,777,216 bytes long."
+        enforced: "caller"
+      - id: "budget-size"
+        text: "Each field of the budget is at most 16,777,216. DEFAULT_BUDGET is within that."
+        enforced: "caller"
+      - id: "platform-64-bit"
+        text: "The platform is 64-bit."
+        enforced: "caller"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+    review:
+      spec_review:
+        status: "partly-recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "Most of the pull requests that added or changed the spec have the maintainer's review ticked. Some merged without the tick."
+    refs:
+      - "XML 1.0 (Fifth Edition)"
+      - "Namespaces in XML 1.0 (Third Edition)"
+  - id: "xml-parse-checked-gate"
+    subjects:
+      - "pruvo_xml_ffi_core::entry::parse_checked"
+    kind: "safety"
+    statement: "It gives parse's outcome for a call within parse's preconditions, and an error of its own for any other."
+    evidence: "tested"
+    conditions:
+      - id: "input-size"
+        text: "The input is at most 16,777,216 bytes long."
+        enforced: "run-time"
+      - id: "budget-size"
+        text: "Each field of the budget is at most 16,777,216. DEFAULT_BUDGET is within that."
+        enforced: "run-time"
+      - id: "platform-64-bit"
+        text: "The platform is 64-bit."
+        enforced: "run-time"
+    trusted:
+      - "rustc"
+      - "unproven-wrapper"
+      - "allocator"
+  - id: "xml-conformance-suite"
+    subjects:
+      - "pruvo_xml_spec::interp::outcome::bytes_result"
+    kind: "compatibility"
+    statement: "On the W3C XML Conformance Test Suite's 1,736 tests in scope, the spec's own checker, whose outcome parse is proven to give, agrees with all but 8 with colons in names, which break the namespace rules, and 1 that is unsupported."
+    evidence: "tested"
+    trusted:
+      - "test-harness"
+    refs:
+      - "XML 1.0 (Fifth Edition)"
+      - "Namespaces in XML 1.0 (Third Edition)"
+      - "formats/xml/docs/conformance.md"
+  - id: "xml-differential-fuzzing"
+    subjects:
+      - "pruvo_xml_spec::interp::outcome::bytes_result"
+    kind: "compatibility"
+    statement: "On generated and mutated documents in December 2026, every difference between the spec's own checker, whose outcome parse is proven to give, and libxml2, expat and Xerces-C is in the ledger."
+    evidence: "fuzzed"
+    trusted:
+      - "test-harness"
+    refs:
+      - "XML 1.0 (Fifth Edition)"
+      - "Namespaces in XML 1.0 (Third Edition)"
+      - "formats/xml/docs/conformance.md"
+      - "formats/xml/fuzz/README.md"
+limitations:
+  - id: "unchecked-preconditions"
+    kind: "hazard"
+    text: "parse does not check its preconditions when it runs, and nothing is claimed about a call that breaks one."
+    caller_must: "Call parse_checked instead."
+  - id: "size"
+    kind: "scope"
+    text: "Documents over 16 MiB and 32-bit platforms are refused."
+  - id: "external-entities"
+    kind: "scope"
+    text: "External entities and external DTDs are never read. A document that needs one is reported as unsupported, or as breaking a rule."
+  - id: "dtd-validation"
+    kind: "scope"
+    text: "Documents are not validated against their DTD."
+  - id: "encodings"
+    kind: "scope"
+    text: "Only UTF-8 and UTF-16 are read. XML 1.1 is not covered."
+  - id: "namespaces-always"
+    kind: "behavior"
+    text: "A document that is well-formed XML 1.0 but breaks the namespace rules is rejected."
+  - id: "not-in-this-archive"
+    kind: "unproven"
+    text: "Pruvo's C interface, preload library and command line for XML are not in this file's packages. They are tested and fuzzed, not proven."
+  - id: "no-security-layers"
+    kind: "missing"
+    text: "There is no canonical XML, XML signature, XML encryption, SOAP or SAML support."
+  - id: "steps-are-not-time"
+    kind: "unproven"
+    text: "The bounds on work count steps. Their constants are loose and say nothing about seconds."
+  - id: "no-side-channel-claims"
+    kind: "unproven"
+    text: "Nothing is claimed about timing or other side channels."
+pins_ref: "PINS.md"
+x-pruvo-claims: "https://github.com/thepolytheist/pruvo/releases/download/xml-v0.1.1/pruvo-xml-0.1.1.claims.json"

@@ -61,16 +61,16 @@ func mcpSession(t *testing.T, s *served) func(tool string, args any, out any) st
 
 func servedExample(index string) *served {
 	return &served{today: "2027-01-15", from: sources{
-		policy:   filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		policy:   filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
 		index:    index,
-		unsigned: filepath.Join(repoRoot, "examples", "attestations"),
+		unsigned: filepath.Join(fixtures, "examples", "attestations"),
 	}}
 }
 
 // An agent and a person must get the same block: the tool's lockfile entry
 // is the one the command line prints for the same request.
 func TestTheMCPServerResolvesAsTheCommandLineDoes(t *testing.T) {
-	call := mcpSession(t, servedExample(filepath.Join(repoRoot, "index")))
+	call := mcpSession(t, servedExample(filepath.Join(fixtures, "index")))
 	var got resolveOut
 	args := resolveArgs{Capabilities: []string{"serialization.json.parse"}, Languages: []string{"rust"},
 		Acknowledge: []string{"deep-values-overflow-on-drop"}}
@@ -140,7 +140,7 @@ func TestTheMCPServerResolvesAsTheCommandLineDoes(t *testing.T) {
 // What an agent reads is what it acts on, so hazards and caller conditions
 // arrive whole, with the way through and how strong that way is.
 func TestTheMCPServerSaysWhatTheCallerMustDoInFull(t *testing.T) {
-	manifest, err := os.ReadFile(filepath.Join(repoRoot, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	manifest, err := os.ReadFile(filepath.Join(fixtures, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestTheMCPServerKeepsEveryEntryWhenCallsOverlap(t *testing.T) {
 // Where a block's files came from is told beside the choice, apart from the
 // claims: the same choice and the same levels, with or without it.
 func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
-	s := servedExample(filepath.Join(repoRoot, "index"))
+	s := servedExample(filepath.Join(fixtures, "index"))
 	var notes strings.Builder
 	w, err := s.world(&notes)
 	if err != nil {
