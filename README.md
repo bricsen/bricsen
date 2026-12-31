@@ -57,3 +57,9 @@ that runs `bricsen verify`.
 pip install -r requirements.txt
 python scripts/validate.py
 ```
+
+## License
+
+Everything in this repository is under the [Apache License 2.0](LICENSE). That includes the data:
+the schemas, the term lists and every manifest in `index/`. A manifest contributed here is
+contributed under the same license.
