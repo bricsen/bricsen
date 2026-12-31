@@ -122,6 +122,10 @@ type world struct {
 	snapshot string
 	// pinned names the registry index all of it came from, or is empty.
 	pinned string
+	// news is what was signed since that index, where it was read from a
+	// registry that has a newer one. A choice is never made from it: it
+	// only stops a block withdrawn since from being taken.
+	news []doc.Attestation
 }
 
 // loadWorld reads the policy, the index and the attestations for the given
@@ -172,6 +176,19 @@ func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
 		in.Attestations = append(in.Attestations, got.Attestations...)
 	}
 	w.snapshot = snapshotOf(in.Index, files)
+	trust := func() (*root.TrustedRoot, error) {
+		if from.root != "" {
+			return root.NewTrustedRootFromPath(from.root)
+		}
+		return root.FetchTrustedRoot()
+	}
+	var unchecked string
+	if w.news, unchecked, err = loadNews("", "", at, trust, notes); err != nil {
+		return nil, err
+	}
+	if unchecked != "" {
+		fmt.Fprintln(notes, "warning: could not look for blocks withdrawn since this index:", unchecked)
+	}
 	return w, nil
 }
 
@@ -249,6 +266,19 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		}
 	}
 	used := out.used
+	if len(w.news) > 0 {
+		// The index chosen from is older than the registry's newest. The
+		// choice is not made anew from the news, since verify replays it
+		// from this index alone, and a block withdrawn since is not taken.
+		with := *in
+		with.Attestations = append(append([]doc.Attestation(nil), in.Attestations...), gate.TakesAway(w.news)...)
+		if gone := gate.Withdrawn(&with, used.Block); gone != nil {
+			out.err = fmt.Sprintf("%s was withdrawn after this index was published: %s has withdrawn it: %s. "+
+				"Choose from the newest index with -index, or move the lockfile to it with bricsen update",
+				used.Ref(), gone.ByWhom(), gone.Reason)
+			return out
+		}
+	}
 	if w.pinned != "" {
 		// With this, verify can fetch the very index the choice was made from.
 		entry["selection"].(map[string]any)["source"] = w.pinned

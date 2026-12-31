@@ -150,7 +150,13 @@ func Statement(r Request) ([]byte, error) {
 		"issued":          r.Issued,
 	}
 	if r.Withdrawal != nil {
-		predicate["block"] = r.Withdrawal
+		// The word names the block version, so that it reaches a project
+		// that pinned the same version under an earlier wording.
+		predicate["block"] = struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+			Block
+		}{r.Block.Block.Name, r.Block.Block.Version, *r.Withdrawal}
 	}
 	if len(r.Evidence) > 0 {
 		predicate["evidence"] = r.Evidence

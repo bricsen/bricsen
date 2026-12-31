@@ -515,7 +515,7 @@ beside what it is about.
 
 | What | How it is said | Whose word counts |
 |---|---|---|
-| A block version | `block: {verdict: withdrawn, reason: ...}` in the statement, written by `bricsen attest -withdraw-block "WHY"` | A build of the block's own source repository, for every project. An attestor the project's policy trusts, for that project |
+| A block version | `block: {name: ..., version: ..., verdict: withdrawn, reason: ...}` in the statement, written by `bricsen attest -withdraw-block "WHY"` | A build of the block's own source repository, for every project. An attestor the project's policy trusts, for that project |
 | One claim | `verdict: withdrawn` or `disputed` for the claim, written by `-withdraw CLAIM` or `-dispute CLAIM` | The same two. From the publisher's build it counts for every project, whether or not the policy trusts the publisher for anything |
 | An attestation | A newer statement by the same signer. Each signer's newest word on a claim is the one that counts | Its signer |
 
@@ -524,6 +524,14 @@ says "do not use this" about its own block without having chosen to trust
 that publisher's praise of it. Nobody else can withdraw a block for a
 project unless the project's policy names them, so a stranger cannot take a
 block out of anyone's build.
+
+A word on a block version names the block and the version, and is matched
+by them. A registry can word a version's manifest anew, and a withdrawal
+signed after that still reaches a project that pinned the earlier wording.
+
+Every build of the block's source repository speaks as the one publisher,
+whichever workflow, branch or tag it ran from, since a release usually runs
+from a tag of its own.
 
 A withdrawal is undone only by the signer who made it, with
 `bricsen attest -restore-block`. Of two words from one signer on one day the
@@ -549,6 +557,12 @@ there gives no level. It only undoes what the same signer took away in the
 news before it, which leaves the pinned index's own word standing. The
 choice is still replayed from the pinned index alone. The build of an unchanged project can therefore start to fail on the
 day a block it uses is withdrawn, which is the point.
+
+`resolve` and the MCP server choose from the index they are given. When the
+registry has a newer one, they read the same news, and stop when the block
+the rule chooses was withdrawn since: they do not take it, and do not take
+the next one in its place, because `verify` replays the choice from the
+pinned index alone. Choose from the newest index, or run `bricsen update`.
 
 `-news` names another place to look, a registry index or a folder of signed
 bundles, and `-news off` turns it off. When the registry cannot be reached,

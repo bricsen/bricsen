@@ -742,11 +742,7 @@ func about(signer, issuer, issued, verdict, reason string) doc.Attestation {
 	a.Source = "sha256:" + signer + issued + verdict
 	a.Predicate.ManifestDigest = digestM
 	a.Predicate.Issued = issued
-	a.Predicate.Block = &struct {
-		Verdict string `json:"verdict"`
-		Reason  string `json:"reason"`
-		See     string `json:"see"`
-	}{verdict, reason, ""}
+	a.Predicate.Block = &doc.BlockWord{Name: "json", Version: "1.0.0", Verdict: verdict, Reason: reason}
 	return a
 }
 
@@ -770,6 +766,9 @@ func TestAWithdrawnBlock(t *testing.T) {
 	ranAtHome := gone
 	ranAtHome.Signer.Repo = sourceRepo
 
+	otherVersion, otherName := gone, gone
+	otherVersion.Predicate.Block = &doc.BlockWord{Name: "json", Version: "1.0.1", Verdict: "withdrawn", Reason: "x"}
+	otherName.Predicate.Block = &doc.BlockWord{Name: "yaml", Version: "1.0.0", Verdict: "withdrawn", Reason: "x"}
 	for _, c := range []struct {
 		name string
 		atts []doc.Attestation
@@ -790,7 +789,9 @@ func TestAWithdrawnBlock(t *testing.T) {
 		{"one restores, the other still stands", []doc.Attestation{gone, back, byCurator}, "curator"},
 		{"both words on one day", []doc.Attestation{sameDayBack, gone}, ThePublisher},
 		{"dated after today", []doc.Attestation{later}, ""},
-		{"about another manifest", []doc.Attestation{other}, ""},
+		{"signed when the version's manifest was worded otherwise", []doc.Attestation{other}, ThePublisher},
+		{"about another version", []doc.Attestation{otherVersion}, ""},
+		{"about another block", []doc.Attestation{otherName}, ""},
 		{"a withdrawal does not lapse", []doc.Attestation{lapsed}, ThePublisher},
 	} {
 		in := input("trusted-only", c.atts...)

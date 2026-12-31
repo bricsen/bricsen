@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	gcr "github.com/google/go-containerregistry/pkg/registry"
+
+	"github.com/bricsen/bricsen/internal/doc"
 )
 
 // The fixture block's own release workflow, as a certificate names it, and
@@ -115,6 +118,47 @@ func TestAWithdrawnBlockFromEndToEnd(t *testing.T) {
 	said(t, news, "restored.yaml", index, pruvoBuild, "-role", "publisher", "-issued", "2027-01-12", "-restore-block")
 	if code, out, errs := cli("verify", "-index", index, "-lock", lock, "-unsigned-news", news); code != 0 {
 		t.Fatalf("after the block was restored: exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// A registry can word a version's manifest anew. A withdrawal signed against
+// the new wording still reaches a project that pinned the old one, since the
+// word is on the block version.
+func TestAWithdrawalReachesAProjectThatPinnedAnEarlierWording(t *testing.T) {
+	index := indexOf(t, map[string]string{pruvoAt: callerManifest(t)})
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	lockJSON(t, lock, index, "-acknowledge", "deep-values-overflow-on-drop", "-ensure", "input-length")
+	reworded := indexOf(t, map[string]string{pruvoAt: callerManifest(t) + "\n# worded anew\n"})
+	news := t.TempDir()
+	said(t, news, "withdrawn.yaml", reworded, pruvoBuild, "-role", "publisher", "-issued", "2027-01-10", "-withdraw-block", "it is broken")
+	code, out, errs := cli("verify", "-index", index, "-lock", lock, "-unsigned-news", news)
+	if code != 1 || !strings.Contains(out, "block-withdrawn") {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// resolve chooses from the index it is given, which can be older than the
+// registry's newest. It does not take a block that was withdrawn since, and
+// does not quietly take the next one either: verify replays the choice from
+// that index alone.
+func TestResolveDoesNotTakeABlockWithdrawnSinceItsIndex(t *testing.T) {
+	index := indexOf(t, map[string]string{pruvoAt: callerManifest(t)})
+	news := t.TempDir()
+	said(t, news, "withdrawn.yaml", index, pruvoBuild, "-role", "publisher", "-issued", "2027-01-10", "-withdraw-block", "it is broken")
+	w, err := loadWorld(sources{policy: fixturePolicy(), index: index}, "2027-01-15", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := doc.Request{Capabilities: []string{"serialization.json.parse"}}
+	if c := choose(w, req, accepting{}, io.Discard); c.err != "" || c.entry == nil {
+		t.Fatalf("before the news: %q, entry %v", c.err, c.entry)
+	}
+	if w.news, err = doc.LoadAttestations(news); err != nil {
+		t.Fatal(err)
+	}
+	c := choose(w, req, accepting{}, io.Discard)
+	if !strings.Contains(c.err, "was withdrawn after this index was published: its publisher has withdrawn it: it is broken") || c.entry != nil {
+		t.Fatalf("after the news: %q, entry %v", c.err, c.entry)
 	}
 }
 

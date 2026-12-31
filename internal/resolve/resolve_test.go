@@ -645,11 +645,7 @@ func TestAWithdrawnBlockIsNeverChosen(t *testing.T) {
 		a.Signer.Identity, a.Signer.Issuer = signer, issuer
 		a.Source = "sha256:whole-" + signer + verdict
 		a.Predicate.ManifestDigest, a.Predicate.Issued = m.Digest, "2027-01-20"
-		a.Predicate.Block = &struct {
-			Verdict string `json:"verdict"`
-			Reason  string `json:"reason"`
-			See     string `json:"see"`
-		}{verdict, "it corrupts its output", ""}
+		a.Predicate.Block = &doc.BlockWord{Name: m.Block.Name, Version: m.Block.Version, Verdict: verdict, Reason: "it corrupts its output"}
 		return a
 	}
 	in.Attestations = append(in.Attestations, say(&in.Index[0], "curator", "", "withdrawn"))

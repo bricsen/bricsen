@@ -372,14 +372,21 @@ type Attestation struct {
 		} `json:"claims"`
 		// Block is the signer's word on the block version as a whole,
 		// when the statement has one.
-		Block *struct {
-			Verdict string `json:"verdict"`
-			Reason  string `json:"reason"`
-			See     string `json:"see"`
-		} `json:"block"`
-		Issued  string `json:"issued"`
-		Expires string `json:"expires"`
+		Block   *BlockWord `json:"block"`
+		Issued  string     `json:"issued"`
+		Expires string     `json:"expires"`
 	} `json:"predicate"`
+}
+
+// BlockWord is a signer's word on a block version as a whole. It names the
+// block and version itself: a manifest can be worded anew under the same
+// version, and the word is on the version, not on one wording of it.
+type BlockWord struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+	See     string `json:"see"`
 }
 
 // IndexedManifest is a manifest with the digest of the file it came from.

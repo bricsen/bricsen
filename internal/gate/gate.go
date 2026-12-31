@@ -101,7 +101,7 @@ type Withdrawal struct {
 // Withdrawn reports whether the block version is withdrawn today, and nil
 // when it is not.
 //
-//   - A statement counts when it is about this manifest, is issued by today,
+//   - A statement counts when it names this block and version, is issued by today,
 //     and is signed by a build of the block's source repository or by an
 //     attestor the policy trusts. Which artifact it names does not matter:
 //     the word is on the block version.
@@ -123,7 +123,7 @@ func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
 	for i := range in.Attestations {
 		a := &in.Attestations[i]
 		p := &a.Predicate
-		if p.Block == nil || p.ManifestDigest != m.Digest || p.Issued > in.Today {
+		if p.Block == nil || p.Block.Name != m.Block.Name || p.Block.Version != m.Block.Version || p.Issued > in.Today {
 			continue
 		}
 		by := ""
