@@ -84,7 +84,7 @@ differ decides.
 3. The higher trusted level comes first, in the order proven, audited, fuzzed, tested, asserted.
 4. The higher first-hand level comes first.
 5. The higher stated level comes first.
-6. `supported` comes before `pre-release`.
+6. `released` comes before `pre-release`.
 7. The block with fewer capabilities beyond the request comes first.
 8. The name that sorts first as bytes comes first.
 9. The newer version comes first (below).

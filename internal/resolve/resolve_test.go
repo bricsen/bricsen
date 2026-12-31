@@ -123,7 +123,7 @@ var cases = []struct {
 		name: "the order under trusted-preferred", trust: "trusted-preferred",
 		request: doc.Request{Capabilities: []string{parse}},
 		// Meets the policy first. Then, all backed at proven first-hand: the
-		// supported ones before the pre-release, the exact fit before the block
+		// released ones before the pre-release, the exact fit before the block
 		// with a capability to spare. gamma is backed lower. Then those that do
 		// not meet the policy: by name, and the newer beta first.
 		ranked:   []string{"alpha@1.0.0", "epsilon@1.0.0", "delta@1.0.0", "gamma@2.0.0", "beta@1.1.0", "beta@1.0.0", "zeta@1.0.0"},
