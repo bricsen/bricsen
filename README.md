@@ -66,7 +66,7 @@ project that trusts that attestor.
 | Path | Contents |
 |---|---|
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
-| `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. Each is the file its publisher released, unchanged |
+| `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
 | `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), and the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`) |
 | `examples/` | An example project: its policy and its lockfile |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |

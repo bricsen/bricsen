@@ -1,0 +1,161 @@
+# Written by Bricsen from AWS-LC's public documents, read on 2026-12-31. The AWS-LC project has
+# not reviewed this file and has not signed it. Each claim says where its words come from.
+schema: bricsen/manifest/v0
+block:
+  name: aws-lc
+  version: 5.19.0
+  maturity: released
+  kind: library
+  summary: General-purpose cryptographic library from AWS, a fork of BoringSSL, with machine-checked proofs for some algorithms on some processors
+  solves: Ciphers, hashes, signatures and key exchange for services that encrypt traffic between them, where parts of the implementation are proven and the rest is tested.
+  capabilities:
+    - crypto.primitives
+  languages:
+    - c
+  interfaces:
+    - type: c-library
+      name: libcrypto
+  deployment:
+    targets:
+      - container
+      - microvm
+    requires: []
+source:
+  repo: https://github.com/aws/aws-lc
+  commit: 99ba05918ab9a80159d7404f8aefc2c21fb668ed
+artifacts:
+  - type: git
+    repo: https://github.com/aws/aws-lc
+    commit: 99ba05918ab9a80159d7404f8aefc2c21fb668ed
+claims:
+  - id: tested-on-every-change
+    subjects: ["libcrypto"]
+    kind: functional
+    statement: >
+      Every change is run through positive and negative unit tests, fuzz tests, the address,
+      memory, control-flow-integrity, thread and undefined-behavior sanitizers, and Valgrind.
+    evidence: tested
+    refs:
+      - https://github.com/aws/aws-lc/blob/v5.19.0/README.md
+  - id: sha2-hmac-aes-proven-on-x86-64
+    subjects:
+      - "SHA-384 and SHA-512: EVP_DigestInit, EVP_DigestUpdate, EVP_DigestFinal"
+      - "HMAC with SHA-384: HMAC_CTX_init, HMAC_Init_ex, HMAC_Update, HMAC_Final, HMAC"
+      - "AES-KW and AES-KWP with 256-bit keys: AES_wrap_key, AES_unwrap_key, AES_wrap_key_padded, AES_unwrap_key_padded"
+      - "AES-GCM with 256-bit keys: EVP_CipherInit_ex, EVP_CIPHER_CTX_ctrl, EVP_EncryptUpdate, EVP_DecryptUpdate, EVP_EncryptFinal_ex, EVP_DecryptFinal_ex"
+    kind: functional
+    statement: >
+      On x86-64 these operations behave as a formal specification written in Cryptol defines,
+      for the code Clang 10 produces with the verification repository's build switches.
+      AES-KW(P) is proven for a limited set of input lengths. AES-GCM is proven for whole
+      16-byte blocks, 12-byte IVs and 16-byte tags, without additional data, and against a
+      specification of the optimized algorithm.
+    evidence: proven
+    extent: part
+    proof:
+      tool: SAW, with Cryptol specifications
+      platform: Docker on x86-64. These are the steps the verification repository documents. Bricsen has not run them. They check the AWS-LC commit that repository pins, which may not be this one.
+      reproduce:
+        - git clone https://github.com/awslabs/aws-lc-verification && cd aws-lc-verification && git submodule update --init
+        - docker build --pull --no-cache -f Dockerfile.saw_x86 -t awslc-saw .
+        - docker run -v "$PWD":"$PWD" -w "$PWD" --entrypoint SAW/scripts/x86_64/docker_entrypoint.sh awslc-saw
+        - docker build --pull --no-cache -f Dockerfile.saw_x86_aes_gcm -t awslc-saw-aes-gcm .
+        - docker run -v "$PWD":"$PWD" -w "$PWD" --entrypoint SAW/scripts/x86_64/docker_entrypoint_aes_gcm.sh awslc-saw-aes-gcm
+    conditions:
+      - id: x86-64-with-aes-ni-clmul-avx
+        text: The processor is x86-64 with AES-NI, CLMUL and AVX. For AES-GCM it also has no AVX-512. On any other processor other code runs, which this claim says nothing about.
+        enforced: caller
+      - id: no-engine
+        text: Every ENGINE pointer passed to these operations is null.
+        enforced: caller
+      - id: built-like-the-proof
+        text: The compiler produces code equivalent to what Clang 10 produces with the proof's switches, and does not inline the functions the proof marks noinline.
+        enforced: caller
+    trusted:
+      - specification
+      - allocator
+    refs:
+      - https://github.com/aws/aws-lc/blob/v5.19.0/README.md
+      - https://github.com/awslabs/aws-lc-verification/blob/master/README.md
+      - https://github.com/awslabs/aws-lc-verification/blob/master/SPEC.md
+  - id: sha384-proven-on-aarch64
+    subjects:
+      - "SHA-384: EVP_DigestInit, EVP_DigestUpdate, EVP_DigestFinal"
+    kind: functional
+    statement: >
+      On two kinds of aarch64 processor this operation behaves as a formal specification
+      defines. The C code is proven with SAW and the assembly with NSym, and the result
+      assumes that the two tools agree where their parts meet.
+    evidence: proven
+    extent: part
+    proof:
+      tool: SAW and NSym, with Cryptol specifications
+      platform: Docker. These are the steps the verification repository documents. Bricsen has not run them. They check the AWS-LC commit that repository pins, which may not be this one.
+      reproduce:
+        - git clone https://github.com/awslabs/aws-lc-verification && cd aws-lc-verification && git submodule update --init
+        - docker build --pull --no-cache -f Dockerfile.saw_aarch64 -t awslc-saw-aarch64 .
+        - docker run -v "$PWD":"$PWD" -w "$PWD" --entrypoint SAW/scripts/aarch64/docker_entrypoint.sh awslc-saw-aarch64
+        - docker build --pull --no-cache -f Dockerfile.nsym -t awslc-nsym .
+        - docker run -v "$PWD":"$PWD" -w "$PWD" --entrypoint NSym/scripts/docker_entrypoint.sh awslc-nsym
+    conditions:
+      - id: aarch64-neoverse-n1-or-v1
+        text: The processor is aarch64 of the kind the proof names neoverse-n1 (without SHA512 instructions) or neoverse-v1 (with them).
+        enforced: caller
+      - id: no-engine
+        text: Every ENGINE pointer passed to these operations is null.
+        enforced: caller
+    trusted:
+      - specification
+      - allocator
+    refs:
+      - https://github.com/aws/aws-lc/blob/v5.19.0/README.md
+      - https://github.com/awslabs/aws-lc-verification/blob/master/README.md
+  - id: s2n-bignum-assembly-proven
+    subjects:
+      - "RSA on aarch64: montgomery_s2n_bignum_mul_mont"
+      - "P-256: bignum_montinv_p256, p256_montjscalarmul_selector"
+      - "P-384: the thirteen functions the README lists, among them bignum_montmul_p384_selector and p384_montjscalarmul_selector"
+      - "P-521: the ten functions the README lists, among them bignum_mul_p521_selector and p521_jscalarmul_selector"
+      - "X25519: curve25519_x25519_byte_selector, curve25519_x25519base_byte_selector"
+      - "Ed25519: the seven functions the README lists, among them edwards25519_scalarmulbase_selector"
+    kind: functional
+    statement: >
+      These assembly routines, taken from s2n-bignum, are formally verified in HOL Light.
+      They are building blocks of the algorithms named. Nothing here says that the
+      algorithms built from them are proven.
+    evidence: proven
+    extent: part
+    proof:
+      tool: HOL Light
+      platform: HOL Light installed, with HOLDIR set to its folder. These are the steps s2n-bignum documents, and they take very long. Bricsen has not run them. They check s2n-bignum's own copy of the routines, not the copy inside this AWS-LC commit.
+      reproduce:
+        - git clone https://github.com/awslabs/s2n-bignum && cd s2n-bignum
+        - make -C arm proofs
+        - make -C x86 proofs
+    trusted:
+      - specification
+    conditions:
+      - id: x86-64-or-aarch64
+        text: The processor is x86_64 or aarch64 (aarch64 only for the RSA routine).
+        enforced: caller
+    refs:
+      - https://github.com/aws/aws-lc/blob/v5.19.0/README.md
+      - https://github.com/awslabs/s2n-bignum
+limitations:
+  - id: most-of-the-library-is-unproven
+    kind: unproven
+    text: The proofs cover the operations named in the claims. Everything else, including TLS, X.509, PKCS7, the other ciphers and every other processor, is tested and not proven.
+  - id: proofs-not-tied-to-this-version
+    kind: unproven
+    text: The proofs live in other repositories. AWS-LC's README says they are checked on every change. Bricsen did not re-run them and did not check which AWS-LC commit they were last run against.
+  - id: advisories-in-2026
+    kind: behavior
+    text: Five advisories were published for AWS-LC in March 2026, in X.509 name constraints, CRL checks, PKCS7 verification and AES-CCM tag checking. None is in a part the proofs cover. On 2026-12-31 the OSV database listed no advisory for this commit. Its records for C libraries are by version range, so that is weak evidence.
+  - id: origin-not-signed
+    kind: behavior
+    text: Bricsen found no signature by AWS-LC's build on this release. The artifact is the commit of the tag v5.19.0.
+  - id: fips-is-another-build
+    kind: scope
+    text: AWS-LC holds FIPS 140-3 certificates for its FIPS module versions. This block is the ordinary release, not a validated module.
+x-described-by: "Bricsen, from public sources. Not reviewed by the AWS-LC project."
+x-license: "Apache-2.0 OR ISC for AWS-LC's own files. Files from BoringSSL and OpenSSL keep their original licenses, listed in LICENSE."

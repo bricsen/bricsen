@@ -1,0 +1,61 @@
+# Written by Bricsen from CoreDNS's public documents and registry, read on 2026-12-31. The CoreDNS
+# project has not reviewed this file and has not signed it. Each claim says where its words come from.
+schema: bricsen/manifest/v0
+block:
+  name: coredns
+  version: 1.15.0
+  maturity: released
+  kind: container
+  summary: DNS server built from plugins, the usual way services find each other by name in a Kubernetes cluster
+  solves: Services finding each other by DNS name, from one server whose behavior is set by the plugins in its configuration.
+  capabilities:
+    - discovery.dns
+  languages:
+    - go
+  interfaces:
+    - type: oci-image
+      name: docker.io/coredns/coredns
+  deployment:
+    targets:
+      - container
+    requires: []
+source:
+  repo: https://github.com/coredns/coredns
+  commit: a6fde3fe339c6ec848447e11cc9796be8c97b4e0
+artifacts:
+  - type: oci-image
+    ref: docker.io/coredns/coredns:1.15.0
+    digest: sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26
+  - type: git
+    repo: https://github.com/coredns/coredns
+    commit: a6fde3fe339c6ec848447e11cc9796be8c97b4e0
+claims:
+  - id: reviewed-by-trail-of-bits-in-2022
+    subjects: ["coredns, at the commit audited in January 2022"]
+    kind: security
+    statement: >
+      An independent one-week review with a lightweight threat model found one issue of high
+      severity, in the cache plugin, one medium and seven low.
+    evidence: audited
+    review:
+      audits:
+        - report: https://github.com/trailofbits/publications/blob/master/reviews/CoreDNS.pdf
+          by: Trail of Bits
+          from: "2022-01-10"
+          to: "2022-01-14"
+          covers:
+            commit: 7ee128a53da7ca1ee512422b56f31d4a24ed7b8b
+          scope: Two people for one week, with source code, and a high-level threat model of the plugins.
+          findings: One high (the cache plugin), one medium and seven low. The report has no fix review, and Bricsen did not check where each was fixed.
+limitations:
+  - id: audit-is-short-and-of-2022-code
+    kind: unproven
+    text: The audit was one week long and covers a commit of January 2022. An earlier audit, by Cure53, is from 2018.
+  - id: advisories-since-the-audit
+    kind: behavior
+    text: Nineteen advisory records were published for CoreDNS after the audit. Several of 2026 are of high severity, among them ways around TSIG authentication on DNS over TLS, HTTPS, QUIC and gRPC. On 2026-12-31 the OSV database listed none as affecting 1.15.0.
+  - id: origin-not-signed
+    kind: behavior
+    text: The release files have checksums and no signature, and Bricsen found no signature on the image. So nothing signed ties either artifact to the project's build.
+x-described-by: "Bricsen, from public sources. Not reviewed by the CoreDNS project."
+x-license: "Apache-2.0"

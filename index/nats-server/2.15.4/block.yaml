@@ -1,0 +1,65 @@
+# Written by Bricsen from NATS's public documents and registry, read on 2026-12-31. The NATS
+# project has not reviewed this file and has not signed it. Each claim says where its words come from.
+schema: bricsen/manifest/v0
+block:
+  name: nats-server
+  version: 2.15.4
+  maturity: released
+  kind: container
+  summary: NATS server, a message broker for publish and subscribe, request and reply, and persistent streams
+  solves: Services sending each other events and requests through one broker, with accounts that keep tenants apart.
+  capabilities:
+    - messaging.pubsub
+  used_for:
+    - messaging
+  languages:
+    - go
+  interfaces:
+    - type: oci-image
+      name: docker.io/library/nats
+  deployment:
+    targets:
+      - container
+    requires: []
+source:
+  repo: https://github.com/nats-io/nats-server
+  commit: 0045630c9d65e23d6173642b071d4c5d78d0de87
+artifacts:
+  - type: oci-image
+    ref: docker.io/library/nats:2.15.4
+    digest: sha256:a12897667ebef56d372cf2d3cc18bdea3491c1af362e641e28668f71e83fe23d
+  - type: git
+    repo: https://github.com/nats-io/nats-server
+    commit: 0045630c9d65e23d6173642b071d4c5d78d0de87
+claims:
+  - id: reviewed-by-trail-of-bits-in-2024
+    subjects: ["nats-server, version 2.10.12"]
+    kind: security
+    statement: >
+      An independent review of account isolation, authentication and authorization, TLS
+      between components, encryption of stored streams and input parsing found ten issues:
+      three medium, one low and six for information, none high.
+    evidence: audited
+    review:
+      audits:
+        - report: https://ostif.org/wp-content/uploads/2025/04/NATS-Final-Comprehensive-Report-with-Fix-Review-1.pdf
+          by: Trail of Bits
+          from: "2024-03-18"
+          to: "2024-03-29"
+          covers:
+            version: 2.10.12
+            commit: 121169ea86756a853a418446b9c7591df761b49d
+          scope: Five people, six engineer-weeks, with source code. Account isolation in multitenant use, authentication and authorization including callouts, TLS between components, encryption at rest for streams, and input parsing.
+          findings: The report's fix review records nine of the ten as resolved. One for information, about how the parser treats a carriage return, was not.
+limitations:
+  - id: audit-is-of-2024-code
+    kind: unproven
+    text: The audit covers version 2.10.12, five minor versions before 2.15.4.
+  - id: advisories-since-the-audit
+    kind: behavior
+    text: Twenty-four advisory records were published for nats-server after the audit. Those of November and December 2026 are about MQTT permission bypasses, memory exhaustion before authentication, and leaf node connections. On 2026-12-31 the OSV database listed none as affecting 2.15.4.
+  - id: image-is-built-by-docker
+    kind: behavior
+    text: The image pinned first is Docker Hub's official nats image. Its labels say it was built from the repository nats-io/nats-docker, not from nats-server's own build. The project's release files have checksums and lists of contents and no signature. So nothing signed ties either artifact to the project's build.
+x-described-by: "Bricsen, from public sources. Not reviewed by the NATS project."
+x-license: "Apache-2.0"

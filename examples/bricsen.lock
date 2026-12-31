@@ -28,7 +28,7 @@ blocks:
       request:
         capabilities: [serialization.json.parse]
         languages: [rust]
-      index: sha256:7c0a9e3fc1373ea7f86d45f676568722e3ac18de96d460dad53f416381d6d726
+      index: sha256:abe92510635103f4b75bce3a64a6426ce8d44e3ac98e644d76f65b51a48689c9
       date: 2026-12-31
 unvetted:
   - dependency: some-crate

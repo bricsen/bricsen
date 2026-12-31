@@ -1,0 +1,76 @@
+# Written by Bricsen from Cilium's public documents and registry, read on 2026-12-31. The Cilium
+# project has not reviewed this file. Its build signed the image, not this description of it.
+schema: bricsen/manifest/v0
+block:
+  name: cilium
+  version: 1.20.6
+  maturity: released
+  kind: container
+  summary: Networking for Kubernetes built on eBPF, which connects pods, enforces which may talk to each other, and can encrypt traffic between nodes
+  solves: Deciding and enforcing which services in a cluster may reach which, and carrying their traffic between nodes, without a proxy beside every service.
+  capabilities:
+    - network.policy
+    - transport.tunnel
+  languages:
+    - go
+  interfaces:
+    - type: oci-image
+      name: quay.io/cilium/cilium
+  deployment:
+    targets:
+      - container
+    requires:
+      - "A Kubernetes cluster, where it runs on every node as the network plugin"
+      - "A Linux kernel with eBPF"
+source:
+  repo: https://github.com/cilium/cilium
+  commit: 377d3a6afa357478bf7cabc31ffd86cbc68dab3b
+artifacts:
+  - type: oci-image
+    ref: quay.io/cilium/cilium:v1.20.6
+    digest: sha256:1c74d06a0214bb81b427a4b1f975834664348aad8519b0a1b070b90a0db6fee7
+claims:
+  - id: reviewed-by-ada-logics-in-2022
+    subjects: ["the cilium agent and its policy handling, as of November and December 2022"]
+    kind: security
+    statement: >
+      An independent audit with a threat model, a manual code review, new fuzzers and a
+      review of the release process found no critical or high severity vulnerability. It
+      raised twenty-two security concerns.
+    evidence: audited
+    review:
+      audits:
+        - report: https://ostif.org/wp-content/uploads/2023/02/OSTIF-ADA-Logics-Cilium-Security-Audit.pdf
+          by: Ada Logics
+          from: "2022-11-01"
+          to: "2022-12-31"
+          covers:
+            version: development branch of November and December 2022
+          scope: Threat model, manual code audit, fuzzing and a review against SLSA. The report links to many commits and names no single audited version. It gives the months, not the days.
+          findings: Twenty-two concerns, none critical or high. The project tracks their status in its issue 23121, which Bricsen did not read.
+  - id: fuzzed-on-oss-fuzz
+    subjects: ["policy handling and the parsers the audit's fuzzers reach"]
+    kind: security
+    statement: >
+      The project is fuzzed continuously on OSS-Fuzz. The 2022 audit added thirteen fuzzers,
+      three of them for a third-party dependency.
+    evidence: fuzzed
+    extent: part
+    refs:
+      - https://ostif.org/wp-content/uploads/2023/02/OSTIF-ADA-Logics-Cilium-Security-Audit.pdf
+limitations:
+  - id: audit-is-of-2022-code
+    kind: unproven
+    text: The audit covers the code of late 2022. Nothing independent is on record for the code of 1.20.6.
+  - id: advisories-since-the-audit
+    kind: behavior
+    text: Thirty-four advisories were published for Cilium from 2023 on, one of them critical (July 2026, information disclosure and cluster disruption). On 2026-12-31 the OSV database listed none as affecting 1.20.6.
+  - id: encryption-is-a-setting
+    kind: behavior
+    text: This block is listed for encrypted tunnels because Cilium can encrypt traffic between nodes. Bricsen did not check whether that is on by default.
+    caller_must: Turn on and check transparent encryption before relying on this block for it.
+  - id: only-the-agent-image-is-pinned
+    kind: behavior
+    text: A Cilium installation uses more images, such as the operator. This block pins the agent image alone.
+x-described-by: "Bricsen, from public sources. Not reviewed by the Cilium project."
+x-license: "Apache-2.0"

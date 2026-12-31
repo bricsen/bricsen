@@ -23,6 +23,7 @@ capabilities:
   crypto.primitives: Ciphers, hashes, signatures and key exchange
   identity.workload: Give each workload a verifiable identity
   identity.certificates: Issue and renew certificates
+  network.policy: Enforce which workloads may talk to each other
   proxy.sidecar.mtls: A sidecar proxy that adds mutual TLS
   proxy.l7: A proxy that routes by request content
   rpc.grpc: gRPC client and server

@@ -1,0 +1,102 @@
+# Written by Bricsen from s2n-tls's public documents, read on 2026-12-31. The s2n-tls project
+# has not reviewed this file and has not signed it. Each claim says where its words come from.
+schema: bricsen/manifest/v0
+block:
+  name: s2n-tls
+  version: 1.7.17
+  maturity: released
+  kind: library
+  summary: TLS library in C from AWS, small by design, with machine-checked proofs for parts of it
+  solves: TLS between services, from a library written to be reviewable, where the HMAC code and the memory safety of many entry points are proven and the rest is tested.
+  capabilities:
+    - transport.tls
+  languages:
+    - c
+  interfaces:
+    - type: c-library
+      name: libs2n
+  deployment:
+    targets:
+      - container
+      - microvm
+    requires:
+      - "A libcrypto to link against: AWS-LC (recommended by the project), OpenSSL, BoringSSL or LibreSSL"
+source:
+  repo: https://github.com/aws/s2n-tls
+  commit: 64cc836e9ad9c5178582c964e35b608c478e0501
+artifacts:
+  - type: git
+    repo: https://github.com/aws/s2n-tls
+    commit: 64cc836e9ad9c5178582c964e35b608c478e0501
+claims:
+  - id: analysed-and-fuzzed
+    subjects: ["libs2n"]
+    kind: security
+    statement: >
+      The library is subject to regular static analysis, fuzz testing and penetration testing,
+      and has positive and negative unit tests and end-to-end tests. The project names no
+      tools, dates or reports for these.
+    evidence: fuzzed
+    refs:
+      - https://github.com/aws/s2n-tls/blob/v1.7.17/README.md
+  - id: hmac-equals-its-specification
+    subjects: ["the HMAC functions of the crypto folder"]
+    kind: functional
+    statement: >
+      The HMAC implementation is equivalent to a specification of HMAC written in Cryptol,
+      proven with SAW over the LLVM bitcode of the crypto folder.
+    evidence: proven
+    extent: part
+    proof:
+      tool: SAW, with a Cryptol specification
+      platform: SAW with the Yices and Z3 solvers, and clang. This is the step the repository documents. Bricsen has not run it.
+      reproduce:
+        - make saw
+      statements:
+        - tests/saw/HMAC/spec/HMAC.cry
+    trusted:
+      - specification
+    refs:
+      - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/saw/README.md
+      - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/saw/Makefile
+  - id: entry-points-memory-safe
+    subjects: ["each entry point that has a folder under tests/cbmc/proofs"]
+    kind: safety
+    statement: >
+      Each of these entry points is memory safe within the bounds its proof sets, checked with
+      the C Bounded Model Checker. Calls into the libcrypto are replaced by stubs with
+      contracts, so the libcrypto itself is not covered.
+    evidence: proven
+    extent: part
+    proof:
+      tool: CBMC, the C Bounded Model Checker
+      platform: CBMC, Litani and cbmc-viewer. The repository's workflow "Run CBMC proofs" runs this on pull requests. Bricsen has not run it.
+      reproduce:
+        - cd tests/cbmc/proofs && ./run-cbmc-proofs.py
+    trusted:
+      - foreign-interface
+    refs:
+      - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/cbmc/README.md
+limitations:
+  - id: brings-no-cryptography
+    kind: hazard
+    text: s2n-tls implements the TLS protocol and takes its ciphers, hashes and key exchange from a libcrypto it is linked with. How secure a connection is depends on that library as much as on this one.
+    caller_must: Link a maintained libcrypto and keep it patched. The project recommends AWS-LC.
+  - id: old-protocols-are-implemented
+    kind: behavior
+    text: The library implements SSLv3, TLS 1.0 and 1.1, 3DES and RC4 beside TLS 1.2 and 1.3. Which of them a connection may use depends on the security policy the caller selects. Bricsen did not check the default.
+    caller_must: Select a security policy that allows only the protocol versions and ciphers the service needs.
+  - id: most-of-the-library-is-unproven
+    kind: unproven
+    text: The proofs cover HMAC and the memory safety of some entry points. The repository also holds SAW scripts for the handshake state machine and for cork and uncork, and constant-time checks, which Bricsen did not read. Nothing proves the protocol as a whole.
+  - id: proofs-not-re-run
+    kind: unproven
+    text: The memory-safety proofs are said to be checked on every pull request. Bricsen did not re-run any proof for this release.
+  - id: reviews-without-reports
+    kind: behavior
+    text: The README says two external code reviews and several penetration tests took place. It names no reviewer, date or report, so no claim here is stated as audited.
+  - id: origin-not-signed
+    kind: behavior
+    text: Bricsen found no signature by the project's build on this release. The artifact is the commit of the tag v1.7.17. On 2026-12-31 the OSV database listed no advisory for this commit, which is weak evidence for a C library.
+x-described-by: "Bricsen, from public sources. Not reviewed by the s2n-tls project."
+x-license: "Apache-2.0"
