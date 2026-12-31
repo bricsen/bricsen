@@ -116,8 +116,12 @@ the claims the entry relies on, in the publisher's words. Nothing is accepted fo
 by default. Once the project's code handles one, say so, and the entry records it:
 
 ```
-bricsen resolve ... -acknowledge deep-values-overflow-on-drop -ensure xml-parse-exact=input-limits
+bricsen resolve ... -acknowledge deep-values-overflow-on-drop -ensure input-size
 ```
+
+`-ensure CONDITION` covers every claim that states the condition, and `-ensure CLAIM=CONDITION`
+only one. Claims that state the same condition in the same words share one line here and one
+finding in `verify`.
 
 `verify` reports each one the lockfile does not record, at every trust level.
 

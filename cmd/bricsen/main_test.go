@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/sigstore/sigstore-go/pkg/root"
 	"github.com/sigstore/sigstore-go/pkg/testing/ca"
 )
@@ -393,5 +394,80 @@ func TestVerifyReportsAHazardNobodyAcknowledged(t *testing.T) {
 	code, out, errs := verifyExamples(t, "-lock", path, "-unsigned-attestations", filepath.Join(repoRoot, "examples", "attestations"))
 	if code != 0 || !strings.Contains(out, "WARN [hazard-not-acknowledged]") || !strings.Contains(out, "Pass a small max_depth") {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// A block whose proofs need something from the caller: resolve names it,
+// records it once the project says its code ensures it, and verify accepts
+// exactly the lockfile that records it.
+func TestAConditionLeftToTheCallerGoesFromResolveToVerify(t *testing.T) {
+	manifest, err := os.ReadFile(filepath.Join(repoRoot, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const second = "  - id: json-parse-bounded-work\n"
+	edited := strings.Replace(string(manifest), "enforced: always", "enforced: caller", 1)
+	edited = strings.Replace(edited, second, second+"    conditions:\n      - id: input-length\n"+
+		"        text: The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is.\n        enforced: caller\n", 1)
+	if strings.Count(edited, "enforced: caller") != 2 {
+		t.Fatal("the example manifest no longer has the claims and the condition this test edits")
+	}
+	dir := t.TempDir()
+	block := filepath.Join(dir, "index", "pruvo-json", "0.0.0+git.b240538")
+	if err := os.MkdirAll(block, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(block, "block.yaml"), []byte(edited), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(repoRoot, "examples", "bricsen.policy.yaml")
+	resolve := func(extra ...string) (int, string, string) {
+		args := append([]string{"resolve", "-policy", policy, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15",
+			"-capability", "serialization.json.parse", "-acknowledge", "deep-values-overflow-on-drop"}, extra...)
+		var out, errs bytes.Buffer
+		code := run(args, &out, &errs)
+		return code, out.String(), errs.String()
+	}
+	verify := func(entry string) string {
+		raw, err := os.ReadFile(policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest := doc.Digest(raw)
+		lock := filepath.Join(dir, "bricsen.lock")
+		text := "schema: bricsen/lock/v0\npolicy_digest: " + digest + "\nblocks:\n" + entry
+		if err := os.WriteFile(lock, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out, errs bytes.Buffer
+		run([]string{"verify", "-policy", policy, "-lock", lock, "-index", filepath.Join(dir, "index"), "-today", "2027-01-15"}, &out, &errs)
+		return out.String() + errs.String()
+	}
+
+	code, entry, errs := resolve()
+	if code != 0 || !strings.Contains(errs, "condition input-length (NOT accepted)") || strings.Contains(entry, "caller_ensures") {
+		t.Fatalf("nothing ensured: exit %d\n%s%s", code, entry, errs)
+	}
+	if strings.Count(errs, "condition input-length") != 1 {
+		t.Errorf("a condition that several claims share is printed once:\n%s", errs)
+	}
+	if got := verify(entry); strings.Count(got, "[condition-not-ensured]") != 1 {
+		t.Errorf("verify did not report the open condition once:\n%s", got)
+	}
+
+	code, entry, errs = resolve("-ensure", "input-length")
+	if code != 0 || !strings.Contains(errs, "condition input-length (accepted)") || strings.Count(entry, "caller_ensures") < 2 {
+		t.Fatalf("ensured for every claim: exit %d\n%s%s", code, entry, errs)
+	}
+	if got := verify(entry); strings.Contains(got, "condition") || strings.Contains(got, "hazard") {
+		t.Errorf("verify did not accept what resolve wrote:\n%s", got)
+	}
+
+	code, entry, errs = resolve("-ensure", "json-parse-exact=input-length")
+	if code != 0 || !strings.Contains(errs, "NOT accepted for") || strings.Count(entry, "caller_ensures") != 1 {
+		t.Fatalf("ensured for one claim: exit %d\n%s%s", code, entry, errs)
+	}
+	if got := verify(entry); strings.Count(got, "[condition-not-ensured]") != 1 || strings.Contains(got, `"json-parse-exact"`) {
+		t.Errorf("verify did not report the claims left open:\n%s", got)
 	}
 }

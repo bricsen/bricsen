@@ -222,54 +222,74 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure []string,
 	}
 	duties := gate.Duties(m, claims)
 
-	taken := map[[2]string]bool{}
-	for _, id := range acknowledge {
-		taken[[2]string{"", id}] = true
+	// A flag is used when it accepts something. One that accepts nothing is
+	// a mistake, and saying nothing would leave the duty looking accepted.
+	hazards, conditions := map[string]bool{}, map[[2]string]bool{}
+	for _, d := range duties {
+		for _, c := range d.Claims {
+			conditions[[2]string{c, d.ID}] = true
+			conditions[[2]string{"", d.ID}] = true
+		}
+		if d.Claims == nil {
+			hazards[d.ID] = true
+		}
 	}
+	acknowledged := map[string]bool{}
+	for _, id := range acknowledge {
+		if !hazards[id] {
+			return fmt.Sprintf("-acknowledge %q: the chosen block lists no hazard by that id", id)
+		}
+		acknowledged[id] = true
+	}
+	taken := map[[2]string]bool{}
 	for _, v := range ensure {
-		claim, condition, err := pair("ensure", v)
-		if err != nil {
-			return err.Error()
+		claim, condition, found := strings.Cut(v, "=")
+		if !found {
+			claim, condition = "", v
+		}
+		if condition == "" || !conditions[[2]string{claim, condition}] {
+			return fmt.Sprintf("-ensure %q: write CONDITION, or CLAIM=CONDITION, for a condition left to the caller on a claim the entry relies on", v)
 		}
 		taken[[2]string{claim, condition}] = true
 	}
-	acknowledged := []string{}
+
 	ensured := map[string][]string{}
 	open := 0
 	for _, d := range duties {
-		key := [2]string{d.Claim, d.ID}
+		if d.Claims == nil {
+			mark := "accepted"
+			if !acknowledged[d.ID] {
+				mark = "NOT accepted"
+				open++
+			}
+			fmt.Fprintf(stderr, "hazard %s (%s): %s\n", d.ID, mark, d.Sentence())
+			continue
+		}
+		missing := 0
+		for _, c := range d.Claims {
+			if taken[[2]string{"", d.ID}] || taken[[2]string{c, d.ID}] {
+				ensured[c] = append(ensured[c], d.ID)
+			} else {
+				missing++
+			}
+		}
 		mark := "accepted"
 		switch {
-		case !taken[key]:
+		case missing == len(d.Claims):
 			mark = "NOT accepted"
+		case missing > 0:
+			mark = fmt.Sprintf("NOT accepted for %d of them", missing)
+		}
+		if missing > 0 {
 			open++
-		case d.Claim == "":
-			acknowledged = append(acknowledged, d.ID)
-		default:
-			ensured[d.Claim] = append(ensured[d.Claim], d.ID)
 		}
-		delete(taken, key)
-		if d.Claim == "" {
-			fmt.Fprintf(stderr, "hazard %s (%s): %s\n", d.ID, mark, d.Sentence())
-		} else {
-			fmt.Fprintf(stderr, "claim %s holds only if the caller ensures %s (%s): %s\n", d.Claim, d.ID, mark, d.Sentence())
-		}
-	}
-	for _, id := range acknowledge {
-		if taken[[2]string{"", id}] {
-			return fmt.Sprintf("-acknowledge %q: the chosen block lists no hazard by that id", id)
-		}
-	}
-	for _, v := range ensure {
-		if claim, condition, _ := pair("ensure", v); taken[[2]string{claim, condition}] {
-			return fmt.Sprintf("-ensure %s: that is not a condition left to the caller on a claim the entry relies on", v)
-		}
+		fmt.Fprintf(stderr, "condition %s (%s): %s only if the caller ensures this, and nothing checks it: %s\n", d.ID, mark, d.Holds(), d.Sentence())
 	}
 	if open > 0 {
-		fmt.Fprintf(stderr, "Not accepted: %d. Accept a hazard with -acknowledge ID and a condition with -ensure CLAIM=CONDITION, once the project's code handles it. Until then verify reports them.\n", open)
+		fmt.Fprintf(stderr, "Not accepted: %d. Accept a hazard with -acknowledge ID and a condition with -ensure CONDITION, once the project's code handles it. Until then verify reports them.\n", open)
 	}
-	if len(acknowledged) > 0 {
-		entry["acknowledged_limitations"] = acknowledged
+	if len(acknowledge) > 0 {
+		entry["acknowledged_limitations"] = []string(acknowledge)
 	}
 	for _, r := range relied {
 		r := r.(map[string]any)

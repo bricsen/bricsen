@@ -438,3 +438,38 @@ func TestWhatTheCallerMustDoIsNeverSilent(t *testing.T) {
 		}
 	}
 }
+
+// Claims that state the same condition share one finding, which names the
+// claims still open, so that a block with many claims stays readable.
+func TestAConditionSharedByClaimsIsReportedOnce(t *testing.T) {
+	in := input("trusted-only", att(curator, "first-hand", "2027-01-01",
+		[3]string{claimExact, "confirmed", "proven"}, [3]string{"bounded", "confirmed", "proven"}))
+	size := []doc.Condition{{ID: "size-limit", Text: "The input is under 1 MiB.", Enforced: "caller"}}
+	in.Index[0].Claims[0].Conditions = size
+	in.Index[0].Claims = append(in.Index[0].Claims,
+		doc.Claim{ID: "bounded", Evidence: "proven", Conditions: size},
+		doc.Claim{ID: "other-text", Evidence: "proven",
+			Conditions: []doc.Condition{{ID: "size-limit", Text: "The input is under 1 GiB.", Enforced: "caller"}}})
+	b := &in.Lock.Blocks[0]
+	b.ReliedOn = append(b.ReliedOn, doc.Relied{Claim: "bounded", EffectiveLevel: "proven"})
+
+	fs := Evaluate(in)
+	if codes(fs) != "FAIL condition-not-ensured" || !strings.Contains(fs[0].Message, claimExact) || !strings.Contains(fs[0].Message, "bounded") {
+		t.Fatalf("two claims, one condition: %v", fs)
+	}
+	b.ReliedOn[0].CallerEnsures = []string{"size-limit"}
+	fs = Evaluate(in)
+	if codes(fs) != "FAIL condition-not-ensured" || strings.Contains(fs[0].Message, claimExact) || !strings.Contains(fs[0].Message, "bounded") {
+		t.Fatalf("ensured for one claim only: %v", fs)
+	}
+	b.ReliedOn[1].CallerEnsures = []string{"size-limit"}
+	if fs = Evaluate(in); len(fs) != 0 {
+		t.Fatalf("ensured for both: %v", fs)
+	}
+	// The same id with other words is another condition, and is not merged.
+	b.ReliedOn = append(b.ReliedOn, doc.Relied{Claim: "other-text", EffectiveLevel: "asserted"})
+	fs = Evaluate(in)
+	if codes(fs) != "FAIL condition-not-ensured" || !strings.Contains(fs[0].Message, "1 GiB") {
+		t.Fatalf("same id, other text: %v", fs)
+	}
+}

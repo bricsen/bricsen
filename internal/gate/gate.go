@@ -280,18 +280,26 @@ func Evaluate(in *Input) []Finding {
 				ensured[[2]string{r.Claim, id}] = true
 			}
 		}
-		duties := Duties(&m.Manifest, relied)
-		for _, d := range duties {
-			switch {
-			case d.Claim == "" && !acknowledged[d.ID]:
-				add(severity(trust, Fail, Warn, Warn), "hazard-not-acknowledged", name,
-					"known hazard %q is not acknowledged in the lockfile: %s", d.ID, d.Sentence())
-			case d.Claim != "" && !ensured[[2]string{d.Claim, d.ID}]:
-				add(severity(trust, Fail, Warn, Warn), "condition-not-ensured", name,
-					"claim %q holds only if the caller ensures %q, which nothing checks, and the lockfile does not say this project does: %s",
-					d.Claim, d.ID, d.Sentence())
+		for _, d := range Duties(&m.Manifest, relied) {
+			if d.Claims == nil {
+				if !acknowledged[d.ID] {
+					add(severity(trust, Fail, Warn, Warn), "hazard-not-acknowledged", name,
+						"known hazard %q is not acknowledged in the lockfile: %s", d.ID, d.Sentence())
+				}
+				continue
 			}
-			delete(ensured, [2]string{d.Claim, d.ID})
+			var open []string
+			for _, claim := range d.Claims {
+				if !ensured[[2]string{claim, d.ID}] {
+					open = append(open, claim)
+				}
+				delete(ensured, [2]string{claim, d.ID})
+			}
+			if len(open) > 0 {
+				add(severity(trust, Fail, Warn, Warn), "condition-not-ensured", name,
+					"%s only if the caller ensures %q, which nothing checks, and the lockfile does not say this project does: %s",
+					holds(open), d.ID, d.Sentence())
+			}
 		}
 		for _, r := range b.ReliedOn {
 			for _, id := range r.CallerEnsures {
@@ -353,11 +361,20 @@ func Failed(findings []Finding) bool {
 	return false
 }
 
+// holds starts a sentence about claims that depend on something.
+func holds(claims []string) string {
+	if len(claims) == 1 {
+		return fmt.Sprintf("claim %q holds", claims[0])
+	}
+	return fmt.Sprintf("claims %q hold", claims)
+}
+
 // Duty is something the code around a block has to do, which nothing checks
-// for it: a known hazard of the block, or a condition of a claim that is
-// left to the caller. Claim is empty for a hazard.
+// for it: a known hazard of the block, or a condition that is left to the
+// caller. Claims lists the claims a condition belongs to, and is nil for a
+// hazard. Claims that state the same condition, by id and text, share a duty.
 type Duty struct {
-	Claim      string
+	Claims     []string
 	ID         string
 	Text       string
 	CallerMust string
@@ -372,9 +389,13 @@ func (d Duty) Sentence() string {
 	return text
 }
 
+// Holds starts a sentence about the claims that depend on the duty.
+func (d Duty) Holds() string { return holds(d.Claims) }
+
 // Duties lists what a project takes on with a block when it relies on the
 // given claims: every hazard, in the manifest's order, and then every
-// condition of those claims that is left to the caller.
+// condition of those claims that is left to the caller, in the order the
+// manifest first states it.
 func Duties(m *doc.Manifest, relied []string) []Duty {
 	var out []Duty
 	for _, l := range m.Limitations {
@@ -386,14 +407,23 @@ func Duties(m *doc.Manifest, relied []string) []Duty {
 	for _, id := range relied {
 		on[id] = true
 	}
+	at := map[[2]string]int{}
 	for _, c := range m.Claims {
 		if !on[c.ID] {
 			continue
 		}
 		for _, cond := range c.Conditions {
-			if cond.Enforced == "caller" {
-				out = append(out, Duty{Claim: c.ID, ID: cond.ID, Text: cond.Text})
+			if cond.Enforced != "caller" {
+				continue
 			}
+			key := [2]string{cond.ID, cond.Text}
+			i, seen := at[key]
+			if !seen {
+				i = len(out)
+				at[key] = i
+				out = append(out, Duty{Claims: []string{}, ID: cond.ID, Text: cond.Text})
+			}
+			out[i].Claims = append(out[i].Claims, c.ID)
 		}
 	}
 	return out
