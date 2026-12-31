@@ -106,7 +106,8 @@ func provenance(result *verify.VerificationResult) (*doc.Provenance, error) {
 	var p doc.Provenance
 	cert := result.Signature.Certificate
 	p.Builder.Identity, p.Builder.Issuer = cert.SubjectAlternativeName, cert.Issuer
-	p.Repo, p.Commit = cert.SourceRepositoryURI, cert.SourceRepositoryDigest
+	p.Repo, p.Commit = source(cert.Issuer, cert.SourceRepositoryURI, cert.SourceRepositoryDigest,
+		cert.GithubWorkflowRepository, cert.GithubWorkflowSHA)
 	for _, subject := range st.Subject {
 		sum := subject.Digest["sha256"]
 		if !lowerHex(sum, 64) {
@@ -115,6 +116,25 @@ func provenance(result *verify.VerificationResult) (*doc.Provenance, error) {
 		p.Files = append(p.Files, "sha256:"+sum)
 	}
 	return &p, nil
+}
+
+// githubActions is the issuer of certificates for GitHub Actions jobs.
+const githubActions = "https://token.actions.githubusercontent.com"
+
+// source is the repository and commit a certificate says the build ran from.
+// An older GitHub Actions certificate says so only in fields of its own:
+// the repository as OWNER/NAME and the commit. They are read when the newer
+// fields are absent, so that the commit is still there to be compared.
+func source(issuer, repo, commit, githubRepo, githubCommit string) (string, string) {
+	if issuer == githubActions {
+		if repo == "" && githubRepo != "" {
+			repo = "https://github.com/" + githubRepo
+		}
+		if commit == "" {
+			commit = githubCommit
+		}
+	}
+	return repo, commit
 }
 
 // Attestation checks the bundle's signature against the trusted root and
