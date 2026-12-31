@@ -169,8 +169,11 @@ func attestation(result *verify.VerificationResult) (*doc.Attestation, error) {
 	}
 
 	var a doc.Attestation
-	a.Signer.Identity = result.Signature.Certificate.SubjectAlternativeName
-	a.Signer.Issuer = result.Signature.Certificate.Issuer
+	cert := result.Signature.Certificate
+	a.Signer.Identity = cert.SubjectAlternativeName
+	a.Signer.Issuer = cert.Issuer
+	a.Signer.Repo, _ = source(cert.Issuer, cert.SourceRepositoryURI, cert.SourceRepositoryDigest,
+		cert.GithubWorkflowRepository, cert.GithubWorkflowSHA)
 
 	// One subject may name the artifact by a commit, by a digest, or by
 	// both. Both are kept, since which one counts depends on the artifact

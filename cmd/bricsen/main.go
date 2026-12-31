@@ -142,6 +142,10 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	unsignedDir := fs.String("unsigned-attestations", "",
 		"read attestations from plain YAML files in this folder, WITHOUT checking who signed them")
 	today := fs.String("today", "", "the date to check against, as YYYY-MM-DD (default: today, UTC)")
+	newsFrom := fs.String("news", "",
+		"where to look for what was withdrawn or disputed since the pinned index: oci://REGISTRY/NAME, a folder of signed bundles, or off (default: the newest index of the registry the lockfile's index came from)")
+	unsignedNews := fs.String("unsigned-news", "",
+		"read such news from plain YAML files in this folder, WITHOUT checking who signed them")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -164,8 +168,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 				"give a folder, or oci://REGISTRY/NAME for an index in a registry")
 		}
 	}
+	var at located
 	if err == nil {
-		var at located
 		if at, err = locate(*indexDir, *signedDir, *unsignedDir, stderr); err == nil {
 			*indexDir, *signedDir = at.index, at.signed
 		}
@@ -181,13 +185,22 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	}
 	var files offered
 	files.addUnsigned(in.Attestations)
-	if *signedDir != "" {
-		var trusted *root.TrustedRoot
+	// The trusted root is loaded once, and only when something signed is read.
+	var trusted *root.TrustedRoot
+	trust := func() (*root.TrustedRoot, error) {
+		if trusted != nil {
+			return trusted, nil
+		}
+		var err error
 		if *rootPath != "" {
 			trusted, err = root.NewTrustedRootFromPath(*rootPath)
 		} else {
 			trusted, err = root.FetchTrustedRoot()
 		}
+		return trusted, err
+	}
+	if *signedDir != "" {
+		trusted, err := trust()
 		if err != nil {
 			fmt.Fprintln(stderr, "bricsen verify: could not load the Sigstore trusted root:", err)
 			return 2
@@ -217,7 +230,19 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "note: no attestations were given, so every claim counts as asserted.")
 	}
 
+	// A pinned index never changes, so what was withdrawn after it was
+	// published has to be looked for somewhere newer.
+	var unchecked string
+	if in.News, unchecked, err = loadNews(*newsFrom, *unsignedNews, at.pinned, trust, stderr); err != nil {
+		fmt.Fprintln(stderr, "bricsen verify:", err)
+		return 2
+	}
+
 	findings := gate.Evaluate(&in)
+	if unchecked != "" {
+		findings = append(findings, gate.Finding{Severity: gate.Warn, Code: "news-not-checked", Subject: "bricsen.lock",
+			Message: "could not look for blocks withdrawn since the pinned index: " + unchecked})
+	}
 	snapshot := snapshotOf(in.Index, files)
 	chosen, replayed := resolve.Replay(&in, snapshot)
 	findings = append(findings, chosen...)

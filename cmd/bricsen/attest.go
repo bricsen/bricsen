@@ -46,6 +46,10 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&dispute, "dispute", "a claim you found to be wrong (repeatable)")
 	fs.Var(&withdraw, "withdraw", "a claim you no longer vouch for (repeatable)")
 	fs.Var(&evidence, "evidence", "where the work can be seen, as TYPE=URL; types: ci-run, report, ledger-entry, other (repeatable)")
+	withdrawBlock := fs.String("withdraw-block", "",
+		"say that nobody should use this block version, and why, in a sentence; it counts from a build of the block's own repository or from an attestor a project trusts")
+	restoreBlock := fs.Bool("restore-block", false, "take back your own earlier -withdraw-block")
+	see := fs.String("see", "", "with -withdraw-block or -restore-block: where more is written, such as an advisory, as a URL")
 	issued := fs.String("issued", "", "the issue date, as YYYY-MM-DD (default: today, UTC)")
 	expires := fs.String("expires", "", "the date it stops counting, as YYYY-MM-DD (default: never)")
 	out := fs.String("out", "", "write to this file (default: print the unsigned statement)")
@@ -87,6 +91,16 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	for _, id := range withdraw {
 		r.Claims = append(r.Claims, attest.Claim{ID: id, Verdict: "withdrawn"})
+	}
+	switch {
+	case *withdrawBlock != "" && *restoreBlock:
+		return fail("-withdraw-block and -restore-block say opposite things; give one")
+	case *withdrawBlock != "":
+		r.Withdrawal = &attest.Block{Verdict: "withdrawn", Reason: *withdrawBlock, See: *see}
+	case *restoreBlock:
+		r.Withdrawal = &attest.Block{Verdict: "restored", See: *see}
+	case *see != "":
+		return fail("-see goes with -withdraw-block or -restore-block")
 	}
 	for _, v := range evidence {
 		kind, url, err := pair("evidence", v)

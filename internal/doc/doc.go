@@ -349,6 +349,11 @@ type Attestation struct {
 	Signer struct {
 		Identity string `json:"identity"`
 		Issuer   string `json:"issuer"`
+		// Repo is the source repository the signing certificate says the
+		// job ran from, or empty when it does not say. A workflow can be
+		// called from another repository, and its address alone does not
+		// show which one ran it.
+		Repo string `json:"repo"`
 	} `json:"signer"`
 	Subject Artifact `json:"subject"`
 	// Source is the digest of the file the attestation was read from.
@@ -362,6 +367,13 @@ type Attestation struct {
 			Verdict string `json:"verdict"`
 			Level   string `json:"level"`
 		} `json:"claims"`
+		// Block is the signer's word on the block version as a whole,
+		// when the statement has one.
+		Block *struct {
+			Verdict string `json:"verdict"`
+			Reason  string `json:"reason"`
+			See     string `json:"see"`
+		} `json:"block"`
 		Issued  string `json:"issued"`
 		Expires string `json:"expires"`
 	} `json:"predicate"`

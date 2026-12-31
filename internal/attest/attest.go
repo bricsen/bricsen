@@ -38,6 +38,16 @@ type Request struct {
 	Evidence []Evidence
 	Issued   string
 	Expires  string
+	// Withdrawal is the signer's word on the block version as a whole, or nil.
+	Withdrawal *Block
+}
+
+// Block is the signer's word on a block version as a whole: "withdrawn",
+// with a reason, or "restored".
+type Block struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason,omitempty"`
+	See     string `json:"see,omitempty"`
 }
 
 // PickArtifact chooses which of the block's artifacts an attestation is about.
@@ -82,8 +92,11 @@ func Statement(r Request) ([]byte, error) {
 	if r.Block == nil {
 		return nil, fmt.Errorf("no block")
 	}
-	if len(r.Claims) == 0 {
-		return nil, fmt.Errorf("an attestation must speak about at least one claim")
+	if len(r.Claims) == 0 && r.Withdrawal == nil {
+		return nil, fmt.Errorf("an attestation must speak about at least one claim, or about the block as a whole")
+	}
+	if r.Claims == nil {
+		r.Claims = []Claim{}
 	}
 	known := map[string]bool{}
 	for _, c := range r.Block.Claims {
@@ -135,6 +148,9 @@ func Statement(r Request) ([]byte, error) {
 		"basis":           r.Basis,
 		"claims":          r.Claims,
 		"issued":          r.Issued,
+	}
+	if r.Withdrawal != nil {
+		predicate["block"] = r.Withdrawal
 	}
 	if len(r.Evidence) > 0 {
 		predicate["evidence"] = r.Evidence

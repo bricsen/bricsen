@@ -163,6 +163,10 @@ func Select(in *gate.Input, req doc.Request) Result {
 			res.Excluded = append(res.Excluded, Excluded{ref, "its publisher has deprecated it"})
 			continue
 		}
+		if w := gate.Withdrawn(in, m); w != nil {
+			res.Excluded = append(res.Excluded, Excluded{ref, w.ByWhom() + " has withdrawn it: " + w.Reason})
+			continue
+		}
 		pinned := false
 		for _, a := range m.Artifacts {
 			if a.Pin() != "" {
@@ -183,6 +187,9 @@ func Select(in *gate.Input, req doc.Request) Result {
 			l := gate.EffectiveLevel(in, m, c.Artifact, claim.ID, claim.Evidence)
 			c.Levels[claim.ID] = l.Any
 			c.FirstHandLevels[claim.ID] = l.FirstHand
+			if l.Withdrawn && disputed == "" {
+				disputed = fmt.Sprintf("its publisher has taken back its claim %q", claim.ID)
+			}
 			if l.Disputed != "" && disputed == "" {
 				disputed = fmt.Sprintf("attestor %q disputes its claim %q", l.Disputed, claim.ID)
 			}

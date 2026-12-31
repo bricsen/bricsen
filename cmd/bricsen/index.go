@@ -13,8 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sigstore/sigstore-go/pkg/root"
+
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/registry"
+	"github.com/bricsen/bricsen/internal/signed"
 )
 
 // indexUsage describes the -index flag wherever it is offered.
@@ -166,4 +169,59 @@ func indexCmd(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "pushed %d manifest(s) to %s\n", len(index), strings.TrimPrefix(*to, registry.Scheme))
 	fmt.Fprintln(stdout, registry.Scheme+pinned)
 	return 0
+}
+
+// loadNews reads what has been signed since the index a lockfile pins, for
+// the gate to take from it what takes something away. from is the -news
+// value: a registry index, a folder of signed bundles, "off", or empty for
+// the newest index of the registry the pinned one came from. pinned is that
+// index, or empty when the index was not read from a registry.
+//
+// problem says why the news could not be looked for. That is not an error:
+// a build must be able to run without the registry, and is told.
+func loadNews(from, unsigned, pinned string, trust func() (*root.TrustedRoot, error), notes io.Writer) (news []doc.Attestation, problem string, err error) {
+	if unsigned != "" {
+		if news, err = doc.LoadAttestations(unsigned); err != nil {
+			return nil, "", err
+		}
+		fmt.Fprintln(notes, "warning: news was read unsigned. Nothing proves who wrote it. Do not rely on this result.")
+	}
+	if from == "off" {
+		return news, "", nil
+	}
+	if from == "" {
+		if pinned == "" {
+			return news, "", nil
+		}
+		name, _, _ := strings.Cut(pinned, "@")
+		from = registry.Scheme + name
+	}
+	dir := from
+	if strings.HasPrefix(from, registry.Scheme) {
+		cache, err := cacheDir()
+		if err != nil {
+			return news, err.Error(), nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), fetchTimeout)
+		defer cancel()
+		got, err := registry.Fetch(ctx, from, cache, registryOptions)
+		if err != nil {
+			return news, err.Error(), nil
+		}
+		if got.Pinned == pinned || got.Signed == "" {
+			// The pinned index is the newest, or the newest has nothing signed.
+			return news, "", nil
+		}
+		fmt.Fprintf(notes, "news read from %s\n", got.Pinned)
+		dir = got.Signed
+	}
+	trusted, err := trust()
+	if err != nil {
+		return nil, "", fmt.Errorf("could not load the Sigstore trusted root: %w", err)
+	}
+	got, err := signed.LoadDir(dir, trusted)
+	if err != nil {
+		return nil, "", err
+	}
+	return append(news, got.Attestations...), "", nil
 }

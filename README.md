@@ -506,6 +506,58 @@ signing use a throwaway certificate authority, so they leave nothing in a public
 bundles in `signed/` were signed with Sigstore's public services, and the tests check those
 signatures against a copy of Sigstore's public root.
 
+## Withdrawing
+
+Three things can be taken back, each by a signed statement in the same
+format as any attestation. Nothing is deleted: the index keeps every version
+it ever published, and a statement that takes something back is added
+beside what it is about.
+
+| What | How it is said | Whose word counts |
+|---|---|---|
+| A block version | `block: {verdict: withdrawn, reason: ...}` in the statement, written by `bricsen attest -withdraw-block "WHY"` | A build of the block's own source repository, for every project. An attestor the project's policy trusts, for that project |
+| One claim | `verdict: withdrawn` or `disputed` for the claim, written by `-withdraw CLAIM` or `-dispute CLAIM` | The same two. From the publisher's build it counts for every project, whether or not the policy trusts the publisher for anything |
+| An attestation | A newer statement by the same signer. Each signer's newest word on a claim is the one that counts | Its signer |
+
+Taking away needs less trust than giving. A project believes a publisher that
+says "do not use this" about its own block without having chosen to trust
+that publisher's praise of it. Nobody else can withdraw a block for a
+project unless the project's policy names them, so a stranger cannot take a
+block out of anyone's build.
+
+A withdrawal is undone only by the signer who made it, with
+`bricsen attest -restore-block`. Of two words from one signer on one day the
+withdrawal counts. A withdrawal does not lapse on an `expires` date.
+
+What each command does:
+
+| | `trusted-only` | `trusted-preferred` | `open` |
+|---|---|---|---|
+| `verify`, a pinned block version is withdrawn (`block-withdrawn`) | fails | fails | warns |
+| `verify`, the publisher took back a claim the project relies on (`claim-withdrawn`) | fails | warns | warns |
+| `verify`, a trusted attestor disputes such a claim (`claim-disputed`), or its backing is gone (`claim-weakened`) | fails | warns | warns |
+| `resolve` and the MCP server | never choose a withdrawn version, by the rule or by `-pick`, and list it with the reason. A block with a claim its publisher took back does not meet the policy | | |
+| `update` | chooses again, so it moves off a withdrawn version to the next block that qualifies, says why, and stops for a decision when there is none | | |
+
+### Learning of it with a pinned index
+
+A lockfile names the exact index its blocks were chosen from, and that index
+never changes. So `verify` also looks at the newest index of the same
+registry and reads from it only what takes something away: a block
+withdrawn or restored, a claim disputed or withdrawn. A confirmation found
+there adds nothing, and the choice is still replayed from the pinned index
+alone. The build of an unchanged project can therefore start to fail on the
+day a block it uses is withdrawn, which is the point.
+
+`-news` names another place to look, a registry index or a folder of signed
+bundles, and `-news off` turns it off. When the registry cannot be reached,
+`verify` goes on and warns `news-not-checked`. An index read from a folder
+has no registry to ask, so give `-news` there.
+
+A copy of `bricsen` from before this format does not know the `block` field.
+It sets such a statement aside as off schema, and so does not see the
+withdrawal.
+
 ## Check your changes
 
 ```bash
