@@ -33,7 +33,7 @@ artifacts:
     commit: 0045630c9d65e23d6173642b071d4c5d78d0de87
 claims:
   - id: reviewed-by-trail-of-bits-in-2024
-    subjects: ["nats-server, version 2.10.12"]
+    subjects: ["nats-server 2.10.12, with the libraries nats-io/jwt 2.5.5 and nats-io/nkeys 0.4.7"]
     kind: security
     statement: >
       An independent review of account isolation, authentication and authorization, TLS
@@ -49,7 +49,7 @@ claims:
           covers:
             version: 2.10.12
             commit: 121169ea86756a853a418446b9c7591df761b49d
-          scope: Five people, six engineer-weeks, with source code. Account isolation in multitenant use, authentication and authorization including callouts, TLS between components, encryption at rest for streams, and input parsing.
+          scope: Five people, six engineer-weeks, with source code. Three targets, so the ten findings are spread over nats-server 2.10.12, nats-io/jwt 2.5.5 and nats-io/nkeys 0.4.7. Account isolation in multitenant use, authentication and authorization including callouts, TLS between components, encryption at rest for streams, and input parsing.
           findings: The report's fix review records nine of the ten as resolved. One for information, about how the parser treats a carriage return, was not.
 limitations:
   - id: audit-is-of-2024-code
@@ -57,7 +57,7 @@ limitations:
     text: The audit covers version 2.10.12, five minor versions before 2.15.4.
   - id: advisories-since-the-audit
     kind: behavior
-    text: Twenty-four advisory records were published for nats-server after the audit. Those of November and December 2026 are about MQTT permission bypasses, memory exhaustion before authentication, and leaf node connections. On 2026-12-31 the OSV database listed none as affecting 2.15.4.
+    text: The OSV database holds twenty-five vulnerabilities for nats-server published after the audit. Those of November and December 2026 include a command injection through MQTT SUBSCRIBE (high), memory exhaustion before authentication (high), a crash over WebSocket, MQTT permission bypasses and leaf node issues. On 2026-12-31 a query of OSV for the Go module github.com/nats-io/nats-server/v2 at 2.15.4 returned none. Records filed under the older module path without /v2 name no fixed version and were not counted as affecting it.
   - id: image-is-built-by-docker
     kind: behavior
     text: The image pinned first is Docker Hub's official nats image. Its labels say it was built from the repository nats-io/nats-docker, not from nats-server's own build. The project's release files have checksums and lists of contents and no signature. So nothing signed ties either artifact to the project's build.

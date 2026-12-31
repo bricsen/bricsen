@@ -31,12 +31,17 @@ artifacts:
     commit: a6fde3fe339c6ec848447e11cc9796be8c97b4e0
 claims:
   - id: reviewed-by-trail-of-bits-in-2022
-    subjects: ["coredns, at the commit audited in January 2022"]
+    subjects: ["the coredns core server and nineteen of its fifty-two plugins, at the commit audited in January 2022"]
     kind: security
     statement: >
-      An independent review from 10 to 14 January 2022, with a lightweight threat model, found
-      fifteen issues: one of high severity, in the cache plugin, one medium, seven low, five
-      for information and one of undetermined severity.
+      An independent review from 10 to 14 January 2022 found fifteen issues: one of high
+      severity, in the cache plugin, one medium, seven low, five for information and one of
+      undetermined severity. It covered the core DNS server, the plugin-loading logic and
+      nineteen of the fifty-two built-in plugins: kubernetes, tls, file, log, loop, reload,
+      etcd, prometheus, errors, grpc, pprof, azure, route53, health, loadbalance, ready,
+      forward, cache and acl. The auditors say they could not test the other plugins
+      comprehensively. The lightweight threat model was of the core logic and common data
+      flows, not of the plugins.
     evidence: audited
     review:
       audits:
@@ -46,7 +51,7 @@ claims:
           to: "2022-01-14"
           covers:
             commit: 7ee128a53da7ca1ee512422b56f31d4a24ed7b8b
-          scope: Two consultants and four person-weeks of effort, as the report counts it, with source code, and a high-level threat model of the plugins.
+          scope: Two consultants and four person-weeks of effort, as the report counts it, with source code. The core server, plugin loading, nineteen of fifty-two plugins, fuzzing of some components and static analysis of the whole codebase. The threat model is lightweight and covers the core logic and common data flows.
           findings: One high (the cache plugin does not account for hash collisions), one medium, seven low, five for information and one undetermined. The report has no fix review, and Bricsen did not check where each was fixed.
 limitations:
   - id: audit-is-short-and-of-2022-code
@@ -54,7 +59,7 @@ limitations:
     text: The audit ran for five days and covers a commit of January 2022. The project's README names an earlier audit, by Cure53 in March 2018.
   - id: advisories-since-the-audit
     kind: behavior
-    text: Nineteen advisory records were published for CoreDNS after the audit. Several of 2026 are of high severity, among them ways around TSIG authentication on DNS over TLS, HTTPS, QUIC and gRPC. On 2026-12-31 the OSV database listed none as affecting 1.15.0.
+    text: The OSV database holds nineteen vulnerabilities for CoreDNS published after the audit. Several of 2026 are of high severity, among them ways around TSIG authentication on DNS over TLS, HTTPS, QUIC and gRPC. On 2026-12-31 a query of OSV for the Go module at 1.15.0 returned none.
   - id: origin-not-signed
     kind: behavior
     text: The release files have checksums and no signature, and Bricsen found no signature on the image. So nothing signed ties either artifact to the project's build.

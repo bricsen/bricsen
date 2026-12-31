@@ -7,7 +7,7 @@ block:
   maturity: released
   kind: library
   summary: TLS library in C from AWS, small by design, with machine-checked proofs for parts of it
-  solves: TLS between services, from a library written to be reviewable, where the HMAC code and the memory safety of many entry points are proven and the rest is tested.
+  solves: TLS between services, from a library written to be reviewable, where three HMAC functions and the memory safety of many entry points are proven and the rest is tested.
   capabilities:
     - transport.tls
   languages:
@@ -40,11 +40,14 @@ claims:
     refs:
       - https://github.com/aws/s2n-tls/blob/v1.7.17/README.md
   - id: hmac-equals-its-specification
-    subjects: ["the HMAC functions of the crypto folder"]
+    subjects: ["s2n_hmac_init, s2n_hmac_update and s2n_hmac_digest, for MD5, SHA-1, SHA-224, SHA-256, SHA-384 and SHA-512"]
     kind: functional
     statement: >
-      The HMAC implementation is equivalent to a specification of HMAC written in Cryptol,
-      proven with SAW over the LLVM bitcode of the crypto folder.
+      These three functions are equivalent to a specification of HMAC written in Cryptol,
+      proven with SAW over the LLVM bitcode of the crypto folder. The proof does not cover
+      the SSLv3 MACs, nor s2n_hmac_digest_verify, s2n_hmac_reset, s2n_hmac_copy or
+      s2n_hmac_digest_two_compression_rounds. It assumes that the s2n_hash functions and
+      s2n_hmac_digest_size behave as their specifications say, and does not prove them.
     evidence: proven
     extent: part
     proof:
@@ -56,7 +59,9 @@ claims:
         - tests/saw/HMAC/spec/HMAC.cry
     trusted:
       - specification
+      - assumed-callees
     refs:
+      - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/saw/verify_HMAC.saw
       - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/saw/README.md
       - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/saw/Makefile
   - id: entry-points-memory-safe
@@ -74,7 +79,7 @@ claims:
       reproduce:
         - cd tests/cbmc/proofs && ./run-cbmc-proofs.py
     trusted:
-      - foreign-interface
+      - assumed-callees
     refs:
       - https://github.com/aws/s2n-tls/blob/v1.7.17/tests/cbmc/README.md
 limitations:
@@ -88,7 +93,7 @@ limitations:
     caller_must: Select a security policy that allows only the protocol versions and ciphers the service needs.
   - id: most-of-the-library-is-unproven
     kind: unproven
-    text: The proofs cover HMAC and the memory safety of some entry points. The repository also holds SAW scripts for the handshake state machine and for cork and uncork, and constant-time checks, which Bricsen did not read. Nothing proves the protocol as a whole.
+    text: The proofs cover three HMAC functions and the memory safety of some entry points. The repository also holds SAW scripts for the handshake state machine and for cork and uncork, and constant-time checks, which Bricsen did not read. Nothing proves the protocol as a whole.
   - id: proofs-not-re-run
     kind: unproven
     text: The memory-safety proofs are said to be checked on every pull request. Bricsen did not re-run any proof for this release.

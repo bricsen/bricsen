@@ -10,5 +10,6 @@ trusted:
   allocator: The memory allocator. Running out of memory can still end the process, whatever a claim says about panics
   unproven-wrapper: Code in the same language that sits between the proven function and its callers and is not itself proven, such as a wrapper that checks sizes
   foreign-interface: Code between the proven function and its callers, such as a C interface
+  assumed-callees: Functions the proven code calls whose behavior the proof takes from a written contract or a stub, and does not check
   test-harness: The test or fuzzing harness
   build-pipeline: That the published artifact was built from the stated source

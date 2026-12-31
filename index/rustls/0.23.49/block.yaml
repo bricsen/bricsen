@@ -45,11 +45,10 @@ claims:
       audits:
         - report: https://cure53.de/pentest-report_rustls.pdf
           by: Cure53
-          from: "2020-05-01"
-          to: "2020-06-30"
+          to: "2020-06-15"
           covers:
             version: 0.16.0
-          scope: A cryptography review and code audit of rustls 0.16.0 or newer, and code audits of ring, webpki, sct.rs and rustls-native-certs. The report gives the months May and June 2020, not the days.
+          scope: A cryptography review and code audit of rustls 0.16.0 or newer, and code audits of ring, webpki, sct.rs and rustls-native-certs. The report says the work was done in late May and early June 2020 and gives no days. The date here is the day the report file was created.
           findings: Two low (webpki accepted subnet masks with gaps; DER encoding truncated data) and two for information. Bricsen did not check where each was fixed.
 limitations:
   - id: audit-is-of-2020-code
@@ -61,7 +60,7 @@ limitations:
     caller_must: Choose a provider and keep it patched. This block says nothing about any provider. The aws-lc block describes the library behind one of them.
   - id: advisories-since-the-audit
     kind: behavior
-    text: Fourteen advisory records were published for rustls after the audit. The newest, from October 2026, are about memory use when decompressing certificates, a downgrade of later key exchanges, and secrets shown in debug output. On 2026-12-31 the OSV database listed none as affecting 0.23.49.
+    text: "The OSV database holds seven vulnerabilities for rustls published after the audit, each under two identifiers. Four are from October 2026: master secrets shown in debug output, memory use when decompressing certificates, buffered data exposed after an ECH rejection, and a poisoned key-exchange cache. On 2026-12-31 a query of OSV for the crate at 0.23.49 returned none."
   - id: origin-not-signed
     kind: behavior
     text: The crate is published on crates.io, which records its checksum. Bricsen found no public signed statement that ties the crate file to a build of the project's repository.

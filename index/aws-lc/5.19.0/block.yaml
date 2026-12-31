@@ -49,7 +49,9 @@ claims:
       for the code Clang 10 produces with the verification repository's build switches.
       AES-KW(P) is proven for a limited set of input lengths. AES-GCM is proven for whole
       16-byte blocks, 12-byte IVs and 16-byte tags, without additional data, and against a
-      specification of the optimized algorithm.
+      specification of the optimized algorithm. Its proofs about unbounded loops assume their
+      inductive hypotheses, since the tool does not check that the induction is well founded.
+      For HMAC the proof assumes that CRYPTO_once behaves correctly.
     evidence: proven
     extent: part
     proof:
@@ -68,12 +70,16 @@ claims:
       - id: no-engine
         text: Every ENGINE pointer passed to these operations is null.
         enforced: caller
+      - id: hmac-context-zeroized
+        text: An HMAC context is in a zeroized state when it is initialized. A context is not reused without first being returned to that state.
+        enforced: caller
       - id: built-like-the-proof
         text: The compiler produces code equivalent to what Clang 10 produces with the proof's switches, and does not inline the functions the proof marks noinline.
         enforced: caller
     trusted:
       - specification
       - allocator
+      - assumed-callees
     refs:
       - https://github.com/aws/aws-lc/blob/v5.19.0/README.md
       - https://github.com/awslabs/aws-lc-verification/blob/master/README.md
@@ -85,7 +91,10 @@ claims:
     statement: >
       On two kinds of aarch64 processor this operation behaves as a formal specification
       defines. The C code is proven with SAW and the assembly with NSym, and the result
-      assumes that the two tools agree where their parts meet.
+      assumes that the two tools agree where their parts meet. The two tools use different
+      Cryptol specifications: the bodies of the recursions are shown equivalent and the
+      top-level loop structure is not verified. Some pointer comparisons that SAW treats as
+      undefined behavior are allowed through, which the verification repository calls benign.
     evidence: proven
     extent: part
     proof:
@@ -147,13 +156,13 @@ claims:
 limitations:
   - id: most-of-the-library-is-unproven
     kind: unproven
-    text: The proofs cover the operations named in the claims. Everything else, including TLS, X.509, PKCS7, the other ciphers and every other processor, is tested and not proven.
+    text: The proof claims here cover the operations they name. This manifest makes no proof claim about anything else, including TLS, X.509, PKCS7 and the other ciphers. The project documents further verification that is not listed here, such as SHA-512 on aarch64 and bounded model checking of the imported ML-KEM code.
   - id: proofs-not-tied-to-this-version
     kind: unproven
     text: The proofs live in other repositories. AWS-LC's README says they are checked on every change. Bricsen did not re-run them and did not check which AWS-LC commit they were last run against.
   - id: advisories-in-2026
     kind: behavior
-    text: Five advisories were published for AWS-LC in March 2026, in X.509 name constraints, CRL checks, PKCS7 verification and AES-CCM tag checking. None is in a part the proofs cover. On 2026-12-31 the OSV database listed no advisory for this commit. Its records for C libraries are by version range, so that is weak evidence.
+    text: "The OSV database holds five vulnerabilities for the aws-lc-sys crate, which packages AWS-LC, all published in March 2026: in X.509 name constraints, CRL checks, PKCS7 verification (two) and AES-CCM tag checking. None is in a part the proofs cover. Bricsen did not check that 5.19.0 contains the fixes. On 2026-12-31 a query of OSV by this commit returned nothing, which is weak evidence for a C library."
   - id: origin-not-signed
     kind: behavior
     text: Bricsen found no signature by AWS-LC's build on this release. The artifact is the commit of the tag v5.19.0.
