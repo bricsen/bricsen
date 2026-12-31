@@ -390,3 +390,22 @@ func TestBuildProvenanceThatIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// An older GitHub Actions certificate names its source only in fields of its
+// own. The commit must still be read, or nothing would compare it.
+func TestTheSourceIsReadFromOlderCertificateFields(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in        [5]string
+		repo, sha string
+	}{
+		"the newer fields":              {[5]string{githubActions, repo, commit, "", ""}, repo, commit},
+		"only the older fields":         {[5]string{githubActions, "", "", "thepolytheist/pruvo", commit}, repo, commit},
+		"the newer fields come first":   {[5]string{githubActions, repo, commit, "someone/else", "0000"}, repo, commit},
+		"another issuer's are not read": {[5]string{"https://accounts.example.com", "", "", "thepolytheist/pruvo", commit}, "", ""},
+		"neither":                       {[5]string{githubActions, "", "", "", ""}, "", ""},
+	} {
+		if r, c := source(tc.in[0], tc.in[1], tc.in[2], tc.in[3], tc.in[4]); r != tc.repo || c != tc.sha {
+			t.Errorf("%s: %q %q", name, r, c)
+		}
+	}
+}

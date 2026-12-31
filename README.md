@@ -64,10 +64,11 @@ go on, 1 when it may not, and 2 when it could not run.
 ```bash
 go build -o bricsen ./cmd/bricsen
 cd examples
-../bricsen verify -index ../index
-../bricsen verify -index ../index -attestations ../provenance -unsigned-attestations attestations
+../bricsen verify -index ../index -today 2027-01-15
+../bricsen verify -index ../index -today 2027-01-15 -attestations ../provenance -unsigned-attestations attestations
 ```
 
+`-today` is given because the example attestation is dated in January 2027.
 The first warns that nothing backs the example's claims and that its origin is
 not shown. The second reads the release's signed build provenance and the
 example attestation, and passes without a word about either.
