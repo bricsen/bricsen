@@ -94,8 +94,10 @@ and **the first block in it is the choice.**
 
 ### Which version is newer
 
-- A version that follows Semantic Versioning 2.0.0 is newer than one that does not.
-- Two that follow it compare by its precedence rules. Build metadata, the part after `+`, is not
+- A version that follows Semantic Versioning 2.0.0 is newer than one that does not. A version
+  follows it only when all of it does: `2.0.0-01` and `2.0.0-rc..1` do not.
+- Two that follow it compare by its precedence rules, and a number is never too large to
+  compare. Build metadata, the part after `+`, is not
   compared.
 - Whatever is still tied compares as bytes, and the greater is the newer. This covers two
   versions that differ only in build metadata, and versions that do not follow Semantic
@@ -141,6 +143,11 @@ selection:
 
 The policy's digest is already in the lockfile, so the record holds all four inputs.
 
+The entry relies on the claims that earned the block its place: those at its best trusted level
+and those at its best first-hand level, which can be different claims. When no trusted attestor
+backs any claim, it relies on those at the publisher's best stated level. An entry written this
+way meets, in `bricsen verify`, every rule the block met when it was chosen.
+
 ### Overrides
 
 An agent or a person may take a different block than the rule chose. It has to be one of the
@@ -168,6 +175,7 @@ reason.
 | The record's snapshot is the one verify was given | The choice is replayed, for the record's date |
 | Replayed, and the rule chooses another block than the one locked, with no override | Failure `selection-mismatch` |
 | Replayed, and an override's `instead_of` is not what the rule chooses | Failure `selection-mismatch` |
+| Replayed, and an override takes a block that is not among those left after step 4 | Failure `selection-mismatch` |
 | The record's snapshot is a different one | Not replayed, and verify says how many were not |
 
 A replay uses the record's date, not today's. An attestation that has expired since does not

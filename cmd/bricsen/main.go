@@ -226,7 +226,9 @@ func snapshotOf(index []doc.IndexedManifest, signedDir, unsignedDir string) (str
 	for _, m := range index {
 		manifests = append(manifests, m.Digest)
 	}
-	for dir, suffix := range map[string]string{signedDir: ".sigstore.json", unsignedDir: ".yaml"} {
+	// A list, not a map: both flags may name the same folder.
+	for _, from := range []struct{ dir, suffix string }{{signedDir, ".sigstore.json"}, {unsignedDir, ".yaml"}} {
+		dir, suffix := from.dir, from.suffix
 		if dir == "" {
 			continue
 		}

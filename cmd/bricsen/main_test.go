@@ -507,3 +507,29 @@ func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
 		t.Errorf("%d files are left, and one was saved", len(left))
 	}
 }
+
+// Signed and unsigned attestations may sit in one folder. Both kinds count.
+func TestTheSnapshotCountsBothKindsInOneFolder(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{"a.sigstore.json": "signed", "b.yaml": "unsigned"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := func(signed, unsigned string) string {
+		s, err := snapshotOf(nil, signed, unsigned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	both := snap(dir, dir)
+	if both == snap(dir, "") || both == snap("", dir) {
+		t.Error("one kind of attestation was left out of the snapshot")
+	}
+	for i := 0; i < 20; i++ {
+		if snap(dir, dir) != both {
+			t.Fatal("the snapshot of the same folder changed")
+		}
+	}
+}

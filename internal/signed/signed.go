@@ -130,9 +130,15 @@ func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rej
 			bad = append(bad, Rejected{path, err})
 			continue
 		}
-		if raw, err := os.ReadFile(path); err == nil {
-			a.Source = doc.Digest(raw)
+		// Without its digest an attestation cannot be named in a lockfile
+		// or counted in a snapshot, so a file that cannot be read again is
+		// rejected, not passed on half-described.
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			bad = append(bad, Rejected{path, err})
+			continue
 		}
+		a.Source = doc.Digest(raw)
 		good = append(good, *a)
 	}
 	return good, bad, nil

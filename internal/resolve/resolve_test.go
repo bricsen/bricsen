@@ -1,6 +1,7 @@
 package resolve
 
 import (
+	"encoding/json"
 	"math/rand"
 	"reflect"
 	"strings"
@@ -365,5 +366,99 @@ func TestEntryReliesOnTheClaimsThatEarnedThePlace(t *testing.T) {
 	sel := entry["selection"].(map[string]any)
 	if sel["index"] != "sha256:snapshot" || sel["date"] != "2027-02-01" {
 		t.Errorf("selection = %v", sel)
+	}
+}
+
+// A block can earn its best level and its best first-hand level from
+// different claims. The entry has to rely on both, or verify cannot find the
+// first-hand level the policy asked for.
+func TestEntryKeepsTheClaimThatMeetsAFirstHandRule(t *testing.T) {
+	in := fixture("trusted-only")
+	in.Policy.Require[0].Basis = "first-hand"
+	two := block("two", "1.0.0", "released", "audited", parse)
+	two.Claims = append(two.Claims, two.Claims[0], two.Claims[0])
+	two.Claims[1].ID, two.Claims[1].Evidence = "fuzz", "fuzzed"
+	two.Claims[2].ID, two.Claims[2].Evidence = "spare", "tested"
+	report := word(two, "auditor", "confirmed", "audited", "recorded", "")
+	run := word(two, "curator", "confirmed", "fuzzed", "first-hand", "")
+	run.Predicate.Claims[0].ID = "fuzz"
+	run.Source += "-fuzz"
+	in.Index = []doc.IndexedManifest{two}
+	in.Attestations = []doc.Attestation{report, run}
+
+	req := doc.Request{Capabilities: []string{parse}}
+	res := Select(in, req)
+	chosen := res.Chosen()
+	if chosen == nil || chosen.Trusted != "audited" || chosen.FirstHand != "fuzzed" {
+		t.Fatalf("chosen = %+v", chosen)
+	}
+	raw, err := json.Marshal(Entry(in, chosen, req, "sha256:snapshot"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry doc.LockedBlock
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		t.Fatal(err)
+	}
+	var claims []string
+	for _, r := range entry.ReliedOn {
+		claims = append(claims, r.Claim+" "+r.EffectiveLevel)
+	}
+	if want := []string{"main audited", "fuzz fuzzed"}; !reflect.DeepEqual(claims, want) {
+		t.Errorf("relied on %v, want %v", claims, want)
+	}
+	in.Lock = &doc.Lock{Blocks: []doc.LockedBlock{entry}}
+	for _, f := range gate.Evaluate(in) {
+		if f.Code == "below-minimum" {
+			t.Errorf("verify refuses the entry resolve wrote: %s", f.Message)
+		}
+	}
+}
+
+// An override may only take a block the request could have been given.
+func TestReplayRefusesAnOverrideOfABlockThatCannotBeChosen(t *testing.T) {
+	for _, ref := range []string{"old@1.0.0", "yamlish@1.0.0", "nobody@1.0.0"} {
+		in := fixture("trusted-preferred")
+		sel := &doc.Selection{Request: doc.Request{Capabilities: []string{parse}}, Index: "now", Date: "2027-02-01"}
+		sel.Override = override("alpha@1.0.0", "we like it")
+		in.Lock = locked(ref, sel)
+		findings, _ := Replay(in, "now")
+		var got []string
+		for _, f := range findings {
+			got = append(got, string(f.Severity)+" "+f.Code)
+		}
+		if want := []string{"WARN selection-overridden", "FAIL selection-mismatch"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", ref, got, want)
+		}
+	}
+}
+
+func TestOnlySemanticVersionsCountAsSemantic(t *testing.T) {
+	for _, v := range []string{"1.0.0", "1.0.0-rc.1", "1.0.0-0", "1.0.0-x-y.0a", "1.0.0+001", "1.0.0-a+b.c",
+		"99999999999999999999999.0.0"} {
+		if _, _, ok := semver(v); !ok {
+			t.Errorf("%q was refused", v)
+		}
+	}
+	for _, v := range []string{"2.0.0-01", "2.0.0-rc..1", "2.0.0-", "2.0.0-rc_1", "2.0.0+", "2.0.0+a..b", "2.0.0+a_b",
+		"02.0.0", "2.0", "2.0.0.0", "v2.0.0", "2.0.x"} {
+		if _, _, ok := semver(v); ok {
+			t.Errorf("%q was accepted", v)
+		}
+	}
+}
+
+func TestVersionNumbersOfAnySizeCompare(t *testing.T) {
+	// Newest first. The numbers are past what 64 bits hold.
+	order := []string{
+		"100000000000000000000.0.0", "99999999999999999999.0.0", "18446744073709551616.0.0", "18446744073709551615.0.0",
+		"1.0.0-rc.100000000000000000000", "1.0.0-rc.99999999999999999999", "1.0.0-rc.5",
+	}
+	for i := range order {
+		for j := range order {
+			if got := NewerVersion(order[i], order[j]); got != (i < j) {
+				t.Errorf("NewerVersion(%q, %q) = %v", order[i], order[j], got)
+			}
+		}
 	}
 }
