@@ -266,3 +266,39 @@ func TestAMissingIndexIsAUsageError(t *testing.T) {
 		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }
+
+// Signing makes a public log entry that cannot be taken back, so a place for
+// the bundle is secured before anything is signed.
+func TestAttestSecuresTheOutputBeforeSigning(t *testing.T) {
+	for _, name := range []string{"ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_ID_TOKEN_REQUEST_TOKEN"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("SIGSTORE_ID_TOKEN", "a-token")
+	dir := t.TempDir()
+	for name, path := range map[string]string{"a folder that is not there": filepath.Join(dir, "missing", "a.sigstore.json"), "a folder": dir} {
+		code, _, errs := attestExample("-sign", "-out", path)
+		if code != 2 || !strings.Contains(errs, "nothing was signed") {
+			t.Errorf("%s: exit %d\n%s", name, code, errs)
+		}
+	}
+
+	path := filepath.Join(dir, "a.sigstore.json")
+	keep, err := reserve(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := keep.save([]byte("bundle\n"))
+	got, _ := os.ReadFile(path)
+	if err != nil || at != path || string(got) != "bundle\n" {
+		t.Errorf("saved at %q, %v, holding %q", at, err, got)
+	}
+	// A reservation that is given up leaves nothing behind.
+	keep, err = reserve(filepath.Join(dir, "b.sigstore.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep.discard()
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("%d files are left, and one was saved", len(left))
+	}
+}
