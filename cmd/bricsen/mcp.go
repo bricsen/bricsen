@@ -38,6 +38,14 @@ type served struct {
 	writing sync.Mutex
 }
 
+// writeLock puts one entry in the server's lockfile. One call at a time:
+// the file is read, changed and put back as a whole.
+func (s *served) writeLock(policyDigest string, entry map[string]any) (string, error) {
+	s.writing.Lock()
+	defer s.writing.Unlock()
+	return writeLock(s.lock, policyDigest, entry)
+}
+
 func (s *served) world(notes io.Writer) (*world, error) {
 	today := s.today
 	if today == "" {
@@ -537,9 +545,7 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 			}
 		}
 		if args.WriteLock {
-			s.writing.Lock()
-			note, err := writeLock(s.lock, w.in.PolicyDigest, c.entry)
-			s.writing.Unlock()
+			note, err := s.writeLock(w.in.PolicyDigest, c.entry)
 			if err != nil {
 				return nil, none, err
 			}

@@ -323,10 +323,7 @@ func TestTheMCPServerKeepsEveryEntryWhenCallsOverlap(t *testing.T) {
 			name := fmt.Sprintf("block-%02d", i)
 			e := lockEntry(name, "1.0.0", "serialization.json.parse")
 			e["selection"].(map[string]any)["request"].(map[string]any)["languages"] = []any{name}
-			s.writing.Lock()
-			_, err := writeLock(s.lock, policyA, e)
-			s.writing.Unlock()
-			if err != nil {
+			if _, err := s.writeLock(policyA, e); err != nil {
 				t.Error(err)
 			}
 		}(i)
