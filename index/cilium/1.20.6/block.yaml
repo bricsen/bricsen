@@ -42,6 +42,7 @@ claims:
       programs for memory corruption, and the report describes no review of the encryption
       between nodes, so this claim is about policy enforcement alone.
     evidence: audited
+    extent: part
     review:
       audits:
         - report: https://ostif.org/wp-content/uploads/2023/02/OSTIF-ADA-Logics-Cilium-Security-Audit.pdf

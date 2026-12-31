@@ -43,6 +43,7 @@ claims:
       comprehensively. The lightweight threat model was of the core logic and common data
       flows, not of the plugins.
     evidence: audited
+    extent: part
     review:
       audits:
         - report: https://github.com/trailofbits/publications/blob/master/reviews/CoreDNS.pdf
