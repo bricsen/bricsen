@@ -40,7 +40,8 @@ outputs:
     description: >-
       "pass" when the build may go on, "fail" when it may not, and "error"
       when the check could not run.
-    value: ${{ steps.verify.outputs.result }}
+    # An earlier step that fails leaves the check unrun and its result unset.
+    value: ${{ steps.verify.outputs.result || 'error' }}
 
 runs:
   using: composite
@@ -89,8 +90,14 @@ runs:
         if [ -n "$IN_TODAY" ]; then args+=(-today "$IN_TODAY"); fi
 
         out="$RUNNER_TEMP/bricsen-action/verify.txt"
+        # The report quotes text from manifests and the lockfile. The runner
+        # is told to read no commands from it, until a line it cannot guess.
+        token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        echo "::stop-commands::$token"
         "$RUNNER_TEMP/bricsen-action/bricsen" verify "${args[@]}" 2>&1 | tee "$out"
         code=${PIPESTATUS[0]}
+        echo
+        echo "::$token::"
 
         case "$code" in
           0) result=pass ;;
