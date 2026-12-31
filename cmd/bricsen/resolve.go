@@ -356,7 +356,11 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 			if !ok || claim == "" || condition == "" || by == "" {
 				return fmt.Sprintf("-through %q: write CLAIM, or CLAIM=CONDITION:CLAIM for one condition of one claim", v)
 			}
-			scoped[[2]string{claim, condition}], id = by, by
+			key := [2]string{claim, condition}
+			if was, said := scoped[key]; said && was != by {
+				return fmt.Sprintf("-through %q: condition %s of claim %s was already given as met through %s, and one record holds one claim", v, condition, claim, was)
+			}
+			scoped[key], id = by, by
 		} else {
 			via[id] = true
 		}
@@ -479,9 +483,12 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 				all = id
 			}
 		}
+		// Claims that share the condition may each go through another
+		// claim, so what is said of a way through is said per claim gone
+		// through, in the order first met.
 		missing, byOther := 0, 0
-		var weaker []string
-		other := ""
+		var others []string
+		weaker := map[string][]string{}
 		for _, c := range d.Claims {
 			// What was said for this very condition comes before what was
 			// said for all of them.
@@ -493,11 +500,14 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 			case taken[[2]string{"", d.ID}] || taken[[2]string{c, d.ID}]:
 				ensured[c] = append(ensured[c], d.ID)
 			case by != "" && by != c:
-				other = by
-				met[c] = append(met[c], map[string]any{"condition": d.ID, "claim": other})
+				met[c] = append(met[c], map[string]any{"condition": d.ID, "claim": by})
 				byOther++
-				if gate.Weaker(level[other], level[c]) {
-					weaker = append(weaker, fmt.Sprintf("%s is %s", c, level[c]))
+				if _, seen := weaker[by]; !seen {
+					others = append(others, by)
+					weaker[by] = nil
+				}
+				if gate.Weaker(level[by], level[c]) {
+					weaker[by] = append(weaker[by], fmt.Sprintf("%s is %s", c, level[c]))
 				}
 			default:
 				missing++
@@ -510,16 +520,20 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 		case missing > 0:
 			mark = fmt.Sprintf("NOT accepted for %d of them", missing)
 		case byOther == len(d.Claims):
-			mark = "met through " + gate.Subjects(m, other)
+			var subjects []string
+			for _, other := range others {
+				subjects = append(subjects, gate.Subjects(m, other))
+			}
+			mark = "met through " + strings.Join(subjects, " and ")
 		}
 		if missing > 0 {
 			open++
 		}
 		fmt.Fprintf(stderr, "condition %s (%s): %s only if the caller ensures this, and nothing checks it: %s\n", d.ID, mark, d.Holds(), d.Sentence())
-		if byOther > 0 {
+		for _, other := range others {
 			fmt.Fprintf(stderr, "  met by going through %s, which claim %s backs as %s\n", gate.Subjects(m, other), other, level[other])
-			if len(weaker) > 0 {
-				fmt.Fprintf(stderr, "  note: that is weaker than what it protects (%s). The condition is only as sure as claim %s.\n", strings.Join(weaker, "; "), other)
+			if len(weaker[other]) > 0 {
+				fmt.Fprintf(stderr, "  note: that is weaker than what it protects (%s). The condition is only as sure as claim %s.\n", strings.Join(weaker[other], "; "), other)
 			}
 		}
 		if missing > 0 {

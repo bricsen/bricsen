@@ -491,6 +491,18 @@ func TestUpdateKeepsGoingThroughAClaimOnlyWhereItWasRecorded(t *testing.T) {
 			t.Errorf("%s: exit %d\n%s", name, code, errs)
 		}
 	}
+	// Two claims for one condition of one claim is refused in either order,
+	// so that no claim is relied on for a record that was not made.
+	for _, values := range [][2]string{
+		{"json-parse-exact=input-length:json-no-panics", "json-parse-exact=input-length:json-strict-exact"},
+		{"json-parse-exact=input-length:json-strict-exact", "json-parse-exact=input-length:json-no-panics"},
+	} {
+		code, out, errs := cli("resolve", "-index", index, "-unsigned-attestations", both, "-capability", "serialization.json.parse",
+			"-through", values[0], "-through", values[1])
+		if code != 2 || out != "" || !strings.Contains(errs, "was already given as met through") {
+			t.Errorf("%v: exit %d\n%s%s", values, code, out, errs)
+		}
+	}
 }
 
 // Blocks chosen from different snapshots of one registry name all move to
@@ -541,3 +553,27 @@ func TestSuggestedCommandsQuoteTheirValues(t *testing.T) {
 }
 
 func digestOf(raw []byte) string { return doc.Digest(raw) }
+
+// Claims that share a condition may each be met through another claim, and
+// resolve then says of each way through which claim backs it.
+func TestResolveReportsEachWayThroughByItsOwnClaim(t *testing.T) {
+	const condition = "      - id: input-length\n        text: The input is at most usize::MAX / 2 bytes long. Every Rust byte slice is.\n        enforced: caller\n"
+	const ways = "        met_by: [json-strict-exact, json-strict-bounded-work]\n"
+	manifest := callerManifest(t)
+	if strings.Count(manifest, condition) != 2 {
+		t.Fatal("the manifest does not state the condition twice")
+	}
+	manifest = strings.ReplaceAll(manifest, condition, condition+ways)
+	index := indexOf(t, map[string]string{pruvoAt: manifest})
+	code, out, errs := cli("resolve", "-index", index, "-capability", "serialization.json.parse",
+		"-through", "json-parse-exact=input-length:json-strict-exact",
+		"-through", "json-parse-bounded-work=input-length:json-strict-bounded-work")
+	if code != 0 || strings.Count(out, "met_by") != 2 {
+		t.Fatalf("exit %d\n%s%s", code, out, errs)
+	}
+	for _, want := range []string{"which claim json-strict-exact backs as", "which claim json-strict-bounded-work backs as"} {
+		if strings.Count(errs, want) != 1 {
+			t.Errorf("resolve does not say %q once:\n%s", want, errs)
+		}
+	}
+}
