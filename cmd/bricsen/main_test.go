@@ -149,3 +149,50 @@ func TestAMissingTrustedRootIsAUsageError(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, errs)
 	}
 }
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+// A result that could not be written must not be reported as success.
+func TestAFailedWriteIsNotSuccess(t *testing.T) {
+	var errs bytes.Buffer
+	if code := run([]string{"digest", filepath.Join(repoRoot, "README.md")}, brokenWriter{}, &errs); code != 2 ||
+		!strings.Contains(errs.String(), "could not write") {
+		t.Errorf("digest: exit %d\n%s", code, errs.String())
+	}
+	errs.Reset()
+	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(repoRoot, "index")}
+	if code := run(args, brokenWriter{}, &errs); code != 2 {
+		t.Errorf("verify: exit %d\n%s", code, errs.String())
+	}
+}
+
+func TestAskingForHelpIsNotAnError(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := run([]string{"verify", "-h"}, &out, &errs); code != 0 || !strings.Contains(errs.String(), "-index") {
+		t.Errorf("exit %d\n%s", code, errs.String())
+	}
+	if code := run([]string{"verify", "-no-such-flag"}, &out, &errs); code != 2 {
+		t.Errorf("an unknown flag: exit %d", code)
+	}
+}
+
+// Go stops reading flags at the first plain argument, so one stray word would
+// silently drop every flag after it, such as the policy to check against.
+func TestAStrayArgumentIsRefused(t *testing.T) {
+	code, out, errs := verifyExamples(t, "stray", "-policy", "/nonexistent.yaml")
+	if code != 2 || out != "" || !strings.Contains(errs, `unexpected argument "stray"`) {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+func TestAMissingIndexIsAUsageError(t *testing.T) {
+	var out, errs bytes.Buffer
+	args := []string{"verify", "-policy", filepath.Join(repoRoot, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(repoRoot, "examples", "bricsen.lock"), "-index", filepath.Join(t.TempDir(), "nowhere")}
+	if code := run(args, &out, &errs); code != 2 || out.Len() != 0 {
+		t.Errorf("exit %d\n%s%s", code, out.String(), errs.String())
+	}
+}

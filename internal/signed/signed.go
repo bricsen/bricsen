@@ -5,6 +5,7 @@ package signed
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 
@@ -114,6 +115,10 @@ type Rejected struct {
 // check is left out and reported, since one bad file must not hide the rest,
 // and must never count.
 func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rejected, error) {
+	// Glob alone would treat a missing folder as an empty one.
+	if _, err := os.ReadDir(dir); err != nil {
+		return nil, nil, err
+	}
 	paths, err := filepath.Glob(filepath.Join(dir, "*.sigstore.json"))
 	if err != nil {
 		return nil, nil, err
