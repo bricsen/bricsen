@@ -21,7 +21,7 @@
         "required": ["id", "verdict"],
         "additionalProperties": false,
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z0-9]+([.-][a-z0-9]+)*$" },
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
           "verdict": { "enum": ["confirmed", "disputed", "withdrawn"] },
           "level": { "enum": ["proven", "audited", "fuzzed", "tested"] },
           "note": { "type": "string" }

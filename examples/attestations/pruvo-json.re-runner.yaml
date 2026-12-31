@@ -10,14 +10,14 @@ subject:
   repo: https://github.com/thepolytheist/pruvo
   commit: b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f
 predicate:
-  manifest_digest: sha256:bb7aa09185f03d573f1b5a55a6883c91af6584557fef985bc68947864d1ddaea
+  manifest_digest: sha256:392786891c6f5771fcc8898119a28d8690325b8ad2872898d1bc688310e230eb
   role: re-runner
   basis: first-hand
   claims:
-    - {id: json.parse.exact, verdict: confirmed, level: proven}
-    - {id: json.parse.bounded-work, verdict: confirmed, level: proven}
-    - {id: json.no-panics, verdict: confirmed, level: proven}
-    - {id: json.strict.exact, verdict: confirmed, level: proven}
+    - {id: json-parse-exact, verdict: confirmed, level: proven}
+    - {id: json-parse-bounded-work, verdict: confirmed, level: proven}
+    - {id: json-no-panics, verdict: confirmed, level: proven}
+    - {id: json-strict-exact, verdict: confirmed, level: proven}
   evidence:
     - {type: ci-run, url: "https://github.com/bricsen/bricsen/actions/runs/0"}
   issued: 2027-01-12

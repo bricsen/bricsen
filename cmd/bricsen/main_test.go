@@ -153,7 +153,7 @@ func TestAMissingTrustedRootIsAUsageError(t *testing.T) {
 func attestExample(extra ...string) (int, string, string) {
 	args := append([]string{"attest", "-index", filepath.Join(repoRoot, "index"),
 		"-block", "pruvo-json@0.0.0+git.b240538", "-role", "re-runner",
-		"-confirm", "json.parse.exact=proven", "-dispute", "json.termination",
+		"-confirm", "json-parse-exact=proven", "-dispute", "json-termination",
 		"-evidence", "ci-run=https://github.com/bricsen/bricsen/actions/runs/0",
 		"-issued", "2027-01-12"}, extra...)
 	var out, errs bytes.Buffer
@@ -204,13 +204,13 @@ func TestAttestBadInputIsAUsageError(t *testing.T) {
 	index := filepath.Join(repoRoot, "index")
 	block := "pruvo-json@0.0.0+git.b240538"
 	cases := map[string][]string{
-		"no role":             {"attest", "-index", index, "-block", block, "-confirm", "json.parse.exact=proven"},
-		"no version":          {"attest", "-index", index, "-block", "pruvo-json", "-role", "auditor", "-dispute", "json.termination"},
-		"an unknown block":    {"attest", "-index", index, "-block", "nothing@1", "-role", "auditor", "-dispute", "json.termination"},
+		"no role":             {"attest", "-index", index, "-block", block, "-confirm", "json-parse-exact=proven"},
+		"no version":          {"attest", "-index", index, "-block", "pruvo-json", "-role", "auditor", "-dispute", "json-termination"},
+		"an unknown block":    {"attest", "-index", index, "-block", "nothing@1", "-role", "auditor", "-dispute", "json-termination"},
 		"an unknown claim":    {"attest", "-index", index, "-block", block, "-role", "auditor", "-dispute", "json.is-fast"},
-		"confirm, no level":   {"attest", "-index", index, "-block", block, "-role", "auditor", "-confirm", "json.parse.exact"},
+		"confirm, no level":   {"attest", "-index", index, "-block", block, "-role", "auditor", "-confirm", "json-parse-exact"},
 		"nothing to say":      {"attest", "-index", index, "-block", block, "-role", "auditor"},
-		"an unknown artifact": {"attest", "-index", index, "-block", block, "-role", "auditor", "-dispute", "json.termination", "-artifact", "sha256:00"},
+		"an unknown artifact": {"attest", "-index", index, "-block", block, "-role", "auditor", "-dispute", "json-termination", "-artifact", "sha256:00"},
 	}
 	for name, args := range cases {
 		var out, errs bytes.Buffer

@@ -50,10 +50,10 @@ func request(t *testing.T) Request {
 	return Request{
 		Block: b, Artifact: artifact, Role: "re-runner", Basis: "first-hand",
 		Claims: []Claim{
-			{"json.parse.exact", "confirmed", "proven"},
-			{"json.parse.bounded-work", "confirmed", "proven"},
-			{"json.no-panics", "confirmed", "proven"},
-			{"json.strict.exact", "confirmed", "proven"},
+			{"json-parse-exact", "confirmed", "proven"},
+			{"json-parse-bounded-work", "confirmed", "proven"},
+			{"json-no-panics", "confirmed", "proven"},
+			{"json-strict-exact", "confirmed", "proven"},
 		},
 		Evidence: []Evidence{{"ci-run", "https://github.com/bricsen/bricsen/actions/runs/0"}},
 		Issued:   "2027-01-12", Expires: "2028-01-12",
@@ -176,7 +176,7 @@ func TestWhatStatementRefuses(t *testing.T) {
 
 func TestADisputeNeedsNoLevel(t *testing.T) {
 	r := request(t)
-	r.Claims = []Claim{{ID: "json.termination", Verdict: "disputed"}, {ID: "json.no-panics", Verdict: "withdrawn"}}
+	r.Claims = []Claim{{ID: "json-termination", Verdict: "disputed"}, {ID: "json-no-panics", Verdict: "withdrawn"}}
 	if _, err := Statement(r); err != nil {
 		t.Error(err)
 	}

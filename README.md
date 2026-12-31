@@ -118,7 +118,7 @@ does not make:
 
 ```
 bricsen attest -index index -block pruvo-json@0.0.0+git.b240538 -role re-runner \
-  -confirm json.parse.exact=proven -dispute json.termination \
+  -confirm json-parse-exact=proven -dispute json-termination \
   -evidence ci-run=https://github.com/OWNER/REPO/actions/runs/ID -expires 2028-01-12
 ```
 
