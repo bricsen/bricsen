@@ -41,16 +41,38 @@ type Artifact struct {
 	Digest  string `json:"digest,omitempty"`
 }
 
-// Pin is what makes two artifacts the same bytes: a git commit, or a digest.
-// It is empty for an artifact that names neither.
+// Pin is what makes two artifacts the same bytes. A git artifact is pinned
+// by its commit and every other type by its digest, whatever else it names:
+// an image may say which commit it was built from, and is still not that
+// commit. An artifact with no type, as the subject of a signed statement is,
+// is pinned by whichever it has, the commit first. Pin is empty for an
+// artifact that has neither.
 func (a Artifact) Pin() string {
-	switch {
-	case a.Commit != "":
-		return "gitCommit:" + a.Commit
-	case a.Digest != "":
-		return a.Digest
+	commit := ""
+	if a.Commit != "" {
+		commit = "gitCommit:" + a.Commit
 	}
-	return ""
+	switch {
+	case a.Type == "git":
+		return commit
+	case a.Type == "" && commit != "":
+		return commit
+	}
+	return a.Digest
+}
+
+// Is reports whether a, the subject of an attestation, is the given
+// artifact. A subject with no type may carry a commit and a digest at once,
+// and is the artifact when either is the artifact's pin.
+func (a Artifact) Is(artifact Artifact) bool {
+	pin := artifact.Pin()
+	switch {
+	case pin == "":
+		return false
+	case a.Type != "":
+		return a.Pin() == pin
+	}
+	return pin == a.Digest || (a.Commit != "" && pin == "gitCommit:"+a.Commit)
 }
 
 // Manifest is the part of block.yaml the gate reads.
@@ -353,11 +375,32 @@ func LoadPolicy(path string) (*Policy, string, error) {
 // glob pattern would not find. A folder that is missing is an error, not an
 // empty folder.
 func Files(dir, suffix string) ([]string, error) {
-	entries, err := os.ReadDir(dir)
+	paths, broken, err := FilesAndBroken(dir, suffix)
 	if err != nil {
 		return nil, err
 	}
+	if len(broken) > 0 {
+		return nil, broken[0].Err
+	}
+	return paths, nil
+}
+
+// Broken is an entry of a folder that could not be looked at, and why.
+type Broken struct {
+	Path string
+	Err  error
+}
+
+// FilesAndBroken lists as Files does, and hands back the entries it could
+// not look at, such as a link to nothing, in place of stopping at the first.
+// Its error is for a folder that cannot be read at all.
+func FilesAndBroken(dir, suffix string) ([]string, []Broken, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, nil, err
+	}
 	var out []string
+	var broken []Broken
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), suffix) {
 			continue
@@ -365,13 +408,14 @@ func Files(dir, suffix string) ([]string, error) {
 		path := filepath.Join(dir, e.Name())
 		isDir, err := followsToDir(path)
 		if err != nil {
-			return nil, err
+			broken = append(broken, Broken{path, err})
+			continue
 		}
 		if !isDir {
 			out = append(out, path)
 		}
 	}
-	return out, nil
+	return out, broken, nil
 }
 
 // followsToDir reports whether path is a folder, or a link to one. A listing

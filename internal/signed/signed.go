@@ -72,14 +72,26 @@ func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts 
 		return nil, fmt.Errorf("the certificate names no identity")
 	}
 
+	// One subject may name the artifact by a commit, by a digest, or by
+	// both. Both are kept, since which one counts depends on the artifact
+	// the attestation is read against. Nothing before this point looks at
+	// their form, so a value that could never match is refused here.
 	subject := st.Subject[0]
+	commit, sum := subject.Digest["gitCommit"], subject.Digest["sha256"]
 	switch {
-	case subject.Digest["gitCommit"] != "":
-		a.Subject = doc.Artifact{Type: "git", Repo: subject.Name, Commit: subject.Digest["gitCommit"]}
-	case subject.Digest["sha256"] != "":
-		a.Subject = doc.Artifact{Name: subject.Name, Digest: "sha256:" + subject.Digest["sha256"]}
-	default:
+	case commit == "" && sum == "":
 		return nil, fmt.Errorf("the subject has neither a sha256 digest nor a gitCommit")
+	case commit != "" && !lowerHex(commit, 40):
+		return nil, fmt.Errorf("the subject's gitCommit is not 40 lower-case hex digits")
+	case sum != "" && !lowerHex(sum, 64):
+		return nil, fmt.Errorf("the subject's sha256 digest is not 64 lower-case hex digits")
+	}
+	a.Subject = doc.Artifact{Name: subject.Name, Commit: commit}
+	if commit != "" {
+		a.Subject.Repo = subject.Name
+	}
+	if sum != "" {
+		a.Subject.Digest = "sha256:" + sum
 	}
 
 	if st.Predicate == nil {
@@ -102,6 +114,19 @@ func Attestation(entity verify.SignedEntity, trusted root.TrustedMaterial, opts 
 	return &a, nil
 }
 
+// lowerHex reports whether s is exactly n lower-case hex digits.
+func lowerHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // Rejected is a bundle that could not be used, and why.
 type Rejected struct {
 	Path string
@@ -112,12 +137,15 @@ type Rejected struct {
 // check is left out and reported, since one bad file must not hide the rest,
 // and must never count.
 func LoadDir(dir string, trusted root.TrustedMaterial) ([]doc.Attestation, []Rejected, error) {
-	paths, err := doc.Files(dir, ".sigstore.json")
+	paths, broken, err := doc.FilesAndBroken(dir, ".sigstore.json")
 	if err != nil {
 		return nil, nil, err
 	}
 	var good []doc.Attestation
 	var bad []Rejected
+	for _, b := range broken {
+		bad = append(bad, Rejected{b.Path, b.Err})
+	}
 	for _, path := range paths {
 		b, err := bundle.LoadJSONFromPath(path)
 		if err != nil {
