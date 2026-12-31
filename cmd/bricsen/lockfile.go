@@ -16,7 +16,7 @@ import (
 	"github.com/bricsen/bricsen/internal/doc"
 )
 
-const lockHeader = "# Written by \"bricsen resolve -lock\". Change it with that command, not by hand:\n" +
+const lockHeader = "# Written by \"bricsen resolve -lock\" and \"bricsen update\". Change it with those, not by hand:\n" +
 	"# \"bricsen verify\" checks every line of it against the index.\n"
 
 // writeLock puts entry into the lockfile at path, making the file if it is
@@ -63,16 +63,24 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 		}
 	}
 	blocks = append(blocks, entry)
+	if err := saveLock(path, policyDigest, blocks, unvetted); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %s: %d block(s)", did, path, len(blocks)), nil
+}
+
+// saveLock writes a whole lockfile to path: the blocks sorted by name, and
+// the list of dependencies that are not blocks when there is one.
+func saveLock(path, policyDigest string, blocks []any, unvetted any) error {
 	sort.SliceStable(blocks, func(i, j int) bool {
 		return blocks[i].(map[string]any)["name"].(string) < blocks[j].(map[string]any)["name"].(string)
 	})
-
 	lock := map[string]any{"schema": "bricsen/lock/v0", "policy_digest": policyDigest, "blocks": blocks}
 	if unvetted != nil {
 		lock["unvetted"] = unvetted
 	}
 	if err := doc.Validate(doc.LockSchema, lock); err != nil {
-		return "", fmt.Errorf("the lockfile would be off schema: %w", err)
+		return fmt.Errorf("the lockfile would be off schema: %w", err)
 	}
 	var out bytes.Buffer
 	out.WriteString(lockHeader)
@@ -84,7 +92,7 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 		}
 		part, err := yaml.Marshal(map[string]any{key: lock[key]})
 		if err != nil {
-			return "", err
+			return err
 		}
 		out.Write(part)
 	}
@@ -93,24 +101,24 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 	// stops halfway leaves the old file whole.
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".bricsen.lock-*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(out.Bytes()); err != nil {
 		tmp.Close()
-		return "", err
+		return err
 	}
 	if err := tmp.Chmod(0o644); err != nil {
 		tmp.Close()
-		return "", err
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return err
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return "", err
+		return err
 	}
-	return fmt.Sprintf("%s %s: %d block(s)", did, path, len(blocks)), nil
+	return nil
 }
 
 // sameRequest says whether two lockfile entries were made for the same

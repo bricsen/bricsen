@@ -172,6 +172,7 @@ project stays on that index until it chooses to move:
 - `verify` with no `-index` fetches the index the lockfile names, so it
   checks each choice against exactly what it was made from.
 - `resolve -lock` with no `-index` chooses the next block from the same one.
+- `update` with no `-index` moves the lockfile to the newest index under the same name.
 - A fetched index is kept in the user's cache folder (or under
   `BRICSEN_CACHE`). A pinned index never changes, so once fetched it is read
   with no network.
@@ -262,6 +263,34 @@ it does not lower the protected claim's level: a tested wrapper is still surer t
 unchecked word that its own code keeps the limit.
 
 `verify` reports each one the lockfile does not record, at every trust level.
+
+### Moving to a newer index
+
+`bricsen update` makes every choice in the lockfile again, from a newer index or under a
+changed policy, and prints what that does to each block:
+
+```
+bricsen update                   # the newest index at the registry name the lockfile's came from
+bricsen update -index ../index   # or a folder
+bricsen update -dry-run          # say what would change, and write nothing
+```
+
+For each block it says whether the version, the manifest or the files changed, which claims
+the entry relies on now and at what level, and what became of every hazard and condition.
+
+What a project accepted about a block was accepted for that block as it was. So it is kept only
+when the block is the very same, by its manifest's digest and its pinned files. When either
+changed, even under the same version, nothing is carried over: each hazard and condition is
+listed as not accepted, with what it says now and whether that is worded as before, and
+`verify` reports it until someone records it again with `bricsen resolve -lock`. The comparison
+of wording needs the old manifest, which is at hand when the lockfile names a registry index.
+
+An override is kept only while it answers the same question: the block taken can still be
+chosen, and the rule still gives the block it was taken instead of. When the rule now gives the
+block by itself, the override is dropped. Anything else needs a person, and so does a request
+that no block answers any more. The command then says which blocks need a decision, exits 1,
+and leaves the lockfile as it was. An entry with no selection record cannot be chosen again and
+is left as it is.
 
 ## For agents: the MCP server
 
