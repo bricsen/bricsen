@@ -135,7 +135,7 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 // Signing happens on main, after the correction merges, so a correction and
 // its signature cannot arrive in one pull request. Empty this when the
 // bundle is added.
-var resigning = map[string]bool{"rustls@0.23.49": true}
+var resigning = map[string]bool{}
 
 // The blocks Bricsen described itself. Bricsen signed, as curator, that it
 // checked each description against the public documents it rests on. Under
