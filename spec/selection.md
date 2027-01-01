@@ -96,8 +96,13 @@ capabilities, languages, targets and kind fit the request, as above.
 
 - `trusted-only`: leave out every block that does not meet the policy, and every block whose
   trusted level is `asserted`. Nobody the project trusts stands behind the whole of what was
-  asked of those.
-- `trusted-preferred` and `open`: keep them. They are ordered after every block that meets the
+  asked of those. Leave out as well every block whose origin is not shown for its first pinned
+  artifact, exactly as `bricsen verify` works that out from the signed files of the snapshot:
+  `verify` fails such a block under this level, so choosing it would write a lockfile that
+  cannot pass. The next block in the order is chosen instead, and an override cannot bring the
+  block back.
+- `trusted-preferred` and `open`: keep them. A block whose origin is not shown is kept too, in
+  the place the order gives it: origin does not change the order. They are ordered after every block that meets the
   policy, so one is chosen only when nothing better exists. Under `trusted-preferred` that
   choice comes with a warning.
 

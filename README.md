@@ -410,10 +410,13 @@ nothing the publisher signed names the commit.
 origin is shown, who the description is by, and what is missing when it is
 not shown. This is told apart
 from the claims on purpose. It backs no claim, raises no level, and does not
-change which block is chosen.
+change the order blocks are ranked in.
 
 `verify` acts on it. A block whose origin is not shown fails under
-`trusted-only` and warns under the other two levels. Give `verify` the
+`trusted-only` and warns under the other two levels. So under `trusted-only`
+`resolve`, `update` and the MCP server do not choose such a block: they list
+it with what is missing, take the next block that can pass, and choose
+nothing when there is none. `-pick` cannot bring it back. Give `verify` the
 provenance bundles with `-attestations`, as for signed attestations.
 
 Only the statement's subjects and its certificate are read, never its

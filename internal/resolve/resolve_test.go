@@ -24,6 +24,7 @@ func block(name, version, maturity, stated string, capabilities ...string) doc.I
 	m.Block.Languages = []string{"rust"}
 	m.Block.Deployment.Targets = []string{"container", "microvm"}
 	m.Digest = "sha256:" + name + "-" + version
+	m.Source.Repo = "https://example.com/" + name
 	m.Artifacts = []doc.Artifact{{Type: "git", Repo: "https://example.com/" + name, Commit: name + "-" + version}}
 	m.Claims = append(m.Claims, doc.Claim{ID: "main", Evidence: stated})
 	return m
@@ -78,7 +79,7 @@ func fixture(trust string, prefer ...string) *gate.Input {
 		Basis       string `json:"basis"`
 	}{"serialization.*", "fuzzed", ""})
 
-	return &gate.Input{
+	return shown(&gate.Input{
 		Policy: p,
 		Today:  "2027-02-01",
 		Index:  []doc.IndexedManifest{alpha, beta10, beta11, gamma, delta, epsilon, old, zeta, yamlish},
@@ -93,7 +94,26 @@ func fixture(trust string, prefer ...string) *gate.Input {
 			// Signed by someone the policy does not trust, so it changes nothing.
 			word(beta11, "stranger", "confirmed", "proven", "first-hand", ""),
 		},
+	})
+}
+
+// built is what shows where a block's files came from: a statement, signed
+// by a build of the block's own repository, that covers its manifest.
+func built(m *doc.IndexedManifest) doc.Provenance {
+	var p doc.Provenance
+	p.Builder.Identity = m.Source.Repo + "/.github/workflows/release.yml@refs/heads/main"
+	p.Repo, p.Files, p.Source = m.Source.Repo, []string{m.Digest}, "sha256:built-"+m.Block.Name+"-"+m.Block.Version
+	return p
+}
+
+// shown gives every block in the index what shows its origin, so that a
+// test about something else is not decided by it.
+func shown(in *gate.Input) *gate.Input {
+	in.Provenance = nil
+	for i := range in.Index {
+		in.Provenance = append(in.Provenance, built(&in.Index[i]))
 	}
+	return in
 }
 
 func refs(r Result) (ranked, excluded []string) {
@@ -227,10 +247,82 @@ func TestTheOrderOfTheInputChangesNothing(t *testing.T) {
 			rng.Shuffle(len(in.Attestations), func(i, j int) {
 				in.Attestations[i], in.Attestations[j] = in.Attestations[j], in.Attestations[i]
 			})
+			rng.Shuffle(len(in.Provenance), func(i, j int) {
+				in.Provenance[i], in.Provenance[j] = in.Provenance[j], in.Provenance[i]
+			})
 			ranked, excluded := refs(Select(in, c.request))
 			if !reflect.DeepEqual(ranked, c.ranked) || !reflect.DeepEqual(excluded, c.excluded) {
 				t.Fatalf("%s, shuffle %d: got %v and %v", c.name, round, ranked, excluded)
 			}
+		}
+	}
+}
+
+// without takes away what shows one block's origin.
+func without(in *gate.Input, name string) *gate.Input {
+	var kept []doc.Provenance
+	for _, p := range in.Provenance {
+		if !strings.Contains(p.Source, "built-"+name+"-") {
+			kept = append(kept, p)
+		}
+	}
+	in.Provenance = kept
+	return in
+}
+
+// verify fails a block under trusted-only when nothing signed shows where
+// its files came from. So the rule does not choose such a block there: it
+// takes the next one that can pass, and says why the first was left out.
+func TestTrustedOnlyDoesNotChooseABlockWhoseOriginIsNotShown(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	res := Select(without(fixture("trusted-only"), "alpha"), req)
+	ranked, excluded := refs(res)
+	if want := []string{"epsilon@1.0.0", "delta@1.0.0", "gamma@2.0.0"}; !reflect.DeepEqual(ranked, want) {
+		t.Errorf("ranked %v, want %v", ranked, want)
+	}
+	if want := []string{"alpha@1.0.0", "beta@1.0.0", "beta@1.1.0", "old@1.0.0", "zeta@1.0.0"}; !reflect.DeepEqual(excluded, want) {
+		t.Errorf("excluded %v, want %v", excluded, want)
+	}
+	for _, e := range res.Excluded {
+		if e.Ref == "alpha@1.0.0" && !strings.Contains(e.Why, "nothing signed shows that its files came from its publisher's repository") {
+			t.Errorf("alpha was left out for another reason: %s", e.Why)
+		}
+		// A block left out for what it is worth keeps that reason.
+		if e.Ref == "beta@1.1.0" && strings.Contains(e.Why, "nothing signed") {
+			t.Errorf("beta: %s", e.Why)
+		}
+	}
+
+	// A statement signed by another repository's build shows nothing.
+	in := fixture("trusted-only")
+	for i := range in.Provenance {
+		if strings.Contains(in.Provenance[i].Source, "built-alpha-") {
+			in.Provenance[i].Repo = "https://example.com/someone-else"
+		}
+	}
+	res = Select(in, req)
+	if c := res.Chosen(); c == nil || c.Ref() != "epsilon@1.0.0" {
+		t.Errorf("with alpha signed by a stranger's build, chosen = %v", c)
+	}
+
+	// When no block's origin is shown, nothing is chosen.
+	in = fixture("trusted-only")
+	in.Provenance = nil
+	if res := Select(in, req); res.Chosen() != nil || len(res.Excluded) != 8 {
+		t.Errorf("with no origin shown: ranked %d, excluded %d", len(res.Ranked), len(res.Excluded))
+	}
+}
+
+// Under the other two levels verify only warns, so the choice is as before.
+func TestOriginDoesNotChangeTheChoiceUnderTheOtherLevels(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	for _, trust := range []string{"trusted-preferred", "open"} {
+		with, _ := refs(Select(fixture(trust), req))
+		in := fixture(trust)
+		in.Provenance = nil
+		none, _ := refs(Select(in, req))
+		if !reflect.DeepEqual(with, none) || none[0] != "alpha@1.0.0" {
+			t.Errorf("%s: %v with origins shown, %v without", trust, with, none)
 		}
 	}
 }
@@ -391,6 +483,7 @@ func TestEntryKeepsTheClaimThatMeetsAFirstHandRule(t *testing.T) {
 	run.Predicate.Claims[0].ID = "fuzz"
 	run.Source += "-fuzz"
 	in.Index = []doc.IndexedManifest{two}
+	shown(in)
 	in.Attestations = []doc.Attestation{report, run}
 
 	req := doc.Request{Capabilities: []string{parse}}
@@ -484,6 +577,7 @@ func TestEntryNamesOnlyTheAttestationsThatStillCount(t *testing.T) {
 	withdrawn.Predicate.Issued = "2027-01-15"
 	tooHigh := word(two, "fuzzer", "confirmed", "audited", "first-hand", "")
 	in.Index = []doc.IndexedManifest{two}
+	shown(in)
 	in.Attestations = []doc.Attestation{earlier, tooHigh, stands, withdrawn}
 
 	req := doc.Request{Capabilities: []string{parse}}
@@ -523,6 +617,7 @@ func TestAProofOfAPartDoesNotSetTheBlocksLevel(t *testing.T) {
 	plain := block("plain", "1.0.0", "released", "fuzzed", parse)
 	in := fixture("trusted-only")
 	in.Index = []doc.IndexedManifest{plain, partly, wholly}
+	shown(in)
 	in.Attestations = []doc.Attestation{
 		claimWord(partly, "main", "fuzzed"), claimWord(partly, "one-function", "proven"),
 		claimWord(wholly, "main", "audited"), claimWord(plain, "main", "fuzzed"),
@@ -547,6 +642,7 @@ func TestAProofOfAPartDoesNotSetTheBlocksLevel(t *testing.T) {
 	// not take the block.
 	partly.Claims[0].Evidence = "asserted"
 	in.Index = []doc.IndexedManifest{partly}
+	shown(in)
 	in.Attestations = []doc.Attestation{claimWord(partly, "one-function", "proven")}
 	res = Select(in, doc.Request{Capabilities: []string{parse}})
 	if len(res.Ranked) != 0 || len(res.Excluded) != 1 || !strings.Contains(res.Excluded[0].Why, "the whole of") {
@@ -562,6 +658,7 @@ func TestABlockWithOnlyAPartClaimedReliesOnNothing(t *testing.T) {
 	part.Claims[0].Extent = "part"
 	in := fixture("open")
 	in.Index = []doc.IndexedManifest{part}
+	shown(in)
 	req := doc.Request{Capabilities: []string{parse}}
 	res := Select(in, req)
 	if len(res.Ranked) != 1 || res.Ranked[0].Stated != "asserted" {
@@ -583,6 +680,7 @@ func TestABlockIsRankedByTheCapabilityAskedFor(t *testing.T) {
 	in := fixture("open")
 	in.Policy.Require = nil
 	in.Index = []doc.IndexedManifest{two}
+	shown(in)
 	in.Attestations = []doc.Attestation{claimWord(two, "main", "proven"), claimWord(two, "parses", "tested")}
 	for name, tc := range map[string]struct {
 		capabilities []string

@@ -304,3 +304,39 @@ func TestVerifyLooksForNewsInTheRegistry(t *testing.T) {
 		t.Fatalf("-news off: exit %d\n%s%s", code, stdout, stderr)
 	}
 }
+
+// Under trusted-only verify fails a block whose origin is not shown, so
+// resolve does not choose it there, with or without an override.
+func TestTrustedOnlyDoesNotChooseABlockThatVerifyWouldFail(t *testing.T) {
+	index := indexOf(t, map[string]string{pruvoAt: callerManifest(t)})
+	backing := t.TempDir()
+	said(t, backing, "proven.yaml", index, "https://github.com/bricsen/bricsen/.github/workflows/attest.yml@refs/heads/main",
+		"-role", "re-runner", "-issued", "2027-01-10", "-confirm", "json-parse-exact=proven")
+	policy, err := os.ReadFile(fixturePolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict := filepath.Join(t.TempDir(), "bricsen.policy.yaml")
+	if err := os.WriteFile(strict, bytes.Replace(policy, []byte("trust: trusted-preferred"), []byte("trust: trusted-only"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ask := []string{"-index", index, "-unsigned-attestations", backing, "-capability", "serialization.json.parse"}
+
+	// As the policy stands the block is chosen, and the note says what is missing.
+	code, out, errs := cli("resolve", ask...)
+	if code != 0 || !strings.Contains(out+errs, "origin not shown") {
+		t.Fatalf("under trusted-preferred: exit %d\n%s%s", code, out, errs)
+	}
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	code, out, errs = cli("resolve", append([]string{"-policy", strict, "-lock", lock}, ask...)...)
+	if code != 1 || !strings.Contains(out+errs, "nothing signed shows that its files came from its publisher's repository") {
+		t.Fatalf("under trusted-only: exit %d\n%s%s", code, out, errs)
+	}
+	if _, err := os.Stat(lock); err == nil {
+		t.Error("a lockfile was written for a block that was not chosen")
+	}
+	code, out, errs = cli("resolve", append([]string{"-policy", strict, "-pick", "pruvo-json@" + fixtureVersion, "-reason", "we need it"}, ask...)...)
+	if code == 0 || !strings.Contains(out+errs, "is not among the blocks that can be chosen") {
+		t.Fatalf("an override must not bring the block back: exit %d\n%s%s", code, out, errs)
+	}
+}

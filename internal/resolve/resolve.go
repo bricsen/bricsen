@@ -251,6 +251,14 @@ func Select(in *gate.Input, req doc.Request) Result {
 			if c.Meets && c.Trusted == "asserted" {
 				c.Meets, c.Why = false, "no trusted attestor backs a claim about the whole of what was asked"
 			}
+			// Nor is it chosen when nothing signed ties its files to its
+			// publisher: verify fails such a block under this level, so
+			// choosing it would write a lockfile that can never pass.
+			if c.Meets {
+				if o := gate.OriginOf(in, m, c.Artifact); !o.Shown {
+					c.Meets, c.Why = false, "nothing signed shows that its files came from its publisher's repository: "+o.Why
+				}
+			}
 			if !c.Meets {
 				res.Excluded = append(res.Excluded, Excluded{ref, c.Why})
 				continue
