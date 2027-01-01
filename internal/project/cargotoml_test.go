@@ -499,3 +499,18 @@ func TestMergeKeysTooDeepToFollow(t *testing.T) {
 		t.Errorf("images %v, unreadable %q, not read %q", p.Images, p.Unreadable, p.NotRead)
 	}
 }
+
+// Merge keys that stand for more mappings than can be read are counted
+// against the file's bound, and the file is said to be unread.
+func TestMergeKeysTooWideToFollow(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("m0: &m0\n  repository: mirror.test/cilium\n")
+	for i := 1; i <= 7; i++ {
+		fmt.Fprintf(&b, "m%d: &m%d\n  <<: [%s]\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*m%d, ", i-1), 40), ", "))
+	}
+	b.WriteString("image:\n  <<: *m7\n  digest: sha256:2222222222222222222222222222222222222222222222222222222222222222\n")
+	p := scan(t, map[string]string{"values.yaml": b.String()})
+	if len(p.Unreadable) != 1 || !strings.Contains(p.Unreadable[0], "aliases stand for too much") {
+		t.Errorf("unreadable %q, images %v", p.Unreadable, p.Images)
+	}
+}

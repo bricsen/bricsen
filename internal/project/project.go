@@ -584,6 +584,12 @@ func isSplitRepository(repo string) bool {
 // be missing.
 func imageFields(n *yaml.Node, depth int, left *int) (out map[string]*yaml.Node, whole bool) {
 	out = map[string]*yaml.Node{}
+	if depth > 0 {
+		// Every merged entry looked at is counted, whatever it is.
+		if *left--; *left < 0 {
+			return out, false
+		}
+	}
 	if n == nil || n.Kind != yaml.MappingNode {
 		return out, true
 	}
@@ -591,8 +597,7 @@ func imageFields(n *yaml.Node, depth int, left *int) (out map[string]*yaml.Node,
 		return out, false
 	}
 	if depth > 0 {
-		*left -= 1 + len(n.Content)/2
-		if *left < 0 {
+		if *left -= len(n.Content) / 2; *left < 0 {
 			return out, false
 		}
 	}
@@ -626,6 +631,9 @@ func imageFields(n *yaml.Node, depth int, left *int) (out map[string]*yaml.Node,
 		}
 	}
 	for _, m := range merged {
+		if *left < 0 {
+			return out, false
+		}
 		from, all := imageFields(m, depth+1, left)
 		whole = whole && all
 		for _, k := range []string{"registry", "repository", "tag", "digest"} {
