@@ -63,6 +63,12 @@
               "reason": { "description": "What installs the block, and where.", "type": "string", "pattern": "\\S" }
             }
           },
+          "known_warnings": {
+            "description": "The warnings that verify gave about this block when the entry was written and that stay while the block does: that nothing signed shows its origin, that a curator described it, that an audit it relies on covered other code. resolve and update write it. verify still prints each of them, marked as known and counted apart, so that a warning that is not here stands out. It never covers a failure, a hazard or a condition.",
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "enum": ["origin-not-shown", "described-by-curator", "audit-of-other-code"] }
+          },
           "selection": {
             "description": "How this block was chosen, so that anyone can replay the choice. See spec/selection.md.",
             "type": "object",

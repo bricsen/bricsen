@@ -94,7 +94,7 @@ func TestALockfileFromARegistryIndexVerifiesByItself(t *testing.T) {
 		return code, out.String() + errs.String()
 	}
 	code, said := verify()
-	if code != 0 || strings.Contains(said, "not replayed") || !strings.Contains(said, "0 failure(s), 0 warning(s)") ||
+	if code != 0 || strings.Contains(said, "not replayed") || !strings.Contains(said, "0 failure(s), 0 new warning(s), 0 known warning(s)") ||
 		!strings.Contains(said, "11 signed attestation(s) verified") {
 		t.Errorf("verify: exit %d\n%s", code, said)
 	}

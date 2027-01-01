@@ -1,0 +1,129 @@
+package project
+
+import (
+	"strings"
+	"testing"
+)
+
+const appToml = `[package]
+name = "app"            # the service
+version = "0.1.0"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+rustls = "=0.23.49"
+json = { package = "pruvo-json", git = "https://example.test/pruvo", rev = "c0ffee" }
+tracing = { version = "0.1", optional = true }
+shared.workspace = true
+
+[dependencies.tiny_http]
+version = "0.12"
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+winapi = "0.3"
+
+[features]
+default = []
+serde = ["dep:serde"]
+`
+
+func lockOf(deps ...string) string {
+	var b strings.Builder
+	b.WriteString("version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n")
+	for _, d := range deps {
+		b.WriteString(" \"" + strings.Fields(d)[0] + "\",\n")
+	}
+	b.WriteString("]\n")
+	for _, d := range deps {
+		f := strings.Fields(d)
+		b.WriteString("\n[[package]]\nname = \"" + f[0] + "\"\nversion = \"" + f[1] + "\"\n")
+		if len(f) > 2 {
+			b.WriteString("source = \"" + f[2] + "\"\n")
+		} else {
+			b.WriteString("source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aa\"\n")
+		}
+	}
+	return b.String()
+}
+
+var inStep = []string{"serde 1.0.200", "rustls 0.23.49", "pruvo-json 0.1.1 git+https://example.test/pruvo?rev=c0ffee#c0ffee00", "shared 2.0.0", "tiny_http 0.12.0", "tempfile 3.1.0"}
+
+func TestACargoTomlIsRead(t *testing.T) {
+	m := parseCargoToml([]byte(appToml))
+	var got []string
+	for _, d := range m.deps {
+		s := d.pkg
+		for _, f := range []struct {
+			on   bool
+			text string
+		}{{d.optional, "optional"}, {d.conditional, "conditional"}, {d.inherited, "inherited"}, {d.exact != "", "=" + d.exact}, {d.rev != "", "rev " + d.rev}} {
+			if f.on {
+				s += " " + f.text
+			}
+		}
+		got = append(got, s)
+	}
+	want := "serde, rustls =0.23.49, pruvo-json rev c0ffee, tracing optional, shared inherited, tiny_http, tempfile, winapi conditional"
+	if m.name != "app" || strings.Join(got, ", ") != want {
+		t.Errorf("%s: %s", m.name, strings.Join(got, ", "))
+	}
+}
+
+// A lockfile that follows its Cargo.toml is not a finding. Dependencies
+// that are optional or for some targets only may be missing from it.
+func TestACargoLockInStepWithCargoToml(t *testing.T) {
+	p := scan(t, map[string]string{"Cargo.toml": appToml, "Cargo.lock": lockOf(inStep...)})
+	if len(p.Stale) != 0 || len(p.NotRead) != 0 {
+		t.Errorf("%v %v", p.Stale, p.NotRead)
+	}
+}
+
+func TestACargoLockOutOfStepWithCargoToml(t *testing.T) {
+	without := func(name string, more ...string) []string {
+		var out []string
+		for _, d := range inStep {
+			if !strings.HasPrefix(d, name+" ") {
+				out = append(out, d)
+			}
+		}
+		return append(out, more...)
+	}
+	for _, c := range []struct {
+		name string
+		deps []string
+		want string
+	}{
+		{"a dependency taken out of the lockfile", without("pruvo-json"), "Cargo.toml asks for pruvo-json, and Cargo.lock does not have it"},
+		{"a dependency taken out of Cargo.toml", append(without(""), "left-pad 1.0.0"), "Cargo.lock lists left-pad among the dependencies of app, and Cargo.toml does not ask for it"},
+		{"another version than the exact one", without("rustls", "rustls 0.23.10"), "Cargo.toml asks for rustls =0.23.49, and Cargo.lock has 0.23.10"},
+		{"another commit", without("pruvo-json", "pruvo-json 0.1.1 git+https://example.test/pruvo?rev=bad#bad00000"), "Cargo.toml asks for pruvo-json at commit c0ffee, and Cargo.lock has commit bad00000"},
+	} {
+		p := scan(t, map[string]string{"Cargo.toml": appToml, "Cargo.lock": lockOf(c.deps...)})
+		if len(p.Stale) != 1 || !strings.Contains(p.Stale[0], c.want) {
+			t.Errorf("%s: %q", c.name, p.Stale)
+		}
+	}
+}
+
+// A workspace: each member is compared with the lockfile at the root, and
+// what a member inherits is read from the root's table.
+func TestAWorkspacesMembersAreCompared(t *testing.T) {
+	root := "[workspace]\nmembers = [\"app\"]\n\n[workspace.dependencies]\nshared = { version = \"=2.0.0\" }\n"
+	member := "[package]\nname = \"app\"\n\n[dependencies]\nshared = { workspace = true }\n"
+	p := scan(t, map[string]string{"Cargo.toml": root, "app/Cargo.toml": member, "Cargo.lock": lockOf("shared 2.0.0")})
+	if len(p.Stale) != 0 || len(p.NotRead) != 0 {
+		t.Errorf("%v %v", p.Stale, p.NotRead)
+	}
+	p = scan(t, map[string]string{"Cargo.toml": root, "app/Cargo.toml": member, "Cargo.lock": lockOf("shared 2.1.0")})
+	if len(p.Stale) != 1 || !strings.Contains(p.Stale[0], "app/Cargo.toml asks for shared =2.0.0, and Cargo.lock has 2.1.0") {
+		t.Errorf("%q", p.Stale)
+	}
+	// A package the lockfile does not have at all was not compared, and that is said.
+	p = scan(t, map[string]string{"Cargo.toml": root, "app/Cargo.toml": member, "tool/Cargo.toml": "[package]\nname = \"tool\"\n", "Cargo.lock": lockOf("shared 2.0.0")})
+	if len(p.Stale) != 0 || len(p.NotRead) != 1 || !strings.Contains(p.NotRead[0], "tool/Cargo.toml (Cargo.lock has no package named tool)") {
+		t.Errorf("%q %q", p.Stale, p.NotRead)
+	}
+}

@@ -62,7 +62,7 @@ func TestTheExampleLockfileHoldsAgainstTheIndex(t *testing.T) {
 		"-lock", filepath.Join(liveExamples, "bricsen.lock"),
 		"-today", "2026-12-31",
 		"-attestations", liveSigned, "-trusted-root", sigstoreRoot}, &out, &errs)
-	if code != 0 || strings.Contains(errs.String(), "not replayed") || !strings.Contains(out.String(), "0 failure(s), 0 warning(s)") {
+	if code != 0 || strings.Contains(errs.String(), "not replayed") || !strings.Contains(out.String(), "0 failure(s), 0 new warning(s), 0 known warning(s)") {
 		t.Errorf("verify: exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }

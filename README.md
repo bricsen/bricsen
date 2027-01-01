@@ -139,11 +139,56 @@ What a finding does depends on the project's trust level:
 | A dependency is not a block | Fails | Warns | Passes |
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
 | The lockfile lists a block that the project's own files, of the kind that would name it, do not install, or install by other bytes ([what the project really installs](#what-the-project-really-installs)) | Fails | Fails | Fails |
+| The project's files name a block's image by its digest and also name the same image by a tag or by another digest, and the lockfile does not list that one under `unvetted` | Fails | Fails | Fails |
+| A `Cargo.lock` does not follow its `Cargo.toml`, so it does not say what the project builds | Fails | Fails | Fails |
 | The tool could not tell whether the project installs a block | Warns | Warns | Warns |
 | The lockfile says that something outside the project installs a block, so nothing here checks it ([a block installed elsewhere](#a-block-installed-elsewhere)) | Fails | Warns | Warns |
 | The lockfile says a block is installed elsewhere, and the project's own files install it | Warns | Warns | Warns |
 | A direct dependency of the project is neither a block nor listed under `unvetted` in the lockfile | Fails | Warns | Passes, with a count |
 | Some of the project's dependency files are of a kind the tool does not read yet | Warns | Warns | Passes, with a note |
+
+### Warnings the lockfile already records
+
+Some warnings cannot be cleared by anything in the project. They stay for as long as it keeps
+the block: nothing signed shows where the block came from (`origin-not-shown`), a curator wrote
+its description (`described-by-curator`), an audit it relies on was of other code
+(`audit-of-other-code`). A run that always ends in the same eight warnings is one where nobody
+sees the ninth. So `resolve` and `update` write the ones a block has into its lockfile entry,
+and say so:
+
+```yaml
+known_warnings:
+  - audit-of-other-code
+  - origin-not-shown
+```
+
+`verify` still prints every one of them, first and marked `KNOWN` in place of `WARN`, and
+counts them apart:
+
+```
+KNOWN [origin-not-shown] rustls 0.23.49: nothing signed shows that these files came from ...
+WARN [dependency-unlisted] serde 1.0.228: a direct dependency in Cargo.lock is neither a block ...
+4 block(s) checked under trusted-preferred: 0 failure(s), 1 new warning(s), 8 known warning(s)
+```
+
+What counts as known:
+
+- One of the three warnings above, for the block whose entry names it. The entry is written
+  when the block is chosen, in the run that shows them, and it is in the lockfile's diff.
+- What only repeats the project's own words in the lockfile, with the reason it gave: a
+  dependency listed under `unvetted`, and a block marked as
+  [installed elsewhere](#a-block-installed-elsewhere).
+
+Nothing else is ever known, whatever an entry says. A failure is a failure. A hazard that is
+not acknowledged, a condition that is not ensured, a claim that weakened, a block withdrawn and
+every finding about the project's own files are new on every run until they are dealt with.
+Under `trusted-only`, where a missing origin fails, it is not a warning and is not recorded.
+
+A warning a block did not have when it was chosen, such as a missing origin after a signature
+expired, is new. `bricsen update` records it and says that it did. A lockfile written before
+entries recorded this holds good: its warnings count as new until `bricsen update` is run. A
+`bricsen` built before this refuses a lockfile that has the field, so upgrade the one that
+verifies first.
 
 A block's evidence under a policy rule is the best level among the claims the lockfile relies on.
 
@@ -163,6 +208,30 @@ the lockfile or the one `-project` names, and compares them with the lockfile bo
 | A commit of a git repository, for any other library | Never yet | Warns that it could not be confirmed. AWS-LC and s2n-tls are listed this way |
 | An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
 | A file to download | Never: nothing says whether a project holds a copy | Warns, unless the block also comes in one of the forms above |
+
+**An image is named by the block's digest wherever it is named.** Nothing here reads which
+file is deployed, so a file that nothing deploys could name the block's digest while the
+project runs another version from the file next to it. When the project's files name a
+block's image by its digest and also name the same repository by a tag or by another digest,
+the block fails, and the finding names both places. A project that does run two versions
+lists the other under `unvetted`, with its reason, and the block then passes.
+
+**A `Cargo.lock` must follow its `Cargo.toml`.** Cargo keeps it so on every build. One that
+was edited by hand, or left as it was after `Cargo.toml` changed, says what the project built
+once, and every answer above would be about that build. So each `Cargo.toml` is compared with
+the package of its name in the `Cargo.lock` at or above it, and `verify` fails when:
+
+- `Cargo.toml` asks for a dependency that the lockfile's package does not have, unless it is
+  optional or for some targets only, which Cargo may leave out;
+- the lockfile's package has a dependency that `Cargo.toml` does not ask for;
+- `Cargo.toml` asks for an exact version (`=1.2.3`) or a git commit (`rev`), and the lockfile
+  has another.
+
+It does not resolve version ranges: `serde = "1"` with a lockfile at 1.0.100 passes whatever
+Cargo would pick today. `Cargo.toml` is read by line, as Cargo and people write it, with no
+TOML library. A line it does not understand is passed over, which can miss a difference and
+cannot invent one. A `Cargo.toml` whose package the lockfile does not have at all is named
+as not compared.
 
 A block that comes in several forms is installed when one of them is. When the project has no
 file of the kind that would name the block, such as an image block in a project with no
@@ -239,8 +308,14 @@ What this does not show:
 
 - **That the code calls the block.** An installed block can sit unused beside a hand-written
   replacement. Nothing here reads the project's source.
-- **What the finished image holds.** The files say what the build asks for. Nobody has looked
-  inside what it made.
+- **What the finished image holds, and what is deployed.** The files say what the build asks
+  for. Nobody has looked inside what it made, or at which of the files is applied to a
+  cluster. A file that nothing deploys still counts as the project's, both ways: an image it
+  names must be a block or listed, and a block it names by digest counts as installed when
+  no other file names that image differently.
+- **Which versions Cargo would choose now.** The comparison of `Cargo.toml` with `Cargo.lock`
+  is of names, exact versions and commits. Run `cargo build --locked` in the same workflow
+  to have Cargo itself refuse a lockfile that is out of date.
 - **Other package managers.** Go, npm, Python, Java, Ruby and CMake files are found and not
   read, and `verify` says so by name. The same goes for an image written with a variable or a
   template, a `Cargo.toml` that has no `Cargo.lock`, a file that is a link, and a file over

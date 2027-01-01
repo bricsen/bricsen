@@ -75,7 +75,7 @@ func TestUnvettedListsWhatTheProjectDependsOn(t *testing.T) {
 
 	// verify no longer asks for them, and still reports each as not vetted.
 	code, out, errs = verifyProject(t, dir)
-	if code != 0 || strings.Contains(out, "dependency-unlisted") || !strings.Contains(out, "WARN [unvetted] unlisted 3.0.0") ||
+	if code != 0 || strings.Contains(out, "dependency-unlisted") || !strings.Contains(out, "KNOWN [unvetted] unlisted 3.0.0") ||
 		!strings.Contains(out, "in use before Bricsen") {
 		t.Errorf("verify: exit %d\n%s%s", code, out, errs)
 	}

@@ -280,17 +280,26 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
 			elsewhere, snapshot)
 	}
+	// The warnings the lockfile already records come first and are marked,
+	// so that what is new is what a reader sees last, above the count.
+	fails, known := 0, 0
 	for _, f := range findings {
-		fmt.Fprintln(stdout, f)
-	}
-	fails := 0
-	for _, f := range findings {
-		if f.Severity == gate.Fail {
-			fails++
+		if gate.Known(in.Lock, f) {
+			known++
+			fmt.Fprintf(stdout, "KNOWN [%s] %s: %s\n", f.Code, f.Subject, f.Message)
 		}
 	}
-	fmt.Fprintf(stdout, "%d block(s) checked under %s: %d failure(s), %d warning(s)\n",
-		len(in.Lock.Blocks), in.Policy.Trust, fails, len(findings)-fails)
+	for _, f := range findings {
+		switch {
+		case gate.Known(in.Lock, f):
+			continue
+		case f.Severity == gate.Fail:
+			fails++
+		}
+		fmt.Fprintln(stdout, f)
+	}
+	fmt.Fprintf(stdout, "%d block(s) checked under %s: %d failure(s), %d new warning(s), %d known warning(s)\n",
+		len(in.Lock.Blocks), in.Policy.Trust, fails, len(findings)-fails-known, known)
 	if fails > 0 {
 		return 1
 	}

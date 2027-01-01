@@ -61,7 +61,8 @@ condition ([choosing a block](../README.md#choosing-a-block)).
 
 **5. Add the block to the project**, in one of the forms step 3 printed, such as a line in
 `Cargo.toml` or an image named with its digest, and build so that `Cargo.lock` is up to date.
-`verify` reads `Cargo.lock`, not `Cargo.toml`.
+`verify` reads what is installed from `Cargo.lock`, and fails when that file does not follow
+`Cargo.toml`.
 
 **6. List the dependencies that are not blocks**, each with the reason it is there:
 
@@ -78,7 +79,9 @@ bricsen verify
 It exits 0 when the build may go on, 1 when it may not, and 2 when the check could not run.
 Warnings do not fail it. Expect some that nothing in the project can remove, such as
 `origin-not-shown` for a block whose publisher signs nothing, and `unvetted` for each
-dependency listed in step 6. [The gate](../README.md#the-gate) says what each finding means at each trust
+dependency listed in step 6. Those are in the lockfile already, so `verify` prints them as
+`KNOWN` and counts them apart: read the lines that say `WARN`, which are new
+([warnings the lockfile already records](../README.md#warnings-the-lockfile-already-records)). [The gate](../README.md#the-gate) says what each finding means at each trust
 level.
 
 **8. Run the same check on every build**, with [the GitHub Action](../README.md#in-a-projects-workflow).

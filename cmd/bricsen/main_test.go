@@ -43,7 +43,7 @@ func TestExamplesHoldWithTheirAttestation(t *testing.T) {
 	code, out, errs := verifyExamples(t, "-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations"))
 	// The one warning: the example manifest was written by hand, so no
 	// build signed it, and the example policy only warns of that.
-	if code != 0 || !strings.Contains(out, "0 failure(s), 1 warning(s)") || !strings.Contains(out, "WARN [origin-not-shown]") {
+	if code != 0 || !strings.Contains(out, "0 failure(s), 1 new warning(s), 0 known warning(s)") || !strings.Contains(out, "WARN [origin-not-shown]") {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
 	}
 	if !strings.Contains(errs, "Nothing proves who wrote them") {
@@ -788,7 +788,7 @@ func TestVerifyWarnsOfABlockInstalledElsewhere(t *testing.T) {
 		t.Fatalf("resolve: exit %d\n%s", code, errs)
 	}
 	code, out, errs := verifyProject(t, dir)
-	if code != 0 || !strings.Contains(out, "WARN [block-installed-elsewhere] pruvo-json") ||
+	if code != 0 || !strings.Contains(out, "KNOWN [block-installed-elsewhere] pruvo-json") ||
 		!strings.Contains(out, `"the platform repository vendors it"`) || strings.Contains(out, "block-not-used") {
 		t.Errorf("verify: exit %d\n%s%s", code, out, errs)
 	}
@@ -812,5 +812,32 @@ func TestVerifyWarnsOfABlockInstalledElsewhere(t *testing.T) {
 	code, _, errs = resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock, "-installed-here")
 	if raw, _ := os.ReadFile(lock); code != 0 || !strings.Contains(errs, "took off the mark") || strings.Contains(string(raw), "installed_elsewhere") {
 		t.Errorf("taking the mark off: exit %d\n%s", code, errs)
+	}
+}
+
+// A warning that a block had when it was chosen, and has on every run, is
+// recorded in its entry. verify still prints it, marked and counted apart,
+// so that a warning that is new is the one a reader sees. A lockfile
+// written before entries recorded this holds good, and everything in it
+// counts as new.
+func TestVerifyTellsKnownWarningsFromNewOnes(t *testing.T) {
+	dir := exampleProject(t, "")
+	lock := filepath.Join(dir, "bricsen.lock")
+	code, out, errs := verifyProject(t, dir)
+	if code != 0 || !strings.Contains(out, "WARN [origin-not-shown] pruvo-json") || strings.Contains(out, "KNOWN") {
+		t.Fatalf("an earlier lockfile: exit %d\n%s%s", code, out, errs)
+	}
+	code, _, errs = resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock)
+	if code != 0 || !strings.Contains(errs, "the entry records it as known: origin-not-shown") || !strings.Contains(read(t, lock), "known_warnings:") {
+		t.Fatalf("resolve: exit %d\n%s\n%s", code, errs, read(t, lock))
+	}
+	code, out, errs = verifyProject(t, dir)
+	if code != 0 || !strings.Contains(out, "KNOWN [origin-not-shown] pruvo-json") || strings.Contains(out, "WARN [origin-not-shown]") {
+		t.Errorf("verify: exit %d\n%s%s", code, out, errs)
+	}
+	// The hazard nobody acknowledged is not known, however often it is seen.
+	if !strings.Contains(out, "WARN [hazard-not-acknowledged] pruvo-json") || !strings.Contains(out, "0 failure(s), 3 new warning(s), 1 known warning(s)") ||
+		strings.Index(out, "KNOWN [") > strings.Index(out, "WARN [") {
+		t.Errorf("verify: exit %d\n%s%s", code, out, errs)
 	}
 }

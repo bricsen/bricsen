@@ -78,6 +78,19 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 	// package at one version from one source, or one image by one pin:
 	// another version of a block's crate is a dependency like any other.
 	taken := map[string]bool{}
+	listed := map[string][]string{}
+	for _, u := range in.Lock.Unvetted {
+		listed[u.Dependency] = append(listed[u.Dependency], u.Version)
+	}
+
+	// A lockfile that does not follow its Cargo.toml says what the project
+	// built once. Every answer below that comes from it would be about that
+	// build, so it fails whatever the trust level.
+	if len(p.Stale) > 0 {
+		add(Fail, "cargo-lock-out-of-date", "project", "Cargo.lock does not follow Cargo.toml, so it does not say what the project builds: %s. "+
+			"Let Cargo write it again (\"cargo update -w\", or any build without --locked), then run verify again",
+			strings.Join(cap5(p.Stale), "; "))
+	}
 
 	for i := range in.Lock.Blocks {
 		b := &in.Lock.Blocks[i]
@@ -98,8 +111,10 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 		})
 		best, why := unknown, ""
 		var named, whys []string
+		var beside []project.Image
 		for n, a := range artifacts {
 			l := lookFor(p, b.Name, a, rust)
+			beside = append(beside, l.beside...)
 			for _, key := range l.is {
 				taken[key] = true
 			}
@@ -147,6 +162,25 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 		}
 		switch best {
 		case there:
+			// The block's image is named, and so is the same image by
+			// other bytes. Nothing here reads which of them is deployed, so
+			// a file that nothing deploys could answer for the block while
+			// the project runs the other. The other one has to be accounted
+			// for: listed as not vetted, it is a second image the project
+			// says it runs.
+			var others []string
+			for _, img := range beside {
+				if taken[imageKey(img)] || imageListed(listed, img) {
+					continue
+				}
+				taken[imageKey(img)] = true
+				others = append(others, img.Raw+" ("+img.Where+")")
+			}
+			if len(others) > 0 {
+				add(Fail, "block-beside-other-bytes", name, "the project names this block's image by the digest the lockfile pins, and it also names the same image by other bytes: %s. "+
+					"Nothing here reads which of them is deployed. Name the image by the block's digest there too, or, if the project does run both, list the other under unvetted",
+					strings.Join(uniq(others), ", "))
+			}
 		case differs, absent:
 			add(Fail, "block-not-used", name, "the lockfile lists this block, and the project does not use it: %s", why)
 		default:
@@ -155,10 +189,6 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 	}
 
 	// Every direct dependency is a block or is listed as not vetted.
-	listed := map[string][]string{}
-	for _, u := range in.Lock.Unvetted {
-		listed[u.Dependency] = append(listed[u.Dependency], u.Version)
-	}
 	unlisted := 0
 	missing := func(names []string, version, what, where string) {
 		var other []string
@@ -237,6 +267,19 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 	return findings, notes, deps
 }
 
+// imageListed says whether the lockfile lists an image under unvetted, by
+// its name as written or its full repository, at its tag or its digest.
+func imageListed(listed map[string][]string, img project.Image) bool {
+	for _, n := range []string{img.Name, img.Repo} {
+		for _, v := range listed[n] {
+			if v == img.Version() || (img.Tag != "" && v == img.Tag) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func containsVersion(list []string, v string) bool { return contains(list, v) }
 
 // cap5 keeps a message short: the first five, and how many more.
@@ -256,6 +299,9 @@ type looked struct {
 	// named are those that go by the artifact's name with other bytes, and
 	// that why names.
 	named []string
+	// beside are the images of the artifact's repository that the project
+	// names by other bytes while it also names the artifact itself.
+	beside []project.Image
 }
 
 func packageKey(p project.Package) string {
@@ -368,11 +414,13 @@ func lookFor(p *project.Project, block string, a doc.Artifact, rust bool) looked
 		// pulled from.
 		repo := project.ParseImage(a.Ref).Repo
 		var is, named, others []string
+		var beside []project.Image
 		for _, img := range p.Images {
 			switch {
 			case img.Digest == a.Digest:
 				is = append(is, imageKey(img))
 			case img.Repo == repo:
+				beside = append(beside, img)
 				named = append(named, imageKey(img))
 				others = append(others, img.Raw+" ("+img.Where+")")
 			}
@@ -380,7 +428,7 @@ func lookFor(p *project.Project, block string, a doc.Artifact, rust bool) looked
 		_, written := p.Digests[a.Digest]
 		switch {
 		case written || len(is) > 0:
-			return looked{got: there, is: is}
+			return looked{got: there, is: is, beside: beside}
 		case len(others) > 0:
 			return looked{got: differs, named: named, why: fmt.Sprintf("the block is the image %s with digest %s, and the project names %s. A tag can be moved to other bytes, so name the image by that digest",
 				a.Ref, a.Digest, strings.Join(uniq(others), ", "))}

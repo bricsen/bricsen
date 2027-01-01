@@ -103,6 +103,10 @@ type Project struct {
 	// NotRead are files of package managers that are not read yet, relative
 	// to Dir.
 	NotRead []string
+	// Stale says where a Cargo.toml and its Cargo.lock disagree, one
+	// sentence each. A lockfile that does not follow its manifest says what
+	// the project built once, not what it builds.
+	Stale []string
 
 	// within are the alias targets being read, while a YAML file is.
 	within map[*yaml.Node]bool
@@ -131,6 +135,7 @@ const largest = 8 << 20
 func Scan(dir string) (*Project, error) {
 	p := &Project{Dir: dir, Digests: map[string]string{}}
 	cargoToml := map[string]bool{}
+	manifests := map[string]cargoManifest{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -160,7 +165,19 @@ func Scan(dir string) (*Project, error) {
 		}
 		switch {
 		case name == "Cargo.toml":
-			cargoToml[filepath.ToSlash(filepath.Dir(rel))] = true
+			at := filepath.ToSlash(filepath.Dir(rel))
+			cargoToml[at] = true
+			if info, err := d.Info(); err != nil {
+				return err
+			} else if info.Size() > largest {
+				p.NotRead = append(p.NotRead, fmt.Sprintf("%s (over %d MB)", rel, largest>>20))
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			manifests[at] = parseCargoToml(raw)
 			return nil
 		case other[name]:
 			p.NotRead = append(p.NotRead, rel)
@@ -215,6 +232,9 @@ func Scan(dir string) (*Project, error) {
 		}
 	}
 	p.NotRead = append(p.NotRead, bare...)
+	var unmatched []string
+	p.Stale, unmatched = compareCargo(manifests, p.CargoLocks, p.Packages)
+	p.NotRead = append(p.NotRead, unmatched...)
 	sort.Strings(p.NotRead)
 	return p, nil
 }

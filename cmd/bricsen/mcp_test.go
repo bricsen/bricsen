@@ -360,6 +360,12 @@ func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
 	if !with.origin.Shown || !strings.Contains(notes.String(), "origin: built by "+p.Builder.Identity+" (build provenance sha256:statement)") {
 		t.Fatalf("with provenance: %+v\n%s", with.origin, notes.String())
 	}
+	// The entries differ in one thing: without it, verify warns on every
+	// run that the origin is not shown, and the entry records that.
+	if !reflect.DeepEqual(without.entry["known_warnings"], []any{"origin-not-shown"}) || with.entry["known_warnings"] != nil {
+		t.Errorf("known warnings: %v and %v", without.entry["known_warnings"], with.entry["known_warnings"])
+	}
+	delete(without.entry, "known_warnings")
 	if !reflect.DeepEqual(with.entry, without.entry) {
 		t.Errorf("the origin changed the lockfile entry:\n%v\n%v", with.entry, without.entry)
 	}

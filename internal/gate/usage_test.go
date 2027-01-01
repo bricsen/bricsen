@@ -226,9 +226,47 @@ func TestOnlyTheBlockItselfIsSpokenFor(t *testing.T) {
 	if codeList(got) != "FAIL block-not-used" {
 		t.Errorf("only another version: %v", got)
 	}
-	got, _ = Used(usageInput("trusted-only", nil, imageA), images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:unvetted"))
-	if codeList(got) != "FAIL dependency-unlisted" || got[0].Subject != "quay.io/cilium/cilium unvetted" {
-		t.Errorf("a second tag of the image: %v", got)
+}
+
+// The block's image named by its digest in one file does not answer for the
+// same image named by other bytes in another: nothing reads which of the
+// two is deployed. It fails at every level until the other is named by the
+// block's digest or listed as a second image the project runs.
+func TestABlocksImageBesideOtherBytesOfIt(t *testing.T) {
+	both := func() *project.Project {
+		return images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0")
+	}
+	for _, trust := range []string{"trusted-only", "trusted-preferred", "open"} {
+		got, notes := Used(usageInput(trust, nil, imageA), both())
+		if codeList(got) != "FAIL block-beside-other-bytes" || !strings.Contains(got[0].Message, "quay.io/cilium/cilium:v1.0 (deploy.yaml:1)") || len(notes) != 0 {
+			t.Errorf("%s: %v %v", trust, got, notes)
+		}
+	}
+	in := usageInput("trusted-preferred", nil, imageA)
+	in.Lock.Unvetted = append(in.Lock.Unvetted, struct {
+		Dependency string `json:"dependency"`
+		Version    string `json:"version"`
+		Reason     string `json:"reason"`
+	}{"quay.io/cilium/cilium", "v1.0", "the old one, until March"})
+	if got, _ := Used(in, both()); len(got) != 0 {
+		t.Errorf("listed as a second image: %v", got)
+	}
+	// The same image twice by the block's digest, under any tag, is the block.
+	if got, _ := Used(usageInput("trusted-only", nil, imageA), images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0@"+imageSum)); len(got) != 0 {
+		t.Errorf("twice by the digest: %v", got)
+	}
+}
+
+// A Cargo.lock that does not follow its Cargo.toml fails at every level:
+// what it says of the blocks is about a build the project no longer makes.
+func TestACargoLockThatDoesNotFollowCargoToml(t *testing.T) {
+	for _, trust := range []string{"trusted-only", "trusted-preferred", "open"} {
+		p := cargo(gitPackage("json", "c0ffee"))
+		p.Stale = []string{"Cargo.toml asks for serde, and Cargo.lock does not have it among the dependencies of app"}
+		got, _ := Used(usageInput(trust, []string{"rust"}, artifact), p)
+		if codeList(got) != "FAIL cargo-lock-out-of-date" || !strings.Contains(got[0].Message, "asks for serde") {
+			t.Errorf("%s: %v", trust, got)
+		}
 	}
 }
 
