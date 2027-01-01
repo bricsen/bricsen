@@ -80,7 +80,7 @@ func noPolicy(path string) string {
 		"whose signed statements count and for which evidence levels (attestors), and what evidence each kind of block needs (require). " +
 		"Ask the person how strict to be, then write the file: start from the example at https://github.com/bricsen/bricsen/blob/main/examples/bricsen.policy.yaml, " +
 		"which trusts the registry's own signatures, and leave out its example exception. " +
-		"With no attestors every claim counts as asserted. The server reads the policy afresh on every call, so call again once it is written"
+		"With no attestors every claim counts as asserted. The steps after that are at https://github.com/bricsen/bricsen/blob/main/docs/getting-started.md. The server reads the policy afresh on every call, so call again once it is written"
 }
 
 // mcpCmd serves search, describe and resolve to an agent over stdin and stdout.
