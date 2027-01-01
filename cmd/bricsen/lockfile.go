@@ -16,7 +16,7 @@ import (
 	"github.com/bricsen/bricsen/internal/doc"
 )
 
-const lockHeader = "# Written by \"bricsen resolve -lock\" and \"bricsen update\". Change it with those, not by hand:\n" +
+const lockHeader = "# Written by \"bricsen resolve -lock\", \"bricsen update\" and \"bricsen unvetted\". Change it with those, not by hand:\n" +
 	"# \"bricsen verify\" checks every line of it against the index.\n"
 
 // writeLock puts entry into the lockfile at path, making the file if it is

@@ -173,6 +173,29 @@ YAML file names. An image is listed by its name as written or in full, and by it
 digest. `Cargo.lock` does not say which packages are used only by tests or at build time, so
 those count too.
 
+#### Listing the dependencies that are not blocks
+
+A real project has dozens of direct dependencies, and few of them are blocks. `bricsen
+unvetted` reads the same files as `verify` and writes each direct dependency that no block
+accounts for into the lockfile's `unvetted` list:
+
+```sh
+bricsen unvetted -dry-run                                   # show what would be listed
+bricsen unvetted -reason "in use before Bricsen, not reviewed yet"
+```
+
+Each entry it adds carries the reason given, which is required, and it prints every entry
+it adds. Entries already in the list are kept with their own reasons. `-prune` also takes
+out the entries that the project's files no longer name. It changes nothing else in the
+lockfile, and it needs the lockfile to be there.
+
+Listing a dependency does not vet it, and it does not quiet `verify`. Every entry of the
+list is reported on every run: as a warning under `trusted-preferred`, and as a failure
+under `trusted-only` unless the policy has an exception for it. What the command saves is
+the typing. So it runs only when a person asks: `verify` never fills the list in, and the
+MCP server does not offer it to an agent. The new entries show in the lockfile's diff, to
+be read before it is committed.
+
 #### A block installed elsewhere
 
 A project can use a block that its own folder does not install. An application relies on

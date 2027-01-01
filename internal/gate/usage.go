@@ -35,6 +35,31 @@ const (
 // Under "open", a dependency that is not accounted for is no finding, and
 // the notes say how many there are.
 func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
+	findings, notes, _ = used(in, p)
+	return findings, notes
+}
+
+// Dependency is a direct dependency of the project that is not a block.
+type Dependency struct {
+	// Name is what the lockfile lists it under, and Version the crate's
+	// version or the image's tag or digest.
+	Name, Version string
+	// What and Where say what kind it is and which file names it.
+	What, Where string
+	// Listed says whether the lockfile has it under unvetted already.
+	Listed bool
+}
+
+// NotBlocks returns the project's direct dependencies that no block of the
+// lockfile accounts for, listed under unvetted or not, in the order the
+// project's files give them. It is what Used asks about, whatever the
+// trust level.
+func NotBlocks(in *Input, p *project.Project) []Dependency {
+	_, _, deps := used(in, p)
+	return deps
+}
+
+func used(in *Input, p *project.Project) (findings []Finding, notes []string, deps []Dependency) {
 	trust := in.Policy.Trust
 	add := func(s Severity, code, subject, format string, args ...any) {
 		if s != "" {
@@ -140,11 +165,13 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 		for _, n := range names {
 			for _, v := range listed[n] {
 				if v == version {
+					deps = append(deps, Dependency{n, version, what, where, true})
 					return
 				}
 				other = append(other, v)
 			}
 		}
+		deps = append(deps, Dependency{names[0], version, what, where, false})
 		s := severity(trust, Fail, Warn, "")
 		if s == "" {
 			unlisted++
@@ -207,7 +234,7 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 	if unlisted > 0 {
 		notes = append(notes, fmt.Sprintf("%d direct dependency(ies) are neither a block nor listed under unvetted in the lockfile", unlisted))
 	}
-	return findings, notes
+	return findings, notes, deps
 }
 
 func containsVersion(list []string, v string) bool { return contains(list, v) }
