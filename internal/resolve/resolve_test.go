@@ -371,8 +371,18 @@ func TestAChoiceIsReplayedByTheRuleThatMadeIt(t *testing.T) {
 		}
 	}
 
-	// A new entry records the rule as it stands.
+	// A rule this tool does not know is refused from any snapshot, and is
+	// not counted as replayed.
 	in := fixture("trusted-only")
+	elsewhere := sel(3)
+	elsewhere.Index = "earlier"
+	in.Lock = locked("alpha@1.0.0", elsewhere)
+	if findings, replayed := Replay(in, "now", ""); len(findings) != 1 || findings[0].Code != "selection-rule-unknown" || replayed != 0 {
+		t.Errorf("an unknown rule from another snapshot: %+v, replayed %d", findings, replayed)
+	}
+
+	// A new entry records the rule as it stands.
+	in = fixture("trusted-only")
 	res := Select(in, req)
 	if got := Entry(in, res.Chosen(), req, "now")["selection"].(map[string]any)["rule"]; got != Rule {
 		t.Errorf("a new entry records rule %v, want %d", got, Rule)

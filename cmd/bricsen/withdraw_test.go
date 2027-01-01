@@ -336,7 +336,8 @@ func TestTrustedOnlyDoesNotChooseABlockThatVerifyWouldFail(t *testing.T) {
 	if text := read(t, kept); !strings.Contains(text, "\n        rule: 2\n") || !strings.Contains(text, "\n        accepted: sha256:") {
 		t.Errorf("the entry does not record its rule and what was accepted:\n%s", text)
 	}
-	if code, out, errs := cli("verify", "-index", index, "-unsigned-attestations", backing, "-lock", kept); strings.Contains(out+errs, "selection-") {
+	if code, out, errs := cli("verify", "-index", index, "-unsigned-attestations", backing, "-lock", kept); code == 2 ||
+		!strings.Contains(out, "1 block(s) checked under trusted-preferred") || strings.Contains(out+errs, "selection-") || strings.Contains(errs, "not replayed") {
 		t.Errorf("verify of the entry just written: exit %d\n%s%s", code, out, errs)
 	}
 
