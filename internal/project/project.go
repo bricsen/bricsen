@@ -522,14 +522,33 @@ var (
 	lineImage  = regexp.MustCompile(`^\s*(?:-\s+)?["']?image["']?\s*:\s*(.*?)\s*$`)
 	lineDigest = regexp.MustCompile(`^\s*(?:-\s+)?["']?(?:digest|newDigest)["']?\s*:\s*["']?(sha256:[0-9a-f]{64})["']?\s*$`)
 	linePinned = regexp.MustCompile(`[^\s@"']+@(sha256:[0-9a-f]{64})`)
+	lineAbout  = regexp.MustCompile(`^\s*(?:-\s+)?["']?(?:repository|registry|newName|newTag|image|images)["']?\s*:`)
 	anyImage   = regexp.MustCompile(`\bimage["']?\s*:\s*\S`)
 )
+
+// near is how many lines on each side of a digest are asked whether they
+// name an image.
+const near = 4
 
 // readYAMLLines reads a file that is not YAML by line. What it cannot make
 // out is recorded as unreadable, never dropped.
 func (p *Project) readYAMLLines(raw []byte, file string) {
-	for n, line := range strings.Split(string(raw), "\n") {
-		line = stripComment(line)
+	lines := strings.Split(string(raw), "\n")
+	for n := range lines {
+		lines[n] = stripComment(lines[n])
+	}
+	// about says whether a line stands among lines that name an image: a
+	// repository beside it, or "image" or "images" above it. Without the
+	// document there is no mapping to ask, so the lines near it are.
+	about := func(n int) bool {
+		for i := max(0, n-near); i < min(len(lines), n+near+1); i++ {
+			if i != n && lineAbout.MatchString(lines[i]) {
+				return true
+			}
+		}
+		return false
+	}
+	for n, line := range lines {
 		where := file + ":" + strconv.Itoa(n+1)
 		if m := lineImage.FindStringSubmatch(line); m != nil {
 			v := m[1]
@@ -547,7 +566,10 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 			continue
 		}
 		if m := lineDigest.FindStringSubmatch(line); m != nil {
-			p.digest(m[1], where)
+			// A digest of something else, such as a file, is no image's.
+			if about(n) {
+				p.digest(m[1], where)
+			}
 			continue
 		}
 		if m := linePinned.FindStringSubmatch(line); m != nil {

@@ -100,7 +100,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, note)
 		fmt.Fprintln(stderr, "Now add the block to the project's own dependency files as the lockfile pins it: "+
-			"verify fails a block that those files do not name, and warns of one it cannot look for.")
+			"verify fails a block that those files do not name, and warns where it cannot tell.")
 		return 0
 	}
 	out, err := yaml.Marshal(blocks)

@@ -207,7 +207,8 @@ func TestADigestCountsOnlyAsAnImages(t *testing.T) {
 		"a reference under another key": {"operatorImage: quay.io/x/y@" + sum + "\n", true},
 		"a flow mapping":                {"containers: [{name: a, image: quay.io/x/y@" + sum + "}]\n", true},
 		"a template, by reference":      {"{{- if .Values.on }}\nimage: quay.io/x/y@" + sum + "\n{{- end }}\n", true},
-		"a template, by digest key":     {"{{- if .Values.on }}\n  digest: " + sum + "\n{{- end }}\n", true},
+		"a template, by digest key":     {"{{- if .Values.on }}\nimage:\n  repository: quay.io/x/y\n  digest: " + sum + "\n{{- end }}\n", true},
+		"a template's other digest":     {"{{- if .Values.on }}\nfile:\n  name: tool.tar.gz\n  digest: " + sum + "\n{{- end }}\n", false},
 		"a template's checksum":         {"{{- if .Values.on }}\nchecksum: " + sum + "\n{{- end }}\n", false},
 	} {
 		p := scan(t, map[string]string{"a.yaml": c.yaml})
