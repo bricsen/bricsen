@@ -176,6 +176,15 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 			changed++
 		}
 		name, _ := m.entry["name"].(string)
+		// The mark that a block is installed elsewhere goes with the block
+		// and not with the request, so another block starts without it.
+		if mark, _ := oldPlain["installed_elsewhere"].(map[string]any); mark != nil {
+			if name != old.Name {
+				fmt.Fprintf(stdout, "%s %s was marked as installed elsewhere (%q). %s takes its place without the mark: "+
+					"set it with \"bricsen resolve -lock\" and -installed-elsewhere if it is installed elsewhere too.\n",
+					old.Name, old.Version, mark["reason"], name)
+			}
+		}
 		if other, taken := names[name]; taken {
 			fmt.Fprintf(stdout, "%s is now the choice for two requests (the one %s was locked for, and the one %s was). "+
 				"A lockfile holds a block once, so leave one of the two out with -drop.\n",
@@ -364,6 +373,11 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 	// and the old one is kept with its date. Not under a changed policy:
 	// verify replays a record on its own date, and the new policy was only
 	// asked about today.
+	// Where the project gets a block does not change with its version, so
+	// the mark that it is installed elsewhere goes with the block.
+	if mark, _ := oldPlain["installed_elsewhere"].(map[string]any); mark != nil && c.entry["name"] == old.Name {
+		c.entry["installed_elsewhere"] = mark
+	}
 	var oldSame, newSame map[string]any
 	if err := recode(oldPlain, &oldSame); err != nil {
 		return moved{err: err.Error()}

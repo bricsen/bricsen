@@ -54,6 +54,15 @@
             }
           },
           "acknowledged_limitations": { "type": "array", "items": { "type": "string" } },
+          "installed_elsewhere": {
+            "description": "Set when the project uses the block and something outside the project's folder installs it, such as another repository of the same organization. verify then does not ask for the block in the project's own files. It reports the block each time, and fails it under trusted-only.",
+            "type": "object",
+            "required": ["reason"],
+            "additionalProperties": false,
+            "properties": {
+              "reason": { "description": "What installs the block, and where.", "type": "string", "pattern": "\\S" }
+            }
+          },
           "selection": {
             "description": "How this block was chosen, so that anyone can replay the choice. See spec/selection.md.",
             "type": "object",

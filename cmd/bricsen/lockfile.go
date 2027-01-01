@@ -27,10 +27,16 @@ const lockHeader = "# Written by \"bricsen resolve -lock\" and \"bricsen update\
 // version of a block, and one block for a need. Every other entry, and the
 // list of dependencies that are not blocks, is kept as it is.
 //
+// A mark that the block is installed elsewhere says where the project gets
+// the block, not which version it is, so it is kept when the entry replaced
+// is for the same block and the new entry does not set one. here takes it
+// off. An entry for another block starts without it.
+//
 // A lockfile written under another policy is refused. Its other entries
 // were chosen and judged under that policy, and writing the new policy's
 // digest over them would pass them off as chosen under this one.
-func writeLock(path, policyDigest string, entry map[string]any) (string, error) {
+func writeLock(path, policyDigest string, entry map[string]any, here bool) (string, error) {
+	kept := ""
 	var blocks []any
 	var unvetted any
 	did := "wrote"
@@ -57,6 +63,18 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 		for _, b := range lock["blocks"].([]any) {
 			b := b.(map[string]any)
 			if b["name"] == entry["name"] || sameRequest(b, entry) {
+				mark, _ := b["installed_elsewhere"].(map[string]any)
+				_, set := entry["installed_elsewhere"]
+				switch {
+				case mark == nil || set:
+				case here:
+					kept = fmt.Sprintf("; took off the mark that %s is installed elsewhere", b["name"])
+				case b["name"] == entry["name"]:
+					entry["installed_elsewhere"] = mark
+					kept = fmt.Sprintf("; kept the mark that %s is installed elsewhere (%q), which -installed-here takes off", b["name"], mark["reason"])
+				default:
+					kept = fmt.Sprintf("; %s was marked as installed elsewhere and %s is not", b["name"], entry["name"])
+				}
 				continue
 			}
 			blocks = append(blocks, b)
@@ -66,7 +84,7 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 	if err := saveLock(path, policyDigest, blocks, unvetted); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s %s: %d block(s)", did, path, len(blocks)), nil
+	return fmt.Sprintf("%s %s: %d block(s)%s", did, path, len(blocks), kept), nil
 }
 
 // numbers gives back v with every whole number an entry kept from the file

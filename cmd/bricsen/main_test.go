@@ -763,3 +763,52 @@ func TestVerifyWarnsOfADependencyTheLockfileLeavesOut(t *testing.T) {
 		t.Errorf("exit %d\n%s%s", code, out, errs)
 	}
 }
+
+// A block that another repository installs is marked so with a reason.
+// verify then warns with that reason where it would have failed, and the
+// mark does not cover a copy of the block that the project's files do name.
+func TestVerifyWarnsOfABlockInstalledElsewhere(t *testing.T) {
+	foreign := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"some-crate\",\n]\n\n" +
+		"[[package]]\nname = \"some-crate\"\nversion = \"1.4.2\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"01\"\n"
+	dir := exampleProject(t, foreign)
+	lock := filepath.Join(dir, "bricsen.lock")
+	if code, _, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock,
+		"-installed-elsewhere", "   "); code != 2 || !strings.Contains(errs, "must say what installs the block") {
+		t.Fatalf("a blank reason: exit %d\n%s", code, errs)
+	}
+	if code, _, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock,
+		"-installed-elsewhere", "x", "-installed-here"); code != 2 || !strings.Contains(errs, "cannot go together") {
+		t.Fatalf("both at once: exit %d\n%s", code, errs)
+	}
+	code, _, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock,
+		"-installed-elsewhere", "the platform repository vendors it")
+	if code != 0 || !strings.Contains(errs, "installed elsewhere") || strings.Contains(errs, "Now add the block") {
+		t.Fatalf("resolve: exit %d\n%s", code, errs)
+	}
+	code, out, errs := verifyProject(t, dir)
+	if code != 0 || !strings.Contains(out, "WARN [block-installed-elsewhere] pruvo-json") ||
+		!strings.Contains(out, `"the platform repository vendors it"`) || strings.Contains(out, "block-not-used") {
+		t.Errorf("verify: exit %d\n%s%s", code, out, errs)
+	}
+	// Chosen again without the flag, the block keeps the mark.
+	code, _, errs = resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock)
+	if raw, _ := os.ReadFile(lock); code != 0 || !strings.Contains(errs, "kept the mark") || !strings.Contains(string(raw), "installed_elsewhere") {
+		t.Errorf("resolve again: exit %d\n%s", code, errs)
+	}
+	// The project's own files install the block: the mark is out of date.
+	raw, err := os.ReadFile(filepath.Join(fixtures, "examples", "Cargo.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.lock"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errs = verifyProject(t, dir)
+	if code != 0 || !strings.Contains(out, "WARN [block-installed-here] pruvo-json") {
+		t.Errorf("verify with the block installed: exit %d\n%s%s", code, out, errs)
+	}
+	code, _, errs = resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock, "-installed-here")
+	if raw, _ := os.ReadFile(lock); code != 0 || !strings.Contains(errs, "took off the mark") || strings.Contains(string(raw), "installed_elsewhere") {
+		t.Errorf("taking the mark off: exit %d\n%s", code, errs)
+	}
+}

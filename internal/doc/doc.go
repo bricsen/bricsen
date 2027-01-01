@@ -283,13 +283,22 @@ type Met struct {
 
 // LockedBlock is one pinned block in a lockfile.
 type LockedBlock struct {
-	Name                    string     `json:"name"`
-	Version                 string     `json:"version"`
-	Artifact                Artifact   `json:"artifact"`
-	ManifestDigest          string     `json:"manifest_digest"`
-	ReliedOn                []Relied   `json:"relied_on"`
-	AcknowledgedLimitations []string   `json:"acknowledged_limitations"`
-	Selection               *Selection `json:"selection"`
+	Name                    string   `json:"name"`
+	Version                 string   `json:"version"`
+	Artifact                Artifact `json:"artifact"`
+	ManifestDigest          string   `json:"manifest_digest"`
+	ReliedOn                []Relied `json:"relied_on"`
+	AcknowledgedLimitations []string `json:"acknowledged_limitations"`
+	// InstalledElsewhere is set when the project says that something
+	// outside its own folder installs the block.
+	InstalledElsewhere *Elsewhere `json:"installed_elsewhere"`
+	Selection          *Selection `json:"selection"`
+}
+
+// Elsewhere is a project's word that a block it uses is installed by
+// something outside the project's folder, and what that is.
+type Elsewhere struct {
+	Reason string `json:"reason"`
 }
 
 // Request is what a project asks the index for: one need, which one block

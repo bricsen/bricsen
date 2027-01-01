@@ -104,7 +104,8 @@ func TestUpdateKeepsWhatWasAcceptedForTheSameBlock(t *testing.T) {
 	manifest := callerManifest(t)
 	first := indexOf(t, map[string]string{pruvoAt: manifest})
 	lock := filepath.Join(t.TempDir(), "bricsen.lock")
-	lockJSON(t, lock, first, "-acknowledge", "deep-values-overflow-on-drop", "-ensure", "input-length")
+	lockJSON(t, lock, first, "-acknowledge", "deep-values-overflow-on-drop", "-ensure", "input-length",
+		"-installed-elsewhere", "the platform repository")
 	before := read(t, lock)
 
 	// The same index changes nothing, and the file is not touched.
@@ -128,7 +129,8 @@ func TestUpdateKeepsWhatWasAcceptedForTheSameBlock(t *testing.T) {
 		t.Fatalf("a newer index: exit %d\n%s%s", code, out, errs)
 	}
 	after := read(t, lock)
-	if after == before || strings.Count(after, "caller_ensures") != 2 || !strings.Contains(after, "deep-values-overflow-on-drop") {
+	if after == before || strings.Count(after, "caller_ensures") != 2 || !strings.Contains(after, "deep-values-overflow-on-drop") ||
+		!strings.Contains(after, "reason: the platform repository") {
 		t.Fatalf("what was accepted is kept:\n%s", after)
 	}
 	code, out, errs = cli("verify", "-lock", lock, "-index", second)

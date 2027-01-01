@@ -136,6 +136,8 @@ What a finding does depends on the project's trust level:
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
 | The lockfile lists a block that the project's own files, of the kind that would name it, do not install, or install by other bytes ([what the project really installs](#what-the-project-really-installs)) | Fails | Fails | Fails |
 | The tool could not tell whether the project installs a block | Warns | Warns | Warns |
+| The lockfile says that something outside the project installs a block, so nothing here checks it ([a block installed elsewhere](#a-block-installed-elsewhere)) | Fails | Warns | Warns |
+| The lockfile says a block is installed elsewhere, and the project's own files install it | Warns | Warns | Warns |
 | A direct dependency of the project is neither a block nor listed under `unvetted` in the lockfile | Fails | Warns | Passes, with a count |
 | Some of the project's dependency files are of a kind the tool does not read yet | Warns | Warns | Passes, with a note |
 
@@ -170,6 +172,37 @@ own packages in `Cargo.lock` depends on, or an image that a Dockerfile or the `i
 YAML file names. An image is listed by its name as written or in full, and by its tag or its
 digest. `Cargo.lock` does not say which packages are used only by tests or at build time, so
 those count too.
+
+#### A block installed elsewhere
+
+A project can use a block that its own folder does not install. An application relies on
+SPIRE, say, and the Kubernetes files that install SPIRE are in the organization's
+infrastructure repository. `verify` would fail that block in the application's repository.
+So the lockfile entry can say where the block comes from:
+
+```sh
+bricsen resolve ... -lock bricsen.lock -installed-elsewhere "the platform repository installs SPIRE on every cluster"
+```
+
+```yaml
+installed_elsewhere:
+  reason: the platform repository installs SPIRE on every cluster
+```
+
+The reason is required and cannot be blank. `verify` then stops looking for the block in this
+project's files. It reports the block with the reason on every run, as a warning, and as a
+failure under `trusted-only`: nothing here checks that what is installed over there is the
+version and the bytes the lockfile pins. Run `verify` in that repository too, with the block
+in its lockfile, to have that checked.
+
+The mark changes that one finding and nothing else. The block's manifest, claims, hazards,
+conditions, origin and selection are checked as for any block. It also does not cover a copy
+the project does install: a block that the project's files name at another version or by
+other bytes still fails, and a block they name exactly warns that the mark is out of date.
+
+The mark goes with the block. `bricsen update` and a later `resolve -lock` keep it while the
+entry is for the same block, at any version, and `resolve -lock -installed-here` takes it off.
+When another block takes the request's place, it starts without the mark.
 
 What this does not show:
 
@@ -291,7 +324,8 @@ and the date, and `bricsen verify` replays that record. With `-lock bricsen.lock
 entry into the lockfile instead, making the file if it is not there. The entry takes the place
 of one for the same block or the same request, and everything else in the file is kept. The
 entry is built from the command alone, so give `-acknowledge`, `-ensure` and `-through` again
-when you resolve a block again. A lockfile written under another policy is refused: its blocks
+when you resolve a block again. Only the mark that a block is
+[installed elsewhere](#a-block-installed-elsewhere) is kept from the entry before. A lockfile written under another policy is refused: its blocks
 were chosen under that policy, so resolve each of them again into a new file. An agent can take another block with
 `-pick NAME@VERSION -reason "..."`, and the lockfile then says so. The rule, its tie-breaks and
 what happens when nothing qualifies are in [spec/selection.md](spec/selection.md).

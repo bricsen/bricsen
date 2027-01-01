@@ -95,6 +95,25 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 				taken[key] = true
 			}
 		}
+		// A project may say that something outside its folder installs the
+		// block. That answers only for a block its own files do not name:
+		// one they name by other bytes still fails, and one they name
+		// exactly has a mark that is out of date.
+		if e := b.InstalledElsewhere; e != nil {
+			reason := strings.Join(strings.Fields(e.Reason), " ")
+			switch best {
+			case there:
+				add(Warn, "block-installed-here", name, "the lockfile says this block is installed elsewhere (%q), and the project's own files install it, "+
+					"so the mark is out of date: take it off with \"bricsen resolve -lock\" and -installed-here", reason)
+				continue
+			case differs:
+				why += fmt.Sprintf(". The lockfile says the block is installed elsewhere (%q), which does not answer for what the project's own files install", reason)
+			default:
+				add(severity(trust, Fail, Warn, Warn), "block-installed-elsewhere", name,
+					"the lockfile says something outside the project installs this block, and nothing here checks that it is the version and bytes the lockfile pins. The reason it gives: %q", reason)
+				continue
+			}
+		}
 		switch best {
 		case there:
 		case differs, absent:
