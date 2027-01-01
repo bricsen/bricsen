@@ -57,7 +57,8 @@ func writeLock(path, policyDigest string, entry map[string]any, here bool) (stri
 		lock := old.(map[string]any)
 		if was, _ := lock["policy_digest"].(string); was != policyDigest {
 			return "", fmt.Errorf("%s was written under another policy (%s, and the policy is now %s). "+
-				"Its blocks were chosen under that one, so resolve each of them again into a new lockfile", path, was, policyDigest)
+				"Its blocks were chosen under that one. Run \"bricsen update\" first, which makes every choice in it again under the policy as it is now, "+
+				"or resolve each of them again into a new lockfile", path, was, policyDigest)
 		}
 		unvetted = lock["unvetted"]
 		for _, b := range lock["blocks"].([]any) {

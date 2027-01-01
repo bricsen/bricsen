@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -114,7 +115,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		fmt.Fprintln(stderr, note)
-		fmt.Fprintln(stderr, nextStep(c.entry))
+		fmt.Fprintln(stderr, nextStep(c.entry, &c.used.Block.Manifest))
 		return 0
 	}
 	out, err := yaml.Marshal(blocks)
@@ -259,14 +260,54 @@ func checkElsewhere(elsewhere *string, here bool, set, off string) string {
 }
 
 // nextStep says what is left to do in the project once an entry is written.
-func nextStep(entry map[string]any) string {
+func nextStep(entry map[string]any, m *doc.Manifest) string {
 	if e, _ := entry["installed_elsewhere"].(map[string]any); e != nil {
 		return fmt.Sprintf("The entry says the block is installed elsewhere (%q). While the project's own files do not name it, "+
 			"verify reports it with that reason in place of failing it for not being installed: a warning, and a failure under trusted-only. "+
 			"A copy that those files do name is still compared.", e["reason"])
 	}
 	return "Now add the block to the project's own dependency files as the lockfile pins it: " +
-		"verify fails a block that those files do not name, and warns where it cannot tell."
+		"verify fails a block that those files do not name, and warns where it cannot tell. It comes as:\n  " +
+		strings.Join(installForms(m), "\n  ")
+}
+
+// installForms says, for each form a block comes in, what to write in the
+// project's own files so that verify finds the block there. The lockfile
+// entry pins one form only, and verify accepts any of them.
+func installForms(m *doc.Manifest) []string {
+	rust := false
+	for _, l := range m.Block.Languages {
+		rust = rust || l == "rust"
+	}
+	var out []string
+	for _, a := range m.Artifacts {
+		switch a.Type {
+		case "crate":
+			out = append(out, fmt.Sprintf("a crate. In Cargo.toml: %s = \"=%s\". Cargo.lock must then have it with checksum %s",
+				a.Name, a.Version, strings.TrimPrefix(a.Digest, "sha256:")))
+		case "git":
+			name := a.Name
+			if name == "" {
+				name = m.Block.Name
+			}
+			if rust {
+				out = append(out, fmt.Sprintf("a git dependency. In Cargo.toml: %s = { git = %q, rev = %q }", name, a.Repo, a.Commit))
+			} else {
+				out = append(out, fmt.Sprintf("source code, commit %s of %s. verify cannot yet confirm a copy of it and will warn", a.Commit, a.Repo))
+			}
+		case "oci-image":
+			ref := a.Ref
+			if !strings.Contains(ref, "@") {
+				ref += "@" + a.Digest
+			}
+			out = append(out, fmt.Sprintf("an image. In a Dockerfile or a YAML file, name it with its digest: %s", ref))
+		case "archive":
+			out = append(out, fmt.Sprintf("a file to download, %s with digest %s. verify cannot confirm a copy of it, so use another form where one is listed", a.URL, a.Digest))
+		default:
+			out = append(out, fmt.Sprintf("a %s package, which verify does not read yet and will warn about", a.Type))
+		}
+	}
+	return out
 }
 
 // choice is the outcome of one request. entry is the lockfile entry for the
@@ -383,6 +424,15 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 	return out
 }
 
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 // checkRequest returns what is wrong with a request, or "". A term that is
 // misspelled must not look like a need that no block meets.
 func checkRequest(req doc.Request) string {
@@ -399,7 +449,9 @@ func checkRequest(req doc.Request) string {
 	seen := map[string]bool{}
 	for _, c := range req.Capabilities {
 		if _, ok := terms.Capabilities[c]; !ok {
-			return fmt.Sprintf("-capability %q is not a term in spec/capabilities.yaml", c)
+			return fmt.Sprintf("-capability %q is not a capability term. The terms are: %s. "+
+				"A need that none of them names has no block yet: list what the project uses for it with \"bricsen unvetted\"",
+				c, strings.Join(sortedKeys(terms.Capabilities), ", "))
 		}
 		if seen[c] {
 			return fmt.Sprintf("-capability %q is given twice", c)
