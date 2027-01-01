@@ -534,7 +534,7 @@ func keyOf(line string) (int, string, bool) {
 		return len(m[1]), m[2], strings.Contains(m[1], "-")
 	}
 	t := strings.TrimLeft(line, " \t")
-	return len(line) - len(t), "", strings.HasPrefix(t, "-")
+	return len(line) - len(t), "", t == "-" || strings.HasPrefix(t, "- ")
 }
 
 // readYAMLLines reads a file that is not YAML by line. What it cannot make
@@ -559,6 +559,11 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 	for n, line := range lines {
 		t := strings.TrimSpace(line)
 		if t == "" || strings.HasPrefix(t, "{{") {
+			continue
+		}
+		if end := strings.TrimRight(line, " \t\r"); end == "---" || end == "..." || strings.HasPrefix(line, "--- ") {
+			// Another document begins: nothing above is beside what follows.
+			open = nil
 			continue
 		}
 		d, key, item := keyOf(line)
