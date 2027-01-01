@@ -330,9 +330,11 @@ What this does not show:
   read, and `verify` says so by name. The same goes for an image written with a variable or a
   template, a `Cargo.toml` that has no `Cargo.lock`, a file that is a link, and a file over
   8 MB.
-- **Images given in parts.** A Helm values file that gives a repository, a tag and a digest on
-  separate lines shows that a block is installed, by the digest. An image written that way
-  that is not a block is not listed as a direct dependency.
+- **Images given in parts.** A Helm values file that gives a repository with a digest or a
+  tag on separate lines names an image, which is a direct dependency like any other. It is
+  not read as one where the repository or the tag is a variable or a template, where the tag
+  is left empty for the chart to fill in, or where a tag or digest stands with no repository
+  beside it.
 - **Folders it skips:** any whose name starts with a dot, `node_modules`, `target` and
   `vendor`. An image that only a workflow under `.github/` names is not seen.
 
