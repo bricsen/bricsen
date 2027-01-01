@@ -522,13 +522,18 @@ var (
 	lineImage  = regexp.MustCompile(`^\s*(?:-\s+)?["']?image["']?\s*:\s*(.*?)\s*$`)
 	lineDigest = regexp.MustCompile(`^\s*(?:-\s+)?["']?(?:digest|newDigest)["']?\s*:\s*["']?(sha256:[0-9a-f]{64})["']?\s*$`)
 	linePinned = regexp.MustCompile(`[^\s@"']+@(sha256:[0-9a-f]{64})`)
-	lineAbout  = regexp.MustCompile(`^\s*(?:-\s+)?["']?(?:repository|registry|newName|newTag|image|images)["']?\s*:`)
+	lineKey    = regexp.MustCompile(`^(\s*(?:-\s+)*)["']?([A-Za-z0-9_.-]+)["']?\s*:`)
 	anyImage   = regexp.MustCompile(`\bimage["']?\s*:\s*\S`)
 )
 
-// near is how many lines on each side of a digest are asked whether they
-// name an image.
-const near = 4
+// keyOf gives the depth of a line's key and the key: for "  - name: x",
+// four and "name". A line with no key has its indentation and no key.
+func keyOf(line string) (int, string) {
+	if m := lineKey.FindStringSubmatch(line); m != nil {
+		return len(m[1]), m[2]
+	}
+	return len(line) - len(strings.TrimLeft(line, " \t")), ""
+}
 
 // readYAMLLines reads a file that is not YAML by line. What it cannot make
 // out is recorded as unreadable, never dropped.
@@ -537,13 +542,29 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 	for n := range lines {
 		lines[n] = stripComment(lines[n])
 	}
-	// about says whether a line stands among lines that name an image: a
-	// repository beside it, or "image" or "images" above it. Without the
-	// document there is no mapping to ask, so the lines near it are.
+	// about says whether the line's own mapping names an image. Without
+	// the document, the mapping is made out by indentation: the lines at
+	// the line's depth until a shallower one are beside it, and the first
+	// shallower line above is what it is under. A template's own lines are
+	// passed over.
 	about := func(n int) bool {
-		for i := max(0, n-near); i < min(len(lines), n+near+1); i++ {
-			if i != n && lineAbout.MatchString(lines[i]) {
-				return true
+		depth, _ := keyOf(lines[n])
+		for _, step := range []int{-1, 1} {
+			for i := n + step; i >= 0 && i < len(lines); i += step {
+				t := strings.TrimSpace(lines[i])
+				if t == "" || strings.HasPrefix(t, "{{") {
+					continue
+				}
+				d, key := keyOf(lines[i])
+				if d == depth && imageSiblings[strings.ToLower(key)] {
+					return true
+				}
+				if d < depth {
+					if step < 0 && strings.HasPrefix(strings.ToLower(key), "image") {
+						return true
+					}
+					break
+				}
 			}
 		}
 		return false
