@@ -14,6 +14,12 @@ inputs:
   lock:
     description: The project's lockfile, relative to working-directory.
     default: bricsen.lock
+  project:
+    description: >-
+      The folder of the project, relative to working-directory. Its
+      Cargo.lock, Dockerfiles and YAML files must name the lockfile's blocks.
+      Default: the folder of the lockfile.
+    default: ""
   index:
     description: >-
       A folder holding the block index, relative to working-directory, or
@@ -76,6 +82,7 @@ runs:
         IN_POLICY: ${{ inputs.policy }}
         IN_LOCK: ${{ inputs.lock }}
         IN_INDEX: ${{ inputs.index }}
+        IN_PROJECT: ${{ inputs.project }}
         IN_ATTESTATIONS: ${{ inputs.attestations }}
         IN_TRUSTED_ROOT: ${{ inputs.trusted-root }}
         IN_TODAY: ${{ inputs.today }}
@@ -94,6 +101,7 @@ runs:
           args+=(-attestations "$ACTION_PATH/signed")
         fi
         if [ -n "$IN_TRUSTED_ROOT" ]; then args+=(-trusted-root "$IN_TRUSTED_ROOT"); fi
+        if [ -n "$IN_PROJECT" ]; then args+=(-project "$IN_PROJECT"); fi
         if [ -n "$IN_TODAY" ]; then args+=(-today "$IN_TODAY"); fi
 
         out="$RUNNER_TEMP/bricsen-action/verify.txt"

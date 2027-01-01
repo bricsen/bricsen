@@ -686,3 +686,80 @@ func TestEnsureCoversOneWordingWithDifferentWaysThrough(t *testing.T) {
 		}
 	}
 }
+
+// exampleProject copies the example policy and lockfile into a new folder,
+// with the Cargo.lock given, or none when it is empty.
+func exampleProject(t *testing.T, cargoLock string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range []string{"bricsen.policy.yaml", "bricsen.lock"} {
+		raw, err := os.ReadFile(filepath.Join(fixtures, "examples", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cargoLock != "" {
+		if err := os.WriteFile(filepath.Join(dir, "Cargo.lock"), []byte(cargoLock), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func verifyProject(t *testing.T, dir string, extra ...string) (int, string, string) {
+	t.Helper()
+	return verifyExamples(t, append([]string{"-policy", filepath.Join(dir, "bricsen.policy.yaml"),
+		"-lock", filepath.Join(dir, "bricsen.lock"),
+		"-unsigned-attestations", filepath.Join(fixtures, "examples", "attestations")}, extra...)...)
+}
+
+// A lockfile can list a block that the project never installs. verify
+// fails it, whatever the trust level: here the project builds with another
+// JSON library and lists the block all the same.
+func TestVerifyFailsABlockTheProjectDoesNotInstall(t *testing.T) {
+	dir := exampleProject(t, "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"some-crate\",\n]\n\n"+
+		"[[package]]\nname = \"some-crate\"\nversion = \"1.4.2\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"01\"\n")
+	code, out, errs := verifyProject(t, dir)
+	if code != 1 || !strings.Contains(out, "FAIL [block-not-used] pruvo-json 0.0.0+git.b240538") ||
+		!strings.Contains(out, "names no package from commit b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// The project's folder is the lockfile's unless -project names another.
+func TestVerifyReadsTheProjectNamed(t *testing.T) {
+	dir := exampleProject(t, "")
+	code, out, errs := verifyProject(t, dir, "-project", filepath.Join(fixtures, "examples"))
+	if code != 0 || strings.Contains(out, "block-") || strings.Contains(out, "dependenc") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+	if code, _, errs := verifyProject(t, dir, "-project", filepath.Join(dir, "nowhere")); code != 2 || !strings.Contains(errs, "could not read the project") {
+		t.Errorf("a folder that is not there: exit %d\n%s", code, errs)
+	}
+}
+
+// A project with nothing the tool reads is told so, and does not pass for checked.
+func TestVerifySaysWhenItCouldNotCompare(t *testing.T) {
+	code, out, errs := verifyProject(t, exampleProject(t, ""))
+	if code != 0 || !strings.Contains(out, "WARN [block-use-unconfirmed] pruvo-json") || !strings.Contains(out, "WARN [dependencies-not-read] project") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// A direct dependency the lockfile leaves out warns under the example's
+// policy, which is trusted-preferred.
+func TestVerifyWarnsOfADependencyTheLockfileLeavesOut(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(fixtures, "examples", "Cargo.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	more := strings.Replace(string(raw), " \"some-crate\",\n", " \"some-crate\",\n \"unlisted\",\n", 1) +
+		"\n[[package]]\nname = \"unlisted\"\nversion = \"3.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"02\"\n"
+	code, out, errs := verifyProject(t, exampleProject(t, more))
+	if code != 0 || !strings.Contains(out, "WARN [dependency-unlisted] unlisted 3.0.0") || strings.Contains(out, "dependency-unlisted] some-crate") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}

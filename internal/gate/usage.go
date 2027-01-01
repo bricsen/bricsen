@@ -1,0 +1,367 @@
+package gate
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/bricsen/bricsen/internal/doc"
+	"github.com/bricsen/bricsen/internal/project"
+)
+
+// A lockfile says which blocks were chosen. Nothing in it makes the project
+// install them: it could list a block that no file of the project names, or
+// leave out a dependency that the project builds with. Used compares the
+// lockfile with what the project's own files say.
+//
+// It shows that a block is installed, by the same bytes the lockfile pins.
+// It does not show that the project's code calls it.
+
+// found is what looking for one artifact in the project gave.
+type found int
+
+const (
+	// unknown: nothing the tool reads could have named the artifact.
+	unknown found = iota
+	// absent: files that would name it were read, and they do not.
+	absent
+	// differs: the project has the same thing by other bytes.
+	differs
+	// there: the project names exactly the artifact.
+	there
+)
+
+// Used returns what comparing the lockfile with the project's files found.
+// Under "open", a dependency that is not accounted for is no finding, and
+// the notes say how many there are.
+func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
+	trust := in.Policy.Trust
+	add := func(s Severity, code, subject, format string, args ...any) {
+		if s != "" {
+			findings = append(findings, Finding{s, code, subject, fmt.Sprintf(format, args...)})
+		}
+	}
+	index := map[[2]string]*doc.IndexedManifest{}
+	for i := range in.Index {
+		m := &in.Index[i]
+		index[[2]string{m.Block.Name, m.Block.Version}] = m
+	}
+
+	// What the blocks take of the project's dependencies, so that the second
+	// check does not ask for them again: each package and image that is a
+	// block, and each that the first check has failed by name. Each is one
+	// package at one version from one source, or one image by one pin:
+	// another version of a block's crate is a dependency like any other.
+	taken := map[string]bool{}
+
+	for i := range in.Lock.Blocks {
+		b := &in.Lock.Blocks[i]
+		name := b.Name + " " + b.Version
+		// The manifest names every form the block comes in. It is read only
+		// when it is the one the lockfile pins: the gate fails any other.
+		artifacts := []doc.Artifact{b.Artifact}
+		rust := false
+		if m := index[[2]string{b.Name, b.Version}]; m != nil && m.Digest == b.ManifestDigest {
+			artifacts = m.Artifacts
+			rust = contains(m.Block.Languages, "rust")
+		}
+		// An archive can never be found, so it is asked last and its answer
+		// stands only when no other form of the block gave one.
+		artifacts = append([]doc.Artifact(nil), artifacts...)
+		sort.SliceStable(artifacts, func(i, j int) bool {
+			return artifacts[i].Type != "archive" && artifacts[j].Type == "archive"
+		})
+		best, why := unknown, ""
+		var named, whys []string
+		for n, a := range artifacts {
+			l := lookFor(p, b.Name, a, rust)
+			for _, key := range l.is {
+				taken[key] = true
+			}
+			if l.got > best || n == 0 {
+				best, why = l.got, l.why
+			}
+			if l.got == differs {
+				named = append(named, l.named...)
+				whys = append(whys, l.why)
+			}
+		}
+		// What goes by the block's name with other bytes is spoken for only
+		// when the block failed for it, and the finding names it, in every
+		// form of the block that differs.
+		if best == differs {
+			why = strings.Join(uniq(whys), "; ")
+			for _, key := range named {
+				taken[key] = true
+			}
+		}
+		switch best {
+		case there:
+		case differs, absent:
+			add(Fail, "block-not-used", name, "the lockfile lists this block, and the project does not use it: %s", why)
+		default:
+			add(Warn, "block-use-unconfirmed", name, "could not confirm that the project uses this block: %s", why)
+		}
+	}
+
+	// Every direct dependency is a block or is listed as not vetted.
+	listed := map[string][]string{}
+	for _, u := range in.Lock.Unvetted {
+		listed[u.Dependency] = append(listed[u.Dependency], u.Version)
+	}
+	unlisted := 0
+	missing := func(names []string, version, what, where string) {
+		var other []string
+		for _, n := range names {
+			for _, v := range listed[n] {
+				if v == version {
+					return
+				}
+				other = append(other, v)
+			}
+		}
+		s := severity(trust, Fail, Warn, "")
+		if s == "" {
+			unlisted++
+			return
+		}
+		msg := "is neither a block nor listed under unvetted in the lockfile"
+		if len(other) > 0 {
+			msg = "is not a block, and the lockfile lists it under unvetted as version " + strings.Join(other, ", ")
+		}
+		add(s, "dependency-unlisted", names[0]+" "+version, "%s in %s %s", what, where, msg)
+	}
+	for _, pkg := range p.Direct() {
+		if taken[packageKey(pkg)] {
+			continue
+		}
+		missing([]string{pkg.Name}, pkg.Version, "a direct dependency", pkg.File)
+	}
+	seen := map[string]bool{}
+	for _, img := range p.Images {
+		if taken[imageKey(img)] || seen[img.Repo+" "+img.Version()] {
+			continue
+		}
+		seen[img.Repo+" "+img.Version()] = true
+		names := []string{img.Name}
+		if img.Repo != img.Name {
+			names = append(names, img.Repo)
+		}
+		version := img.Version()
+		if img.Digest != "" && img.Tag != "" {
+			// Written with both, it may be listed by either.
+			for _, n := range names {
+				if containsVersion(listed[n], img.Tag) {
+					version = img.Tag
+				}
+			}
+		}
+		missing(names, version, "an image named", img.Where)
+	}
+
+	// What could not be compared is said, so that silence means it was.
+	var gaps []string
+	if len(p.CargoLocks) == 0 && len(p.ImageFiles) == 0 {
+		gaps = append(gaps, "found no Cargo.lock, Dockerfile or YAML file that names an image under "+p.Dir)
+	}
+	if len(p.NotRead) > 0 {
+		gaps = append(gaps, "only Cargo.lock and image references are read so far, and not "+strings.Join(cap5(p.NotRead), ", "))
+	}
+	if len(p.Unreadable) > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d image reference(s) are written with a variable (%s)",
+			len(p.Unreadable), strings.Join(cap5(p.Unreadable), ", ")))
+	}
+	if len(gaps) > 0 {
+		msg := "some of the project's dependencies were not compared with the lockfile: " + strings.Join(gaps, "; ")
+		if s := severity(trust, Warn, Warn, ""); s != "" {
+			add(s, "dependencies-not-read", "project", "%s", msg)
+		} else {
+			notes = append(notes, msg)
+		}
+	}
+	if unlisted > 0 {
+		notes = append(notes, fmt.Sprintf("%d direct dependency(ies) are neither a block nor listed under unvetted in the lockfile", unlisted))
+	}
+	return findings, notes
+}
+
+func containsVersion(list []string, v string) bool { return contains(list, v) }
+
+// cap5 keeps a message short: the first five, and how many more.
+func cap5(list []string) []string {
+	if len(list) <= 5 {
+		return list
+	}
+	return append(append([]string(nil), list[:5]...), fmt.Sprintf("and %d more", len(list)-5))
+}
+
+// looked is what looking for one artifact of a block gave.
+type looked struct {
+	got found
+	why string
+	// is are the project's packages and images that are the artifact.
+	is []string
+	// named are those that go by the artifact's name with other bytes, and
+	// that why names.
+	named []string
+}
+
+func packageKey(p project.Package) string {
+	return "package " + p.Name + " " + p.Version + " " + p.Source
+}
+
+func imageKey(i project.Image) string { return "image " + i.Repo + " " + i.Version() }
+
+// lookFor says whether the project names one artifact of a block, and why.
+// rust says that the block is a Rust library: only then does a Cargo.lock
+// say whether the project has it.
+func lookFor(p *project.Project, block string, a doc.Artifact, rust bool) looked {
+	locks := strings.Join(p.CargoLocks, ", ")
+	// A copy on disk has no checksum and no commit in Cargo.lock, so it is
+	// neither the block nor shown to be something else.
+	copies := func(pkgs []project.Package) bool {
+		for _, pkg := range pkgs {
+			if pkg.Source != "" {
+				return false
+			}
+		}
+		return len(pkgs) > 0
+	}
+	said := func(pkgs []project.Package) (text string, keys []string) {
+		var all []string
+		for _, pkg := range pkgs {
+			all = append(all, describe(pkg))
+			keys = append(keys, packageKey(pkg))
+		}
+		return strings.Join(uniq(all), ", "), keys
+	}
+	switch a.Type {
+	case "crate":
+		var is []string
+		var others []project.Package
+		for _, pkg := range p.Packages {
+			if pkg.Name != a.Name {
+				continue
+			}
+			if pkg.Version == a.Version && pkg.Checksum != "" && "sha256:"+pkg.Checksum == a.Digest {
+				is = append(is, packageKey(pkg))
+			} else {
+				others = append(others, pkg)
+			}
+		}
+		text, keys := said(others)
+		switch {
+		case len(is) > 0:
+			return looked{got: there, is: is}
+		case copies(others):
+			return looked{got: unknown, why: fmt.Sprintf("Cargo.lock has %s, and a copy on disk is not compared with the crate %s %s",
+				text, a.Name, a.Version)}
+		case len(others) > 0:
+			return looked{got: differs, named: keys, why: fmt.Sprintf("the block is the crate %s %s with checksum %s, and the project has %s",
+				a.Name, a.Version, a.Digest, text)}
+		case len(p.CargoLocks) > 0:
+			return looked{got: absent, why: fmt.Sprintf("%s does not name the crate %s", locks, a.Name)}
+		}
+		return looked{why: fmt.Sprintf("it is the crate %s, and the project has no Cargo.lock", a.Name)}
+
+	case "git":
+		name := a.Name
+		if name == "" {
+			name = block
+		}
+		var is, siblings []string
+		var others []project.Package
+		for _, pkg := range p.Packages {
+			repo, commit, isGit := pkg.Git()
+			same := isGit && project.SameRepo(repo, a.Repo) && commit == a.Commit
+			switch {
+			case same && pkg.Name == name:
+				is = append(is, packageKey(pkg))
+			case same:
+				siblings = append(siblings, pkg.Name)
+			case pkg.Name == name:
+				others = append(others, pkg)
+			}
+		}
+		text, keys := said(others)
+		switch {
+		case len(is) > 0:
+			return looked{got: there, is: is}
+		case !rust && len(others) > 0:
+			// A Cargo package of the same name says nothing of a library
+			// that is not built by Cargo.
+			return looked{why: fmt.Sprintf("it is listed as source code, commit %s of %s, which Cargo does not build. Cargo.lock has a package of the same name, %s, and that is not it",
+				a.Commit, a.Repo, text)}
+		case copies(others):
+			return looked{why: fmt.Sprintf("Cargo.lock has %s, and a copy on disk is not compared with commit %s of %s",
+				text, a.Commit, a.Repo)}
+		case len(others) > 0:
+			return looked{got: differs, named: keys, why: fmt.Sprintf("the block is commit %s of %s, and the project has %s",
+				a.Commit, a.Repo, text)}
+		case len(siblings) > 0:
+			return looked{why: fmt.Sprintf("Cargo.lock takes %s from commit %s of %s and no package named %s",
+				strings.Join(uniq(siblings), ", "), a.Commit, a.Repo, name)}
+		case rust && len(p.CargoLocks) > 0:
+			return looked{got: absent, why: fmt.Sprintf("%s names no package from commit %s of %s", locks, a.Commit, a.Repo)}
+		case rust:
+			return looked{why: fmt.Sprintf("it is a Rust library, commit %s of %s, and the project has no Cargo.lock", a.Commit, a.Repo)}
+		}
+		return looked{why: fmt.Sprintf("it is listed as source code, commit %s of %s, and a copy built in another way than by Cargo from git is not read", a.Commit, a.Repo)}
+
+	case "oci-image":
+		// The image is the block by its digest, whatever registry it is
+		// pulled from.
+		repo := project.ParseImage(a.Ref).Repo
+		var is, named, others []string
+		for _, img := range p.Images {
+			switch {
+			case img.Digest == a.Digest:
+				is = append(is, imageKey(img))
+			case img.Repo == repo:
+				named = append(named, imageKey(img))
+				others = append(others, img.Raw+" ("+img.Where+")")
+			}
+		}
+		_, written := p.Digests[a.Digest]
+		switch {
+		case written || len(is) > 0:
+			return looked{got: there, is: is}
+		case len(others) > 0:
+			return looked{got: differs, named: named, why: fmt.Sprintf("the block is the image %s with digest %s, and the project names %s. A tag can be moved to other bytes, so name the image by that digest",
+				a.Ref, a.Digest, strings.Join(uniq(others), ", "))}
+		case len(p.ImageFiles) > 0:
+			return looked{got: absent, why: fmt.Sprintf("no Dockerfile or YAML file of the project names the image %s or its digest %s", a.Ref, a.Digest)}
+		}
+		return looked{why: fmt.Sprintf("it is the image %s, and the project has no Dockerfile and no YAML file that names an image", a.Ref)}
+
+	case "archive":
+		return looked{why: fmt.Sprintf("it is the file at %s, and nothing the tool reads says whether a project holds a copy of it", a.URL)}
+	}
+	return looked{why: fmt.Sprintf("it is a %s package, and only Cargo.lock and image references are read so far", a.Type)}
+}
+
+// describe says which package a Cargo.lock has, for a message.
+func describe(pkg project.Package) string {
+	s := pkg.Name + " " + pkg.Version
+	repo, commit, isGit := pkg.Git()
+	switch {
+	case pkg.Source == "":
+		return s + ", a copy on disk"
+	case isGit:
+		return s + " from commit " + commit + " of " + repo
+	case pkg.Checksum != "":
+		return s + " with checksum sha256:" + pkg.Checksum
+	}
+	return s + " from " + pkg.Source
+}
+
+func uniq(list []string) []string {
+	sort.Strings(list)
+	var out []string
+	for i, s := range list {
+		if i == 0 || s != list[i-1] {
+			out = append(out, s)
+		}
+	}
+	return out
+}

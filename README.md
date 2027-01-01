@@ -68,9 +68,9 @@ project that trusts that attestor.
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
 | `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`), and its statement about a block it described itself (`NAME-VERSION.curator.sigstore.json`) |
-| `examples/` | An example project: its policy and its lockfile |
+| `examples/` | An example project: its policy, its lockfile, and the `Cargo.lock` that shows it installs the block the lockfile lists |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
-| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
+| `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds, `project` reads what a project's own files install |
 | `internal/registry/` | Packs the index into one registry artifact, pushes it and fetches it back |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 | `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
@@ -100,6 +100,12 @@ expires on 2027-12-31. On a later date the example warns again unless the
 proofs are re-run, and from 2027-07-01 it warns that the policy's exception
 for `some-crate` has run out.
 
+The example's `Cargo.lock` takes `pruvo-json` from the commit the block names. That is how
+`verify` sees that the project installs the block its lockfile lists: without that file it
+warns that it could not confirm it, and with another JSON library in it in place of
+`pruvo-json`, it fails
+([what the project really installs](#what-the-project-really-installs)).
+
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
 statement, v1 or v0.1, with the predicate type `https://github.com/bricsen/bricsen/attestation/v0`:
 
@@ -128,8 +134,58 @@ What a finding does depends on the project's trust level:
 | A block is below the policy's minimum evidence | Fails | Warns | Passes |
 | A dependency is not a block | Fails | Warns | Passes |
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
+| The lockfile lists a block that the project's own files, of the kind that would name it, do not install, or install by other bytes ([what the project really installs](#what-the-project-really-installs)) | Fails | Fails | Fails |
+| The tool could not tell whether the project installs a block | Warns | Warns | Warns |
+| A direct dependency of the project is neither a block nor listed under `unvetted` in the lockfile | Fails | Warns | Passes, with a count |
+| Some of the project's dependency files are of a kind the tool does not read yet | Warns | Warns | Passes, with a note |
 
 A block's evidence under a policy rule is the best level among the claims the lockfile relies on.
+
+### What the project really installs
+
+A lockfile says which blocks were chosen. By itself that does not make the project use them:
+it could list rustls while the project builds with another TLS library, or leave out half of
+what the project depends on. So `verify` also reads the project's own files, in the folder of
+the lockfile or the one `-project` names, and compares them with the lockfile both ways.
+
+**Every block in the lockfile must be installed, by the bytes the block names.**
+
+| The block comes as | It is installed when | Otherwise |
+|---|---|---|
+| A crate | A `Cargo.lock` has the crate at that version with that checksum | Fails: the crate is missing, or is there at another version or with another checksum |
+| A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no package from that commit, or has one of the block's name from somewhere else. Warns when the package is a copy on disk, which is not compared, and when `Cargo.lock` takes only other packages from that commit |
+| A commit of a git repository, for any other library | Never yet | Warns that it could not be confirmed. AWS-LC and s2n-tls are listed this way |
+| An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
+| A file to download | Never: nothing says whether a project holds a copy | Warns, unless the block also comes in one of the forms above |
+
+A block that comes in several forms is installed when one of them is. When the project has no
+file of the kind that would name the block, such as an image block in a project with no
+Dockerfile and no YAML file that names an image, `verify` warns that it could not confirm it.
+It does not pass in silence.
+
+**Every direct dependency must be accounted for.** It is a block, or the lockfile lists it
+under `unvetted` with that version. Only the block itself is spoken for: a second version of
+a block's crate, or another tag of its image, is a dependency like any other. A direct dependency is a package that one of the project's
+own packages in `Cargo.lock` depends on, or an image that a Dockerfile or the `image:` of a
+YAML file names. An image is listed by its name as written or in full, and by its tag or its
+digest. `Cargo.lock` does not say which packages are used only by tests or at build time, so
+those count too.
+
+What this does not show:
+
+- **That the code calls the block.** An installed block can sit unused beside a hand-written
+  replacement. Nothing here reads the project's source.
+- **What the finished image holds.** The files say what the build asks for. Nobody has looked
+  inside what it made.
+- **Other package managers.** Go, npm, Python, Java, Ruby and CMake files are found and not
+  read, and `verify` says so by name. The same goes for an image written with a variable or a
+  template, a `Cargo.toml` that has no `Cargo.lock`, a file that is a link, and a file over
+  8 MB.
+- **Images given in parts.** A Helm values file that gives a repository, a tag and a digest on
+  separate lines shows that a block is installed, by the digest. An image written that way
+  that is not a block is not listed as a direct dependency.
+- **Folders it skips:** any whose name starts with a dot, `node_modules`, `target` and
+  `vendor`. An image that only a workflow under `.github/` names is not seen.
 
 ## In a project's workflow
 
@@ -164,6 +220,7 @@ later steps of the same job see.
 | `working-directory` | `.` | The folder that holds the policy and the lockfile. The other paths are relative to it |
 | `policy` | `bricsen.policy.yaml` | The project's policy |
 | `lock` | `bricsen.lock` | The project's lockfile |
+| `project` | the folder of the lockfile | The folder of the project, whose `Cargo.lock`, Dockerfiles and YAML files must name the lockfile's blocks |
 | `index` | the pinned commit's `index/` | A folder holding the block index, or `oci://REGISTRY/NAME` for one in a registry |
 | `attestations` | the signed files that come with the index | A folder of signed files |
 | `trusted-root` | fetch Sigstore's public root | A Sigstore trusted root file |

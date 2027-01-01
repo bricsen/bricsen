@@ -154,6 +154,9 @@ for path in sorted(EXAMPLES.glob("*.policy.yaml")):
                 fail(where, f"require: {cap!r} matches nothing in spec/capabilities.yaml")
 
 for path in sorted(EXAMPLES.glob("*.lock")):
+    if path.name == "Cargo.lock":
+        # The example project's own package lockfile, not a Bricsen one.
+        continue
     where = str(path.relative_to(ROOT))
     doc = load_yaml(path)
     if not check("lock.schema.json", doc, where):
