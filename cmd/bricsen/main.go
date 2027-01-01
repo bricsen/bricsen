@@ -262,20 +262,20 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "note:", n)
 	}
 	snapshot := snapshotOf(in.Index, files)
-	chosen, replayed := resolve.Replay(&in, snapshot, resolve.Accepted(files.accepted))
+	chosen, _ := resolve.Replay(&in, snapshot, resolve.Accepted(files.accepted))
 	findings = append(findings, chosen...)
 	sort.SliceStable(findings, func(i, j int) bool {
 		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail
 	})
-	recorded := 0
+	elsewhere := 0
 	for _, b := range in.Lock.Blocks {
-		if b.Selection != nil {
-			recorded++
+		if b.Selection != nil && b.Selection.Index != snapshot {
+			elsewhere++
 		}
 	}
-	if recorded > replayed {
+	if elsewhere > 0 {
 		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
-			recorded-replayed, snapshot)
+			elsewhere, snapshot)
 	}
 	for _, f := range findings {
 		fmt.Fprintln(stdout, f)

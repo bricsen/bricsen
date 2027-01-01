@@ -605,9 +605,8 @@ func Replay(in *gate.Input, snapshot, accepted string) ([]gate.Finding, int) {
 			out = append(out, gate.Finding{Severity: gate.Warn, Code: "selection-overridden", Subject: name,
 				Message: fmt.Sprintf("chosen by hand instead of %s: %s", sel.Override.InsteadOf, sel.Override.Reason)})
 		}
-		if sel.Index != snapshot {
-			continue
-		}
+		// A rule this tool does not know is refused whatever snapshot the
+		// record names: the tool cannot say what that rule would choose.
 		by := sel.Rule
 		if by == 0 {
 			by = RuleWithoutOrigin
@@ -615,6 +614,9 @@ func Replay(in *gate.Input, snapshot, accepted string) ([]gate.Finding, int) {
 		if by > Rule {
 			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-rule-unknown", Subject: name,
 				Message: fmt.Sprintf("this block was chosen by version %d of the selection rule, and this bricsen knows it up to version %d. Verify with a newer bricsen", by, Rule)})
+			continue
+		}
+		if sel.Index != snapshot {
 			continue
 		}
 		replayed++
