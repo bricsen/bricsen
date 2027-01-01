@@ -128,6 +128,15 @@ func TestAWorkspacesMembersAreCompared(t *testing.T) {
 	}
 }
 
+// The dotted lines of one dependency may have another between them.
+func TestDottedKeysWithAnotherDependencyBetween(t *testing.T) {
+	m := parseCargoToml([]byte("[dependencies]\nfoo.package = \"bar\"\nbaz = \"1\"\nfoo.version = \"=1.2.3\"\n\n[dev-dependencies]\nfoo.version = \"2\"\n"))
+	if len(m.deps) != 3 || m.deps[0].pkg != "baz" || m.deps[1].key != "foo" || m.deps[1].pkg != "bar" || m.deps[1].exact != "1.2.3" ||
+		m.deps[2].pkg != "foo" || m.deps[2].exact != "" {
+		t.Errorf("%+v", m.deps)
+	}
+}
+
 // One dependency written over several dotted lines is one dependency.
 func TestDottedKeysOfOneDependency(t *testing.T) {
 	m := parseCargoToml([]byte("[dependencies]\nfoo.package = \"bar\"\nfoo.version = \"=1.2.3\"\nfoo.optional = true\nbaz.workspace = true\n"))

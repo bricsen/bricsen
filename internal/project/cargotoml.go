@@ -131,19 +131,31 @@ func parseCargoToml(raw []byte) cargoManifest {
 	section, kind, conditional, one := "", "", false, ""
 	overrides := 0 // in a patch table: 1 one line per package, 2 one package
 	var cur *tomlDep
-	flush := func() {
-		if cur == nil {
-			return
-		}
-		if cur.pkg == "" {
-			cur.pkg = cur.key
+	// held are the dependencies of this table written as dotted keys,
+	// whose lines need not follow one another.
+	var held []*tomlDep
+	keep := func(d *tomlDep) {
+		if d.pkg == "" {
+			d.pkg = d.key
 		}
 		if kind == "workspace" {
-			m.shared[cur.key] = *cur
+			m.shared[d.key] = *d
 		} else {
-			m.deps = append(m.deps, *cur)
+			m.deps = append(m.deps, *d)
+		}
+	}
+	flush := func() {
+		if cur != nil {
+			keep(cur)
 		}
 		cur = nil
+	}
+	endTable := func() {
+		flush()
+		for _, d := range held {
+			keep(d)
+		}
+		held = nil
 	}
 	read := func(d *tomlDep, text string) {
 		if g := tomlPackage.FindStringSubmatch(text); g != nil {
@@ -166,13 +178,13 @@ func parseCargoToml(raw []byte) cargoManifest {
 			continue
 		}
 		if strings.HasPrefix(line, "[[") {
-			flush()
+			endTable()
 			section, kind, one = "", "", ""
 			overrides = 0
 			continue
 		}
 		if g := tomlTable.FindStringSubmatch(line); g != nil {
-			flush()
+			endTable()
 			section = strings.TrimSpace(g[1])
 			overrides = 0
 			if parts := splitDotted(section); parts[0] == "patch" || parts[0] == "replace" {
@@ -223,13 +235,20 @@ func parseCargoToml(raw []byte) cargoManifest {
 			read(cur, key+dotted+" = "+value)
 		case dotted != "":
 			// serde.workspace = true, or serde.package = "x" and then
-			// serde.version = "1": the lines that follow one another for
-			// one key are one dependency.
-			if cur == nil || cur.key != key {
-				flush()
-				cur = &tomlDep{key: key, conditional: conditional}
+			// serde.version = "1": the lines for one key are one
+			// dependency, wherever in the table they stand.
+			flush()
+			var d *tomlDep
+			for _, h := range held {
+				if h.key == key {
+					d = h
+				}
 			}
-			read(cur, strings.TrimPrefix(dotted, ".")+" = "+value)
+			if d == nil {
+				d = &tomlDep{key: key, conditional: conditional}
+				held = append(held, d)
+			}
+			read(d, strings.TrimPrefix(dotted, ".")+" = "+value)
 		default:
 			flush()
 			cur = &tomlDep{key: key, conditional: conditional}
@@ -242,7 +261,7 @@ func parseCargoToml(raw []byte) cargoManifest {
 			flush()
 		}
 	}
-	flush()
+	endTable()
 	return m
 }
 
