@@ -601,6 +601,9 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		depth          int
 		last           string
 		sibling, under bool
+		// registry and repository are those fields of the mapping, where
+		// they are written out plainly.
+		registry, repository string
 	}
 	var open []*mapping
 	of := make([]*mapping, len(lines))
@@ -642,6 +645,23 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		m := open[len(open)-1]
 		m.last = key
 		m.sibling = m.sibling || imageSiblings[strings.ToLower(key)]
+		if k := strings.ToLower(key); k == "registry" || k == "repository" {
+			v := ""
+			if i := strings.Index(line, key); i >= 0 {
+				v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line[i+len(key):]), ":"))
+			}
+			if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+				v = v[1 : len(v)-1]
+			}
+			if strings.ContainsAny(v, " \t\"'[]{}$&*|>") {
+				v = ""
+			}
+			if k == "registry" {
+				m.registry = v
+			} else {
+				m.repository = v
+			}
+		}
 		of[n] = m
 	}
 	about := func(n int) bool {
@@ -668,6 +688,14 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 			// A digest of something else, such as a file, is no image's.
 			if about(n) {
 				p.digest(m[1], where)
+				// As in a file read whole: with the repository beside
+				// it, the two are one image by digest.
+				if repo := of[n].repository; repo != "" {
+					if reg := of[n].registry; reg != "" {
+						repo = strings.TrimSuffix(reg, "/") + "/" + repo
+					}
+					p.addImage(repo+"@"+m[1], where)
+				}
 			}
 			continue
 		}

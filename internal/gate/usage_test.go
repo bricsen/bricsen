@@ -1,6 +1,8 @@
 package gate
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -404,13 +406,26 @@ func TestOtherBytesBesideAMirroredBlock(t *testing.T) {
 	}
 }
 
-// Other bytes of a block's image stand beside it also when they are named
-// in a values file, repository and digest as two fields: the scanner hands
-// those over as an image by digest.
+// Other bytes of a block's image stand beside it also when both are named
+// in values files, repository and digest as two fields, whether the file
+// is YAML or a template read by line.
 func TestOtherBytesBesideABlockNamedInTwoFields(t *testing.T) {
 	const otherSum = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
-	got, _ := Used(usageInput("open", nil, imageA), images("mirror.test/cilium@"+imageSum, "mirror.test/cilium@"+otherSum))
-	if codeList(got) != "FAIL block-beside-other-bytes" {
-		t.Errorf("%v", got)
+	for _, template := range []string{"", "{{- if .Values.on }}\n"} {
+		dir := t.TempDir()
+		for name, sum := range map[string]string{"a.yaml": imageSum, "b.yaml": otherSum} {
+			text := template + "image:\n  repository: mirror.test/cilium\n  digest: " + sum + "\n"
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := project.Scan(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := Used(usageInput("open", nil, imageA), p)
+		if codeList(got) != "FAIL block-beside-other-bytes" {
+			t.Errorf("template %q: %v (images %+v)", template, got, p.Images)
+		}
 	}
 }
