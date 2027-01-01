@@ -1,6 +1,7 @@
 package project
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -275,5 +276,27 @@ func TestFilesLeftUnreadAreNamed(t *testing.T) {
 	want := []string{"big.yaml (over 8 MB)", "deploy.yaml (a link, which is not followed)"}
 	if !reflect.DeepEqual(p.NotRead, want) || len(p.Images) != 2 {
 		t.Errorf("not read: %v, want %v; %d images", p.NotRead, want, len(p.Images))
+	}
+}
+
+// An alias is read where it is used: an image given once and used by name
+// is still a dependency.
+func TestAnImageGivenByAnAlias(t *testing.T) {
+	p := scan(t, map[string]string{"compose.yaml": "x-image: &base redis:7\nx-svc: &svc\n  image: nats:2\nservices:\n  cache:\n    image: *base\n  bus: *svc\n"})
+	var got []string
+	for _, i := range p.Images {
+		got = append(got, i.Raw)
+	}
+	if want := []string{"nats:2", "redis:7", "nats:2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("images: %v, want %v", got, want)
+	}
+	// Aliases nested to stand for more than can be read are said to be unread.
+	bomb := "a0: &a0 [x, x]\n"
+	for i := 1; i < 40; i++ {
+		bomb += fmt.Sprintf("a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	p = scan(t, map[string]string{"bomb.yaml": bomb + "image: a:1\n"})
+	if len(p.Unreadable) != 1 || !strings.Contains(p.Unreadable[0], "aliases stand for too much") {
+		t.Errorf("unreadable: %v", p.Unreadable)
 	}
 }

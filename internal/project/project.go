@@ -116,6 +116,10 @@ var other = map[string]bool{
 	"Gemfile": true, "CMakeLists.txt": true, "conanfile.txt": true, "vcpkg.json": true,
 }
 
+// aliasBound is how many nodes of one YAML file are read, each alias
+// counted for all it stands for.
+const aliasBound = 1 << 20
+
 // largest is the size above which a file is not a file a person wrote.
 const largest = 8 << 20
 
@@ -427,8 +431,15 @@ func (p *Project) readYAML(raw []byte, file string) bool {
 		}
 		docs = append(docs, &n)
 	}
+	// An alias is read where it is used, with the key it is used under. A
+	// file can nest aliases so that they stand for far more than it holds,
+	// so the reading stops at a bound and says so.
+	left := aliasBound
 	for _, d := range docs {
-		p.walkYAML(d, "", file)
+		p.walkYAML(d, "", file, &left)
+	}
+	if left < 0 {
+		p.Unreadable = append(p.Unreadable, file+": its aliases stand for too much to read")
 	}
 	return len(p.Images)+len(p.Digests)+len(p.Unreadable) > before
 }
@@ -449,11 +460,19 @@ var pinned = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
 // reference that ends in it, or under "digest" in a mapping that names an
 // image. A digest anywhere else, such as a file's checksum, is not an
 // image.
-func (p *Project) walkYAML(n *yaml.Node, key, file string) {
+func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
+	if *left < 0 {
+		return
+	}
+	*left--
 	switch n.Kind {
+	case yaml.AliasNode:
+		if n.Alias != nil {
+			p.walkYAML(n.Alias, key, file, left)
+		}
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
-			p.walkYAML(c, key, file)
+			p.walkYAML(c, key, file, left)
 		}
 	case yaml.MappingNode:
 		about := strings.HasPrefix(key, "image")
@@ -466,13 +485,12 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string) {
 				p.digest(v.Value, file+":"+strconv.Itoa(v.Line))
 				continue
 			}
-			p.walkYAML(v, k, file)
+			p.walkYAML(v, k, file, left)
 		}
 	case yaml.ScalarNode:
 		where := file + ":" + strconv.Itoa(n.Line)
 		switch {
 		case key == "image" && n.Value != "":
-			// The value an alias stands for is read where it is written.
 			p.addImage(n.Value, where)
 		case pinned.MatchString(n.Value):
 			p.digest(n.Value[strings.Index(n.Value, "@")+1:], where)

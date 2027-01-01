@@ -102,7 +102,8 @@ for `some-crate` has run out.
 
 The example's `Cargo.lock` takes `pruvo-json` from the commit the block names. That is how
 `verify` sees that the project installs the block its lockfile lists: without that file it
-warns that it could not confirm it, and with another JSON library in it, it fails
+warns that it could not confirm it, and with another JSON library in it in place of
+`pruvo-json`, it fails
 ([what the project really installs](#what-the-project-really-installs)).
 
 **Signed attestations** are Sigstore bundles, `*.sigstore.json`, each holding an in-toto
@@ -133,7 +134,7 @@ What a finding does depends on the project's trust level:
 | A block is below the policy's minimum evidence | Fails | Warns | Passes |
 | A dependency is not a block | Fails | Warns | Passes |
 | A dependency is not a block, and the policy has an exception for it | Warns | Passes | Passes |
-| The lockfile lists a block that the project's own files do not install, or install by other bytes ([what the project really installs](#what-the-project-really-installs)) | Fails | Fails | Fails |
+| The lockfile lists a block that the project's own files, of the kind that would name it, do not install, or install by other bytes ([what the project really installs](#what-the-project-really-installs)) | Fails | Fails | Fails |
 | The tool could not tell whether the project installs a block | Warns | Warns | Warns |
 | A direct dependency of the project is neither a block nor listed under `unvetted` in the lockfile | Fails | Warns | Passes, with a count |
 | Some of the project's dependency files are of a kind the tool does not read yet | Warns | Warns | Passes, with a note |
@@ -152,7 +153,7 @@ the lockfile or the one `-project` names, and compares them with the lockfile bo
 | The block comes as | It is installed when | Otherwise |
 |---|---|---|
 | A crate | A `Cargo.lock` has the crate at that version with that checksum | Fails: the crate is missing, or is there at another version or with another checksum |
-| A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no such package, or has one of that name from somewhere else. Warns when the package is a copy on disk, which is not compared |
+| A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no package from that commit, or has one of the block's name from somewhere else. Warns when the package is a copy on disk, which is not compared, and when `Cargo.lock` takes only other packages from that commit |
 | A commit of a git repository, for any other library | Never yet | Warns that it could not be confirmed. AWS-LC and s2n-tls are listed this way |
 | An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
 | A file to download | Never: nothing says whether a project holds a copy | Warns, unless the block also comes in one of the forms above |

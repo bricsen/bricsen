@@ -27,7 +27,7 @@ const mcpInstructions = `Bricsen is a registry of vetted software building block
 
 A proof holds only while its conditions do. resolve returns the chosen block's hazards and the conditions left to the caller, in the publisher's words. Read every one of them and make the project's code handle each before you rely on the block. Only then call resolve again with acknowledge, ensure or through to record that it does. Never record one that the code does not handle: "bricsen verify" cannot check it, and nothing else will.
 
-Recording a block does not install it. After resolve, add the block to the project's own dependency files exactly as the lockfile entry pins it: a crate at that version, a git dependency at that commit, an image by that digest. "bricsen verify" compares the lockfile with those files. It fails a block the project does not install, and under a strict policy it fails a direct dependency that is neither a block nor listed under unvetted in the lockfile.`
+Recording a block does not install it. After resolve, add the block to the project's own dependency files exactly as the lockfile entry pins it: a crate at that version, a git dependency at that commit, an image by that digest. "bricsen verify" compares the lockfile with those files. It fails a block those files do not name. Where it reads no file that could name the block, it only warns that it could not confirm it, so a passing verify with that warning does not show that the block is installed. Under a strict policy it also fails a direct dependency that is neither a block nor listed under unvetted in the lockfile.`
 
 // served is what the MCP server was started with.
 type served struct {
