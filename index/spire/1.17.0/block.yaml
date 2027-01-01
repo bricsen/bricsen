@@ -48,7 +48,7 @@ claims:
           to: "2021-01-31"
           covers:
             version: 0.12.0
-          scope: The project's security posture, a source code audit mainly of SPIRE v0.12.0 and go-spiffe v2.0.0-beta.4, and a penetration test of a deployment. Thirty-two days of work. The report says the work was done in the second half of January 2021 and gives no days, so the date here is the end of that month.
+          scope: The project's security posture, a source code audit mainly of SPIRE v0.12.0 and go-spiffe v2.0.0-beta.4, and a penetration test of a deployment. Thirty-two days of work. The report says the work was done in the second half of January 2021 and gives no days, so the date here is the end of that month. Its pages carry the date 02/10/21. The report names no part of SPIRE as left out. It says an audit of this size is limited by its budget and was focused on the particularly sensitive parts of the code, and that some platform-specific plugins, such as Kubernetes and Docker workload attestation, were looked at only by reading their code.
           findings: One high (server impersonation through the legacy node API) and one medium (path normalization in SPIFFE IDs) became CVE-2021-27098 and CVE-2021-27099, both recorded as fixed in 0.12.1. Bricsen did not check the other six.
 limitations:
   - id: audit-is-of-2021-code
