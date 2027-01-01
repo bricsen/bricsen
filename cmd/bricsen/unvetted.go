@@ -100,7 +100,8 @@ func unvettedCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	// An entry stays while any file names it, in any spelling: what is
 	// added is told apart from what is still there.
-	for _, pkg := range read.Direct() {
+	// A package that is now only a dependency of a dependency is still named.
+	for _, pkg := range read.Packages {
 		named[entry{pkg.Name, pkg.Version}] = true
 	}
 	for _, img := range read.Images {

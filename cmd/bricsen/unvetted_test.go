@@ -116,6 +116,21 @@ func TestUnvettedListsWhatTheProjectDependsOn(t *testing.T) {
 		!strings.Contains(read(t, lock), "dependency: unlisted") {
 		t.Errorf("-prune: exit %d\n%s%s", code, out, errs)
 	}
+
+	// A package that only another package now depends on is still named.
+	pruned := read(t, lock)
+	deep := strings.Replace(more, " \"some-crate\",\n \"unlisted\",\n", " \"some-crate\",\n", 1)
+	deep = strings.Replace(deep, "checksum = \"0000000000000000000000000000000000000000000000000000000000000001\"\n",
+		"checksum = \"0000000000000000000000000000000000000000000000000000000000000001\"\ndependencies = [\n \"unlisted\",\n]\n", 1)
+	if deep == more || strings.Count(deep, "\"unlisted\",") != 1 {
+		t.Fatal("the Cargo.lock of the test did not change as meant")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Cargo.lock"), []byte(deep), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := unvetted("-prune"); code != 0 || out != "" || read(t, lock) != pruned {
+		t.Errorf("no longer direct: exit %d\n%s%s", code, out, errs)
+	}
 }
 
 // A block is never listed as not vetted, and a lockfile that is not there
