@@ -186,7 +186,8 @@ bricsen unvetted -reason "in use before Bricsen, not reviewed yet"
 
 Each entry it adds carries the reason given, which is required, and it prints every entry
 it adds. Entries already in the list are kept with their own reasons. `-prune` also takes
-out the entries that the project's files no longer name. It changes nothing else in the
+out the entries that the project's files no longer name, and refuses to when a file of the
+project could not be read. It changes nothing else in the
 lockfile, and it needs the lockfile to be there.
 
 Listing a dependency does not vet it, and it does not quiet `verify`. Every entry of the
@@ -223,6 +224,8 @@ The mark changes that one finding and nothing else. The block's manifest, claims
 conditions, origin and selection are checked as for any block. It also does not cover a copy
 the project does install: a block that the project's files name at another version or by
 other bytes still fails, and a block they name exactly warns that the mark is out of date.
+A copy on disk (a Cargo path dependency) is not compared at all, whatever version it says:
+the finding then keeps its level and says that the copy was not compared.
 
 The mark goes with the block. `bricsen update` and a later `resolve -lock` keep it while the
 entry is for the same block, at any version, and `resolve -lock -installed-here` takes it off.

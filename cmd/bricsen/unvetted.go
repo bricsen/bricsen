@@ -98,6 +98,26 @@ func unvettedCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		named[e] = true
 	}
+	// An entry stays while any file names it, in any spelling: what is
+	// added is told apart from what is still there.
+	for _, pkg := range read.Direct() {
+		named[entry{pkg.Name, pkg.Version}] = true
+	}
+	for _, img := range read.Images {
+		for _, n := range []string{img.Name, img.Repo} {
+			for _, v := range []string{img.Version(), img.Tag, img.Digest} {
+				if v != "" {
+					named[entry{n, v}] = true
+				}
+			}
+		}
+	}
+	// What was not read may still name an entry, so nothing is taken out.
+	unread := len(read.NotRead) + len(read.Unreadable)
+	if *prune && unread > 0 {
+		return fail(fmt.Sprintf("-prune needs every file of the project read, and %d file(s) or image reference(s) were not: "+
+			"an entry they name would be taken out. \"bricsen verify\" names them", unread))
+	}
 	sort.SliceStable(add, func(i, j int) bool {
 		if add[i].Name != add[j].Name {
 			return add[i].Name < add[j].Name
@@ -127,7 +147,7 @@ func unvettedCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// What was not read cannot be listed, and silence would pass for none.
-	if n := len(read.NotRead) + len(read.Unreadable); n > 0 {
+	if n := unread; n > 0 {
 		fmt.Fprintf(stderr, "note: %d file(s) or image reference(s) of the project were not read, so their dependencies are not listed. \"bricsen verify\" names them.\n", n)
 	}
 	switch {

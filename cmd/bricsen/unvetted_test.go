@@ -90,6 +90,27 @@ func TestUnvettedListsWhatTheProjectDependsOn(t *testing.T) {
 	if code, out, _ := unvetted(); code != 0 || out != "" || read(t, lock) != after {
 		t.Errorf("without -prune: exit %d\n%s", code, out)
 	}
+	// A second spelling of an image that is still named keeps its entry.
+	docker := filepath.Join(dir, "Dockerfile")
+	if err := os.WriteFile(docker, []byte("FROM alpine:3.20\nFROM docker.io/library/alpine:3.20\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := unvetted("-prune"); code != 0 || out != "" || read(t, lock) != after {
+		t.Errorf("two spellings: exit %d\n%s%s", code, out, errs)
+	}
+	// A file that is not read may name anything, so nothing is taken out.
+	if err := os.Remove(docker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "Cargo.lock"), docker); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errs := unvetted("-prune"); code != 2 || out != "" || !strings.Contains(errs, "-prune needs every file") || read(t, lock) != after {
+		t.Errorf("a file not read: exit %d\n%s%s", code, out, errs)
+	}
+	if err := os.Remove(docker); err != nil {
+		t.Fatal(err)
+	}
 	code, out, errs = unvetted("-prune")
 	if code != 0 || out != "- alpine 3.20  (the project's files no longer name it)\n" || strings.Contains(read(t, lock), "alpine") ||
 		!strings.Contains(read(t, lock), "dependency: unlisted") {
