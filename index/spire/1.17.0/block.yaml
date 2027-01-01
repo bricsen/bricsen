@@ -1,0 +1,99 @@
+# Written by Bricsen from SPIRE's public documents and registry, read on 2026-12-31 and checked again on 2027-01-01. The SPIRE
+# project has not reviewed this file and has not signed it. Each claim says where its words come from.
+schema: bricsen/manifest/v0
+block:
+  name: spire
+  version: 1.17.0
+  maturity: released
+  kind: container
+  summary: SPIRE server and agent, the reference implementation of SPIFFE, which give each workload a short-lived cryptographic identity
+  solves: Services proving who they are to each other without shared secrets, by identities that a server issues and an agent on each node hands to the workloads it attests.
+  capabilities:
+    - identity.workload
+  languages:
+    - go
+  interfaces:
+    - type: oci-image
+      name: ghcr.io/spiffe/spire-server
+    - type: oci-image
+      name: ghcr.io/spiffe/spire-agent
+  deployment:
+    targets:
+      - container
+    requires:
+      - "At least one spire-server, and one spire-agent on every node that runs workloads"
+      - "The operator configures a node attestor and a workload attestor, and creates a registration entry for each workload"
+source:
+  repo: https://github.com/spiffe/spire
+  commit: 9c577f6cb826388680b29c2fdda46b8206caa313
+artifacts:
+  - type: oci-image
+    ref: ghcr.io/spiffe/spire-server:1.17.0
+    digest: sha256:1bce841998c45ed3a826056f4d388aa3efa51bd199a5ccf783d337c75ffa2778
+  - type: oci-image
+    ref: ghcr.io/spiffe/spire-agent:1.17.0
+    digest: sha256:c4d41fa99d607d9dfc9c176fc461bbdf4afc980252a15958bb666ba477ac5221
+claims:
+  - id: reviewed-by-cure53-in-2021
+    subjects: ["the particularly sensitive parts of spire-server and spire-agent, version 0.12.0, that the auditors chose to focus on"]
+    kind: security
+    statement: >
+      An independent source code audit of SPIRE, with a review of the project's security
+      practices and a penetration test of a deployment, found no critical flaw. It found
+      eight issues: one high, four medium, one low and two for information. The report names
+      no part of SPIRE as left out, and says that an audit of this size is limited by its budget
+      and was focused on the particularly sensitive parts of the code. Bricsen therefore counts
+      it for a part of the block.
+    evidence: audited
+    extent: part
+    review:
+      audits:
+        - report: https://github.com/spiffe/spire/blob/main/doc/cure53-report.pdf
+          by: Cure53
+          to: "2021-02-10"
+          covers:
+            version: 0.12.0
+          scope: The project's security posture, a source code audit mainly of SPIRE v0.12.0 and go-spiffe v2.0.0-beta.4, and a penetration test of a deployment. Thirty-two days of work. The report says the work was done in the second half of January 2021 and gives no days. Its pages carry the date 02/10/21, read here as 10 February 2021, and that is the date given. The report names no part of SPIRE as left out. It says an audit of this size is limited by its budget and was focused on the particularly sensitive parts of the code, and that some platform-specific plugins, such as Kubernetes and Docker workload attestation, were looked at only by reading their code.
+          findings: The high finding (server impersonation through the legacy node API) became CVE-2021-27098, fixed in 0.12.1. CVE-2021-27099, fixed in the same release, is about path normalization in the aws_iid node attestor only. The report's path normalization finding (SPI-01-003) is wider and names other code, and Bricsen did not check the rest of it. The changelog of 0.12.1 records the file descriptor leak (SPI-01-006) as fixed. At v1.17.0 the disk key manager writes its key file readable by its owner only (SPI-01-002), and the check for the security header is still applied only to the Workload API, not to SDS (SPI-01-008). Bricsen did not check SPI-01-001, SPI-01-005 and SPI-01-007.
+limitations:
+  - id: audit-is-of-2021-code
+    kind: unproven
+    text: The one audit covers version 0.12.0, from before SPIRE 1.0. Nothing independent is on record for the code of 1.17.0.
+  - id: no-signature-found-on-these-images
+    kind: hazard
+    text: >-
+      What Bricsen saw in ghcr.io/spiffe on 2026-12-31 and again on 2027-01-01, and nothing more. The
+      tag 1.17.0 named the two image digests pinned here. No cosign signature tag existed for either
+      digest, nor for the linux/amd64 and linux/arm64 images under them. What is attached to those
+      two is the build tool's own provenance record, which carries no signature. For both images,
+      the digest the tag named had a signature for 1.14.4 to 1.14.7 and 1.15.0 to 1.15.2, and none
+      for 1.14.8, 1.14.9, 1.15.3 to 1.15.5, 1.16.0, 1.16.1 and 1.17.0. The registry did hold
+      signatures made by the v1.17.0 release workflow, logged 2026-12-21, for the server digest
+      sha256:069fe88e5fe222189c2eb2079ee7a25bbb91c7ea4e4c20d911cf6e7a52bb3e24 and the agent digest
+      sha256:3f6180d7ad3305fbb18df0752b5bb6b251c8d6ab1511bf74581dcf57cc01eca4, and it answered
+      "not found" for both digests. Bricsen does not know why. A signature kept somewhere Bricsen
+      did not look would not show up here.
+    caller_must: Pull the images by the digests in this manifest, never by tag, and do not rely on a cosign check of them passing.
+  - id: bootstrap-without-a-trust-bundle
+    kind: hazard
+    text: An agent must know the server's trust bundle before it first connects. SPIRE's agent documentation at v1.17.0 says that with insecure_bootstrap set to true the agent connects without authenticating the server, and that a man-in-the-middle attacker could then control the SPIRE infrastructure. The setting is false by default.
+    caller_must: Give each agent the trust bundle over a path you trust, and leave insecure_bootstrap false outside tests.
+  - id: a-compromised-node-is-not-contained
+    kind: hazard
+    text: SPIRE's documentation of the Kubernetes workload attestor at v1.17.0 says that a process with root access on the node can change cgroup membership and can access the agent's credentials, so the plugin does not protect workload attestation from a compromised node.
+    caller_must: Treat root on a node as able to take the identities of the workloads on that node.
+  - id: sds-has-no-security-header-check
+    kind: hazard
+    text: The agent serves Envoy's SDS API on the same socket as the Workload API. At v1.17.0 the check for the security header, which guards against requests forged through a workload, is applied to Workload API methods only (pkg/agent/endpoints/middleware.go). The 2021 audit reported this as SPI-01-008, for information.
+    caller_must: Set disable_sds_api to true on agents whose workloads do not use SDS.
+  - id: workload-socket-is-open-to-local-users
+    kind: behavior
+    text: On Unix the agent makes its Workload API socket usable by every local user (pkg/agent/endpoints/endpoints_posix.go at v1.17.0). Which identities a caller gets is decided by workload attestation, not by who may open the socket.
+  - id: advisories-since-the-audit
+    kind: behavior
+    text: "Three vulnerabilities are on record for SPIRE since the audit: the two from the audit itself, published in 2021, and one in 2022 that came from Go's HTTP/2 code. On 2027-01-01 the OSV database listed none as affecting 1.17.0 or its commit."
+  - id: only-the-server-is-ranked
+    kind: behavior
+    text: SPIRE is two images. Bricsen pins both, and works out levels and origin for the first, the server.
+x-described-by: "Bricsen, from public sources. Not reviewed by the SPIRE project."
+x-license: "Apache-2.0"
