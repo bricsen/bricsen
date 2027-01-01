@@ -273,6 +273,9 @@ or under a changed policy, and writes the new records with the new snapshot and 
   unchanged. Only then are `acknowledged_limitations`, `caller_ensures` and `met_by` kept, and
   only for claims the new entry still relies on. For any other block they are left out, and
   `verify` reports each hazard and condition until it is accepted again.
+- `installed_elsewhere` is kept while the record is for a block of the same name, whatever
+  changed in it: it says where the project gets the block, not which block it is. A block of
+  another name starts without it.
 - An override is kept when the block it takes is still among those left after step 4 and the
   rule still chooses the override's `instead_of`. It is dropped when the rule chooses the
   block itself. In every other case nothing is written.

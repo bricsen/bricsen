@@ -35,6 +35,31 @@ const (
 // Under "open", a dependency that is not accounted for is no finding, and
 // the notes say how many there are.
 func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
+	findings, notes, _ = used(in, p)
+	return findings, notes
+}
+
+// Dependency is a direct dependency of the project that is not a block.
+type Dependency struct {
+	// Name is what the lockfile lists it under, and Version the crate's
+	// version or the image's tag or digest.
+	Name, Version string
+	// What and Where say what kind it is and which file names it.
+	What, Where string
+	// Listed says whether the lockfile has it under unvetted already.
+	Listed bool
+}
+
+// NotBlocks returns the project's direct dependencies that no block of the
+// lockfile accounts for, listed under unvetted or not, in the order the
+// project's files give them. It is what Used asks about, whatever the
+// trust level.
+func NotBlocks(in *Input, p *project.Project) []Dependency {
+	_, _, deps := used(in, p)
+	return deps
+}
+
+func used(in *Input, p *project.Project) (findings []Finding, notes []string, deps []Dependency) {
 	trust := in.Policy.Trust
 	add := func(s Severity, code, subject, format string, args ...any) {
 		if s != "" {
@@ -95,6 +120,31 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 				taken[key] = true
 			}
 		}
+		// A project may say that something outside its folder installs the
+		// block. That answers only for a block its own files do not name:
+		// one they name by other bytes still fails, and one they name
+		// exactly has a mark that is out of date.
+		if e := b.InstalledElsewhere; e != nil {
+			reason := strings.Join(strings.Fields(e.Reason), " ")
+			switch best {
+			case there:
+				add(Warn, "block-installed-here", name, "the lockfile says this block is installed elsewhere (%q), and the project's own files install it, "+
+					"so the mark is out of date: take it off with \"bricsen resolve -lock\" and -installed-here", reason)
+				continue
+			case differs:
+				why += fmt.Sprintf(". The lockfile says the block is installed elsewhere (%q), which does not answer for what the project's own files install", reason)
+			default:
+				// What could not be compared here is still said, such as
+				// a copy on disk that the project builds with.
+				seen := ""
+				if best == unknown && why != "" {
+					seen = ". In the project's own files: " + why
+				}
+				add(severity(trust, Fail, Warn, Warn), "block-installed-elsewhere", name,
+					"the lockfile says something outside the project installs this block, and nothing here checks that it is the version and bytes the lockfile pins. The reason it gives: %q%s", reason, seen)
+				continue
+			}
+		}
 		switch best {
 		case there:
 		case differs, absent:
@@ -115,11 +165,13 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 		for _, n := range names {
 			for _, v := range listed[n] {
 				if v == version {
+					deps = append(deps, Dependency{n, version, what, where, true})
 					return
 				}
 				other = append(other, v)
 			}
 		}
+		deps = append(deps, Dependency{names[0], version, what, where, false})
 		s := severity(trust, Fail, Warn, "")
 		if s == "" {
 			unlisted++
@@ -182,7 +234,7 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 	if unlisted > 0 {
 		notes = append(notes, fmt.Sprintf("%d direct dependency(ies) are neither a block nor listed under unvetted in the lockfile", unlisted))
 	}
-	return findings, notes
+	return findings, notes, deps
 }
 
 func containsVersion(list []string, v string) bool { return contains(list, v) }

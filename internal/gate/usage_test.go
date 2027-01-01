@@ -271,3 +271,44 @@ func TestACargoPackageNamedLikeACLibrary(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// A project can say that something outside its folder installs a block.
+// That takes the place of the failure for a block its files do not name,
+// and of nothing else.
+func TestABlockMarkedAsInstalledElsewhere(t *testing.T) {
+	marked := func(trust string, a doc.Artifact) *Input {
+		in := usageInput(trust, []string{"rust"}, a)
+		in.Lock.Blocks[0].InstalledElsewhere = &doc.Elsewhere{Reason: "the platform repository\ninstalls it"}
+		return in
+	}
+	other := project.Package{Name: "tokio", Version: "1.0.0", Source: registry, Checksum: "cc", File: "Cargo.lock"}
+	block := project.Package{Name: "rustls", Version: "0.23.49", Source: registry, Checksum: crateSum, File: "Cargo.lock"}
+	older := project.Package{Name: "rustls", Version: "0.21.0", Source: registry, Checksum: "bb", File: "Cargo.lock"}
+	for _, c := range []struct {
+		name, trust string
+		in          *Input
+		p           *project.Project
+		want, says  string
+	}{
+		{"not in the project's files", "trusted-preferred", marked("trusted-preferred", crateA), cargo(),
+			"WARN block-installed-elsewhere", `"the platform repository installs it"`},
+		{"the same under open", "open", marked("open", crateA), cargo(), "WARN block-installed-elsewhere", ""},
+		{"the same under trusted-only", "trusted-only", marked("trusted-only", crateA), cargo(), "FAIL block-installed-elsewhere", ""},
+		{"no file that could name it", "trusted-preferred", marked("trusted-preferred", imageA), cargo(),
+			"WARN block-installed-elsewhere", ""},
+		{"a copy on disk in the project", "trusted-preferred", marked("trusted-preferred", crateA),
+			cargo(project.Package{Name: "rustls", Version: "0.21.0", File: "Cargo.lock"}),
+			"WARN block-installed-elsewhere", "a copy on disk is not compared"},
+		{"another version in the project", "trusted-preferred", marked("trusted-preferred", crateA), cargo(older),
+			"FAIL block-not-used", "does not answer for what the project's own files install"},
+		{"installed by the project after all", "trusted-only", marked("trusted-only", crateA), cargo(block),
+			"WARN block-installed-here", "out of date"},
+		{"another dependency is still asked for", "trusted-only", marked("trusted-only", crateA), cargo(other),
+			"FAIL block-installed-elsewhere, FAIL dependency-unlisted", ""},
+	} {
+		got, _ := Used(c.in, c.p)
+		if codeList(got) != c.want || !strings.Contains(got[0].Message, c.says) {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}

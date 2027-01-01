@@ -27,7 +27,7 @@ const mcpInstructions = `Bricsen is a registry of vetted software building block
 
 A proof holds only while its conditions do. resolve returns the chosen block's hazards and the conditions left to the caller, in the publisher's words. Read every one of them and make the project's code handle each before you rely on the block. Only then call resolve again with acknowledge, ensure or through to record that it does. Never record one that the code does not handle: "bricsen verify" cannot check it, and nothing else will.
 
-Recording a block does not install it. After resolve, add the block to the project's own dependency files exactly as the lockfile entry pins it: a crate at that version, a git dependency at that commit, an image by that digest. "bricsen verify" compares the lockfile with those files. It fails a block those files do not name. Where it reads no file that could name the block, it only warns that it could not confirm it, so a passing verify with that warning does not show that the block is installed. Under a strict policy it also fails a direct dependency that is neither a block nor listed under unvetted in the lockfile.`
+Recording a block does not install it. After resolve, add the block to the project's own dependency files exactly as the lockfile entry pins it: a crate at that version, a git dependency at that commit, an image by that digest. "bricsen verify" compares the lockfile with those files. It fails a block those files do not name. Where it reads no file that could name the block, it only warns that it could not confirm it, so a passing verify with that warning does not show that the block is installed. Under a strict policy it also fails a direct dependency that is neither a block nor listed under unvetted in the lockfile. If the person says that something outside this project installs the block, such as another repository of theirs, pass installed_elsewhere with what they said. Never set it yourself to get past a block that verify reports as not installed.`
 
 // served is what the MCP server was started with.
 type served struct {
@@ -42,10 +42,10 @@ type served struct {
 
 // writeLock puts one entry in the server's lockfile. One call at a time:
 // the file is read, changed and put back as a whole.
-func (s *served) writeLock(policyDigest string, entry map[string]any) (string, error) {
+func (s *served) writeLock(policyDigest string, entry map[string]any, here bool) (string, error) {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	return writeLock(s.lock, policyDigest, entry)
+	return writeLock(s.lock, policyDigest, entry, here)
 }
 
 func (s *served) world(notes io.Writer) (*world, error) {
@@ -520,6 +520,8 @@ type resolveArgs struct {
 	Acknowledge  []string `json:"acknowledge,omitempty" jsonschema:"ids of the chosen block's hazards that the project's code already handles"`
 	Ensure       []string `json:"ensure,omitempty" jsonschema:"conditions the project's own code already meets, as CONDITION or CLAIM=CONDITION"`
 	Through      []string `json:"through,omitempty" jsonschema:"claims of the chosen block whose subject the project calls, so that the conditions they see to are met by it. Write CLAIM=CONDITION:THAT-CLAIM to record it for one condition of one claim only."`
+	Elsewhere    *string  `json:"installed_elsewhere,omitempty" jsonschema:"only when the person says so: what outside the project's folder installs the block, and where, such as another repository of theirs. When the project's own files do not name the block, verify then reports it with the reason in place of failing it for not being installed: a warning, and a failure under trusted-only. A copy that those files do name is still compared. Never set it to get past a block that verify says is not installed."`
+	Here         bool     `json:"installed_here,omitempty" jsonschema:"with write_lock: take off a mark that the block is installed elsewhere, which is otherwise kept for the same block"`
 	WriteLock    bool     `json:"write_lock,omitempty" jsonschema:"write the entry into the project's lockfile. Only where the server was started with a lockfile."`
 }
 
@@ -556,6 +558,13 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 	if (args.Pick == "") != (args.Reason == "") {
 		return nil, none, fmt.Errorf("pick and reason go together: an override must say why")
 	}
+	if msg := checkElsewhere(args.Elsewhere, args.Here, "installed_elsewhere", "installed_here"); msg != "" {
+		return nil, none, fmt.Errorf("%s", msg)
+	}
+	elsewhere := ""
+	if args.Elsewhere != nil {
+		elsewhere = *args.Elsewhere
+	}
 	if args.WriteLock && s.lock == "" {
 		return nil, none, fmt.Errorf("this server was started without -lock, so it writes no lockfile. Record lock_entry yourself, or ask the person to restart it with -lock")
 	}
@@ -569,7 +578,7 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 	if err != nil {
 		return nil, none, err
 	}
-	c := choose(w, req, accepting{args.Pick, args.Reason, args.Acknowledge, args.Ensure, args.Through}, &notes)
+	c := choose(w, req, accepting{args.Pick, args.Reason, args.Acknowledge, args.Ensure, args.Through, elsewhere}, &notes)
 	if c.err != "" {
 		return nil, none, fmt.Errorf("%s", c.err)
 	}
@@ -598,7 +607,7 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 			}
 		}
 		if args.WriteLock {
-			note, err := s.writeLock(w.in.PolicyDigest, c.entry)
+			note, err := s.writeLock(w.in.PolicyDigest, c.entry, args.Here)
 			if err != nil {
 				return nil, none, err
 			}

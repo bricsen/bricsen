@@ -283,13 +283,22 @@ type Met struct {
 
 // LockedBlock is one pinned block in a lockfile.
 type LockedBlock struct {
-	Name                    string     `json:"name"`
-	Version                 string     `json:"version"`
-	Artifact                Artifact   `json:"artifact"`
-	ManifestDigest          string     `json:"manifest_digest"`
-	ReliedOn                []Relied   `json:"relied_on"`
-	AcknowledgedLimitations []string   `json:"acknowledged_limitations"`
-	Selection               *Selection `json:"selection"`
+	Name                    string   `json:"name"`
+	Version                 string   `json:"version"`
+	Artifact                Artifact `json:"artifact"`
+	ManifestDigest          string   `json:"manifest_digest"`
+	ReliedOn                []Relied `json:"relied_on"`
+	AcknowledgedLimitations []string `json:"acknowledged_limitations"`
+	// InstalledElsewhere is set when the project says that something
+	// outside its own folder installs the block.
+	InstalledElsewhere *Elsewhere `json:"installed_elsewhere"`
+	Selection          *Selection `json:"selection"`
+}
+
+// Elsewhere is a project's word that a block it uses is installed by
+// something outside the project's folder, and what that is.
+type Elsewhere struct {
+	Reason string `json:"reason"`
 }
 
 // Request is what a project asks the index for: one need, which one block
@@ -546,7 +555,34 @@ func Validate(schema string, v any) error {
 	if err != nil {
 		return err
 	}
-	return s.Validate(inst)
+	if err := s.Validate(inst); err != nil {
+		return err
+	}
+	if schema == LockSchema {
+		return lockReasons(raw)
+	}
+	return nil
+}
+
+// lockReasons refuses a lockfile that marks a block as installed elsewhere
+// with a reason of nothing but white space. The schema's pattern cannot say
+// so for every kind of space, and the reason is what a reader goes by.
+func lockReasons(raw []byte) error {
+	var l struct {
+		Blocks []struct {
+			Name               string     `json:"name"`
+			InstalledElsewhere *Elsewhere `json:"installed_elsewhere"`
+		} `json:"blocks"`
+	}
+	if err := json.Unmarshal(raw, &l); err != nil {
+		return err
+	}
+	for _, b := range l.Blocks {
+		if e := b.InstalledElsewhere; e != nil && strings.TrimSpace(e.Reason) == "" {
+			return fmt.Errorf("block %s: installed_elsewhere needs a reason that says what installs the block, and where", b.Name)
+		}
+	}
+	return nil
 }
 
 // load reads a YAML file, checks pick(document) against a schema, and fills out.

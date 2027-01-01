@@ -44,6 +44,10 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	var through list
 	fs.Var(&through, "through", "a claim of the chosen block whose subject the project calls, so that the conditions it sees to are met by it; "+
 		"or CLAIM=CONDITION:THAT-CLAIM, for one condition of one claim only (repeatable)")
+	elsewhere := fs.String("installed-elsewhere", "", "record that something outside the project's folder installs the block, and say what and where; "+
+		"when the project's own files do not name the block, verify then reports it with the reason in place of failing it for not being installed: "+
+		"a warning, and a failure under trusted-only. A copy that those files do name is still compared")
+	here := fs.Bool("installed-here", false, "with -lock: take off a mark that the block is installed elsewhere, which is otherwise kept")
 	lockPath := fs.String("lock", "", "write the entry into this lockfile, in place of an entry for the same block or request (default: print the entry)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
@@ -76,6 +80,17 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	} else if _, err := time.Parse("2006-01-02", in.Today); err != nil {
 		return fail("-today must look like 2027-01-31")
 	}
+	// An empty reason, as from a shell variable that is not set, is a
+	// reason given and not one left out.
+	var marked *string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "installed-elsewhere" {
+			marked = elsewhere
+		}
+	})
+	if msg := checkElsewhere(marked, *here, "-installed-elsewhere", "-installed-here"); msg != "" {
+		return fail(msg)
+	}
 	req := doc.Request{Capabilities: capabilities, Languages: languages, Targets: targets, Kind: *kind}
 	if msg := checkRequest(req); msg != "" {
 		return fail(msg)
@@ -85,7 +100,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
-	c := choose(w, req, accepting{*pick, *reason, acknowledge, ensure, through}, stderr)
+	c := choose(w, req, accepting{*pick, *reason, acknowledge, ensure, through, *elsewhere}, stderr)
 	if c.err != "" {
 		return fail(c.err)
 	}
@@ -94,13 +109,12 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	in, blocks := w.in, any([]any{c.entry})
 	if *lockPath != "" {
-		note, err := writeLock(*lockPath, in.PolicyDigest, c.entry)
+		note, err := writeLock(*lockPath, in.PolicyDigest, c.entry, *here)
 		if err != nil {
 			return fail(err)
 		}
 		fmt.Fprintln(stderr, note)
-		fmt.Fprintln(stderr, "Now add the block to the project's own dependency files as the lockfile pins it: "+
-			"verify fails a block that those files do not name, and warns where it cannot tell.")
+		fmt.Fprintln(stderr, nextStep(c.entry))
 		return 0
 	}
 	out, err := yaml.Marshal(blocks)
@@ -225,6 +239,34 @@ func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
 type accepting struct {
 	pick, reason                 string
 	acknowledge, ensure, through []string
+	// elsewhere, when not empty, is the project's word on what outside its
+	// folder installs the block. checkElsewhere has refused a blank one.
+	elsewhere string
+}
+
+// checkElsewhere says what is wrong with the two ways to set and take off
+// the mark that a block is installed elsewhere, by the names the caller
+// knows them under.
+func checkElsewhere(elsewhere *string, here bool, set, off string) string {
+	switch {
+	case elsewhere == nil:
+	case here:
+		return set + " and " + off + " cannot go together"
+	case strings.TrimSpace(*elsewhere) == "":
+		return set + " must say what installs the block, and where"
+	}
+	return ""
+}
+
+// nextStep says what is left to do in the project once an entry is written.
+func nextStep(entry map[string]any) string {
+	if e, _ := entry["installed_elsewhere"].(map[string]any); e != nil {
+		return fmt.Sprintf("The entry says the block is installed elsewhere (%q). While the project's own files do not name it, "+
+			"verify reports it with that reason in place of failing it for not being installed: a warning, and a failure under trusted-only. "+
+			"A copy that those files do name is still compared.", e["reason"])
+	}
+	return "Now add the block to the project's own dependency files as the lockfile pins it: " +
+		"verify fails a block that those files do not name, and warns where it cannot tell."
 }
 
 // choice is the outcome of one request. entry is the lockfile entry for the
@@ -312,6 +354,9 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 	}
 	out.origin = gate.OriginOf(w.asItStands(), used.Block, used.Artifact)
 	fmt.Fprintln(notes, originNote(out.origin))
+	if acc.elsewhere != "" {
+		entry["installed_elsewhere"] = map[string]any{"reason": strings.TrimSpace(acc.elsewhere)}
+	}
 	rely := func(claim string) map[string]any { return resolve.Relied(in, used, claim) }
 	if msg := takeOn(&used.Block.Manifest, entry, acc.acknowledge, acc.ensure, acc.through, rely, notes); msg != "" {
 		out.err = msg

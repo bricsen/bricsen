@@ -27,6 +27,7 @@ Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
   bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen update [flags]     make every choice in bricsen.lock again from a newer index, and say what changed
+  bricsen unvetted [flags]   list the project's dependencies that are not blocks in bricsen.lock, as not vetted
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen mcp [flags]        serve search, describe and resolve to an agent, as an MCP server on stdin and stdout
   bricsen index push [flags] publish the index to a registry
@@ -101,6 +102,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return resolveCmd(args[1:], stdout, stderr)
 	case "update":
 		return updateCmd(args[1:], stdout, stderr)
+	case "unvetted":
+		return unvettedCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
 	case "index":
