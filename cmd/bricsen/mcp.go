@@ -520,7 +520,7 @@ type resolveArgs struct {
 	Acknowledge  []string `json:"acknowledge,omitempty" jsonschema:"ids of the chosen block's hazards that the project's code already handles"`
 	Ensure       []string `json:"ensure,omitempty" jsonschema:"conditions the project's own code already meets, as CONDITION or CLAIM=CONDITION"`
 	Through      []string `json:"through,omitempty" jsonschema:"claims of the chosen block whose subject the project calls, so that the conditions they see to are met by it. Write CLAIM=CONDITION:THAT-CLAIM to record it for one condition of one claim only."`
-	Elsewhere    string   `json:"installed_elsewhere,omitempty" jsonschema:"only when the person says so: what outside the project's folder installs the block, and where, such as another repository of theirs. verify then reports the block each time in place of looking for it in the project's files, and fails it under trusted-only. Never set it to get past a block that verify says is not installed."`
+	Elsewhere    *string  `json:"installed_elsewhere,omitempty" jsonschema:"only when the person says so: what outside the project's folder installs the block, and where, such as another repository of theirs. verify then reports the block each time in place of looking for it in the project's files, and fails it under trusted-only. Never set it to get past a block that verify says is not installed."`
 	Here         bool     `json:"installed_here,omitempty" jsonschema:"with write_lock: take off a mark that the block is installed elsewhere, which is otherwise kept for the same block"`
 	WriteLock    bool     `json:"write_lock,omitempty" jsonschema:"write the entry into the project's lockfile. Only where the server was started with a lockfile."`
 }
@@ -561,6 +561,10 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 	if msg := checkElsewhere(args.Elsewhere, args.Here, "installed_elsewhere", "installed_here"); msg != "" {
 		return nil, none, fmt.Errorf("%s", msg)
 	}
+	elsewhere := ""
+	if args.Elsewhere != nil {
+		elsewhere = *args.Elsewhere
+	}
 	if args.WriteLock && s.lock == "" {
 		return nil, none, fmt.Errorf("this server was started without -lock, so it writes no lockfile. Record lock_entry yourself, or ask the person to restart it with -lock")
 	}
@@ -574,7 +578,7 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 	if err != nil {
 		return nil, none, err
 	}
-	c := choose(w, req, accepting{args.Pick, args.Reason, args.Acknowledge, args.Ensure, args.Through, args.Elsewhere}, &notes)
+	c := choose(w, req, accepting{args.Pick, args.Reason, args.Acknowledge, args.Ensure, args.Through, elsewhere}, &notes)
 	if c.err != "" {
 		return nil, none, fmt.Errorf("%s", c.err)
 	}

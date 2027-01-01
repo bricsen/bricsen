@@ -79,7 +79,15 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	} else if _, err := time.Parse("2006-01-02", in.Today); err != nil {
 		return fail("-today must look like 2027-01-31")
 	}
-	if msg := checkElsewhere(*elsewhere, *here, "-installed-elsewhere", "-installed-here"); msg != "" {
+	// An empty reason, as from a shell variable that is not set, is a
+	// reason given and not one left out.
+	var marked *string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "installed-elsewhere" {
+			marked = elsewhere
+		}
+	})
+	if msg := checkElsewhere(marked, *here, "-installed-elsewhere", "-installed-here"); msg != "" {
 		return fail(msg)
 	}
 	req := doc.Request{Capabilities: capabilities, Languages: languages, Targets: targets, Kind: *kind}
@@ -231,18 +239,19 @@ type accepting struct {
 	pick, reason                 string
 	acknowledge, ensure, through []string
 	// elsewhere, when not empty, is the project's word on what outside its
-	// folder installs the block.
+	// folder installs the block. checkElsewhere has refused a blank one.
 	elsewhere string
 }
 
 // checkElsewhere says what is wrong with the two ways to set and take off
 // the mark that a block is installed elsewhere, by the names the caller
 // knows them under.
-func checkElsewhere(elsewhere string, here bool, set, off string) string {
+func checkElsewhere(elsewhere *string, here bool, set, off string) string {
 	switch {
-	case elsewhere != "" && here:
+	case elsewhere == nil:
+	case here:
 		return set + " and " + off + " cannot go together"
-	case elsewhere != "" && strings.TrimSpace(elsewhere) == "":
+	case strings.TrimSpace(*elsewhere) == "":
 		return set + " must say what installs the block, and where"
 	}
 	return ""

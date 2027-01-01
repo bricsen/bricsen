@@ -772,9 +772,11 @@ func TestVerifyWarnsOfABlockInstalledElsewhere(t *testing.T) {
 		"[[package]]\nname = \"some-crate\"\nversion = \"1.4.2\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"01\"\n"
 	dir := exampleProject(t, foreign)
 	lock := filepath.Join(dir, "bricsen.lock")
-	if code, _, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock,
-		"-installed-elsewhere", "   "); code != 2 || !strings.Contains(errs, "must say what installs the block") {
-		t.Fatalf("a blank reason: exit %d\n%s", code, errs)
+	for _, blank := range []string{"", "   ", "\u00a0\v"} {
+		if code, _, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock,
+			"-installed-elsewhere", blank); code != 2 || !strings.Contains(errs, "must say what installs the block") {
+			t.Fatalf("a blank reason %q: exit %d\n%s", blank, code, errs)
+		}
 	}
 	if code, _, errs := resolveExample("-capability", "serialization.json.parse", "-language", "rust", "-lock", lock,
 		"-installed-elsewhere", "x", "-installed-here"); code != 2 || !strings.Contains(errs, "cannot go together") {

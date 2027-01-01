@@ -173,8 +173,22 @@ func TestTheLockfileKeepsWhereABlockIsInstalled(t *testing.T) {
 	}
 	// A reason of spaces says nothing, and the file is refused.
 	blank := lockEntry("beta", "1.0.0", "serialization.toml.parse")
-	blank["installed_elsewhere"] = map[string]any{"reason": "  "}
-	if _, err := writeLock(path, policyA, blank, false); err == nil {
-		t.Error("a blank reason was written")
+	for _, reason := range []string{"", "  ", "\v", "\u00a0\u2003"} {
+		blank["installed_elsewhere"] = map[string]any{"reason": reason}
+		if _, err := writeLock(path, policyA, blank, false); err == nil {
+			t.Errorf("a blank reason %q was written", reason)
+		}
+	}
+}
+
+// A reason that was given and is empty is refused, for the command line and
+// the server alike; one that was not given is nothing to check.
+func TestAnEmptyReasonIsNotAReasonLeftOut(t *testing.T) {
+	empty, said := "", "the platform repository"
+	if checkElsewhere(nil, true, "a", "b") != "" || checkElsewhere(&said, false, "a", "b") != "" {
+		t.Error("a sound use was refused")
+	}
+	if checkElsewhere(&empty, false, "a", "b") == "" || checkElsewhere(&said, true, "a", "b") == "" {
+		t.Error("an empty reason, or a reason with its removal, was let through")
 	}
 }
