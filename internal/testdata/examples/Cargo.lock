@@ -1,0 +1,32 @@
+# Written by hand for the tests, in the form Cargo writes. It stands for the
+# Cargo.lock of a project that takes pruvo-json from the commit its block
+# names. "bricsen verify" reads it to see that the lockfile's block is one the
+# project installs. No such crate as some-crate is meant.
+version = 4
+
+[[package]]
+name = "example"
+version = "0.1.0"
+dependencies = [
+ "pruvo-json",
+ "some-crate",
+]
+
+[[package]]
+name = "pruvo-core"
+version = "0.0.0"
+source = "git+https://github.com/thepolytheist/pruvo?rev=b240538#b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f"
+
+[[package]]
+name = "pruvo-json"
+version = "0.0.0"
+source = "git+https://github.com/thepolytheist/pruvo?rev=b240538#b24053805dcbaaf4de8b5e6cd7c6b5ee9ab9ec8f"
+dependencies = [
+ "pruvo-core",
+]
+
+[[package]]
+name = "some-crate"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0000000000000000000000000000000000000000000000000000000000000001"

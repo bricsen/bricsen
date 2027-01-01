@@ -79,6 +79,14 @@ func TestALockfileFromARegistryIndexVerifiesByItself(t *testing.T) {
 		t.Errorf("snapshot %s from the registry, %s from the folders", sel.Index, want)
 	}
 
+	// The project installs the block: its Cargo.lock, beside the lockfile,
+	// takes the package from the block's commit.
+	cargoLock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"pruvo-json\",\n]\n\n" +
+		"[[package]]\nname = \"pruvo-json\"\nversion = \"0.1.1\"\n" +
+		"source = \"git+https://github.com/thepolytheist/pruvo?tag=json-v0.1.1#f785bfb00e7a0486186613f2573c791399fef0a9\"\n"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(lock), "Cargo.lock"), []byte(cargoLock), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	verify := func() (int, string) {
 		var out, errs bytes.Buffer
 		code := run([]string{"verify", "-policy", examplePolicy(), "-lock", lock, "-today", "2026-12-31",

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
+	"github.com/bricsen/bricsen/internal/project"
 	"github.com/bricsen/bricsen/internal/resolve"
 	"github.com/bricsen/bricsen/internal/signed"
 )
@@ -146,6 +148,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		"where to look for what was withdrawn or disputed since the pinned index: oci://REGISTRY/NAME, a folder of signed bundles, or off (default: the newest index of the registry the lockfile's index came from)")
 	unsignedNews := fs.String("unsigned-news", "",
 		"read such news from plain YAML files in this folder, WITHOUT checking who signed them")
+	projectDir := fs.String("project", "",
+		"the folder of the project, whose Cargo.lock, Dockerfiles and YAML files must name the lockfile's blocks (default: the folder of the lockfile)")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -242,6 +246,20 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	if unchecked != "" {
 		findings = append(findings, gate.Finding{Severity: gate.Warn, Code: "news-not-checked", Subject: "bricsen.lock",
 			Message: "could not look for blocks withdrawn since the pinned index: " + unchecked})
+	}
+	// The lockfile is compared with what the project's own files install.
+	if *projectDir == "" {
+		*projectDir = filepath.Dir(*lockPath)
+	}
+	read, err := project.Scan(*projectDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "bricsen verify:", err)
+		return 2
+	}
+	used, notes := gate.Used(&in, read)
+	findings = append(findings, used...)
+	for _, n := range notes {
+		fmt.Fprintln(stderr, "note:", n)
 	}
 	snapshot := snapshotOf(in.Index, files)
 	chosen, replayed := resolve.Replay(&in, snapshot, resolve.Accepted(files.accepted))
