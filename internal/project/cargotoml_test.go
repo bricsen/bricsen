@@ -347,6 +347,11 @@ func TestAPatchToAnotherCommit(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "through a [patch] table, for foo at commit beadfeed") {
 		t.Errorf("a patch moved on: %q", got)
 	}
+	// The same for a dependency the package takes from its workspace.
+	shared := "[dependencies]\nfoo.workspace = true\n\n[workspace.dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\n"
+	if got := staleOf(t, shared+"\n[patch.\"https://example.test/foo\"]\nfoo = { git = \"https://example.test/fork\", rev = \"deadbeef\" }\n", lock); len(got) != 0 {
+		t.Errorf("inherited and patched: %q", got)
+	}
 }
 
 // The repository beside a digest keeps the name it was written with, is

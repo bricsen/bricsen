@@ -280,7 +280,7 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 		for _, d := range m.deps {
 			if d.inherited {
 				if s, ok := shared[d.key]; ok {
-					d.pkg, d.exact, d.rev = s.pkg, s.exact, s.rev
+					d.pkg, d.exact, d.rev, d.git = s.pkg, s.exact, s.rev, s.git
 				}
 			}
 			asked[d.pkg] = true
