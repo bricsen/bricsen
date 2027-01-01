@@ -72,7 +72,7 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 			return artifacts[i].Type != "archive" && artifacts[j].Type == "archive"
 		})
 		best, why := unknown, ""
-		var named []string
+		var named, whys []string
 		for n, a := range artifacts {
 			l := lookFor(p, b.Name, a, rust)
 			for _, key := range l.is {
@@ -83,11 +83,14 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 			}
 			if l.got == differs {
 				named = append(named, l.named...)
+				whys = append(whys, l.why)
 			}
 		}
 		// What goes by the block's name with other bytes is spoken for only
-		// when the block failed for it, and the finding names it.
+		// when the block failed for it, and the finding names it, in every
+		// form of the block that differs.
 		if best == differs {
+			why = strings.Join(uniq(whys), "; ")
 			for _, key := range named {
 				taken[key] = true
 			}

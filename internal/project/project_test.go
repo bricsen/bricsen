@@ -198,20 +198,23 @@ func TestADigestCountsOnlyAsAnImages(t *testing.T) {
 		yaml string
 		want bool
 	}{
-		"a checksum of something else":    {"checksum: " + sum + "\n", false},
-		"a digest beside a plain name":    {"files:\n  - name: tool.tar.gz\n    digest: " + sum + "\n", false},
-		"a comment":                       {"a: b # quay.io/x/y@" + sum + "\n", false},
-		"Helm values":                     {"cilium:\n  image:\n    repository: quay.io/cilium/cilium\n    digest: " + sum + "\n", true},
-		"a digest beside a repository":    {"operator:\n  repository: quay.io/x/y\n  digest: \"" + sum + "\"\n", true},
-		"a kustomization":                 {"images:\n  - name: nats\n    newName: mirror.test/nats\n    digest: " + sum + "\n", true},
-		"a reference under another key":   {"operatorImage: quay.io/x/y@" + sum + "\n", true},
-		"a flow mapping":                  {"containers: [{name: a, image: quay.io/x/y@" + sum + "}]\n", true},
-		"a template, by reference":        {"{{- if .Values.on }}\nimage: quay.io/x/y@" + sum + "\n{{- end }}\n", true},
-		"a template, by digest key":       {"{{- if .Values.on }}\nimage:\n  repository: quay.io/x/y\n  digest: " + sum + "\n{{- end }}\n", true},
-		"a template's kustomization":      {"{{- if .Values.on }}\nimages:\n  - name: nats\n    digest: " + sum + "\n{{- end }}\n", true},
-		"a template's digest by an image": {"{{- if .Values.on }}\nimage: alpine:3\nfile:\n  name: tool.tar.gz\n  digest: " + sum + "\n{{- end }}\n", false},
-		"a template's other digest":       {"{{- if .Values.on }}\nfile:\n  name: tool.tar.gz\n  digest: " + sum + "\n{{- end }}\n", false},
-		"a template's checksum":           {"{{- if .Values.on }}\nchecksum: " + sum + "\n{{- end }}\n", false},
+		"a checksum of something else":           {"checksum: " + sum + "\n", false},
+		"a digest beside a plain name":           {"files:\n  - name: tool.tar.gz\n    digest: " + sum + "\n", false},
+		"a comment":                              {"a: b # quay.io/x/y@" + sum + "\n", false},
+		"Helm values":                            {"cilium:\n  image:\n    repository: quay.io/cilium/cilium\n    digest: " + sum + "\n", true},
+		"a digest beside a repository":           {"operator:\n  repository: quay.io/x/y\n  digest: \"" + sum + "\"\n", true},
+		"a kustomization":                        {"images:\n  - name: nats\n    newName: mirror.test/nats\n    digest: " + sum + "\n", true},
+		"a reference under another key":          {"operatorImage: quay.io/x/y@" + sum + "\n", true},
+		"a flow mapping":                         {"containers: [{name: a, image: quay.io/x/y@" + sum + "}]\n", true},
+		"a template, by reference":               {"{{- if .Values.on }}\nimage: quay.io/x/y@" + sum + "\n{{- end }}\n", true},
+		"a template, by digest key":              {"{{- if .Values.on }}\nimage:\n  repository: quay.io/x/y\n  digest: " + sum + "\n{{- end }}\n", true},
+		"a template's kustomization":             {"{{- if .Values.on }}\nimages:\n  - name: nats\n    digest: " + sum + "\n{{- end }}\n", true},
+		"a template's digest by an image":        {"{{- if .Values.on }}\nimage: alpine:3\nfile:\n  name: tool.tar.gz\n  digest: " + sum + "\n{{- end }}\n", false},
+		"a template's digest in the next item":   {"{{- if .Values.on }}\nitems:\n  - image: alpine:3\n  - digest: " + sum + "\n{{- end }}\n", false},
+		"a template's digest in the item before": {"{{- if .Values.on }}\nitems:\n  - digest: " + sum + "\n  - image: alpine:3\n{{- end }}\n", false},
+		"a template's digest in one item":        {"{{- if .Values.on }}\nitems:\n  - name: a\n  - repository: quay.io/x/y\n    tag: v1\n    digest: " + sum + "\n  - name: b\n{{- end }}\n", true},
+		"a template's other digest":              {"{{- if .Values.on }}\nfile:\n  name: tool.tar.gz\n  digest: " + sum + "\n{{- end }}\n", false},
+		"a template's checksum":                  {"{{- if .Values.on }}\nchecksum: " + sum + "\n{{- end }}\n", false},
 	} {
 		p := scan(t, map[string]string{"a.yaml": c.yaml})
 		if _, got := p.Digests[sum]; got != c.want {

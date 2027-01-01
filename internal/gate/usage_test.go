@@ -232,6 +232,23 @@ func TestOnlyTheBlockItselfIsSpokenFor(t *testing.T) {
 	}
 }
 
+// A block in two forms of different names fails once, and the finding names
+// each package that it speaks for.
+func TestAFindingNamesEveryPackageItSpeaksFor(t *testing.T) {
+	git := doc.Artifact{Type: "git", Name: "rustls-core", Repo: "https://example.test/repo", Commit: "c0ffee"}
+	older := project.Package{Name: "rustls", Version: "0.21.0", Source: registry, Checksum: "bb", File: "Cargo.lock"}
+	other := project.Package{Name: "rustls-core", Version: "0.1.0", Source: "git+https://example.test/repo#bad", File: "Cargo.lock"}
+	got, _ := Used(usageInput("trusted-only", []string{"rust"}, crateA, git), cargo(older, other))
+	if codeList(got) != "FAIL block-not-used" {
+		t.Fatalf("%v", got)
+	}
+	for _, want := range []string{"rustls 0.21.0", "rustls-core"} {
+		if !strings.Contains(got[0].Message, want) {
+			t.Errorf("the finding does not name %s: %s", want, got[0].Message)
+		}
+	}
+}
+
 // A block that comes as a crate and as a git commit keeps the warning for a
 // copy on disk: the crate's checksum is not there to differ.
 func TestACopyOnDiskWarnsWhateverFormsTheBlockHas(t *testing.T) {
