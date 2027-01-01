@@ -301,6 +301,7 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 				continue
 			}
 			locked[f[0]] = true
+			found := false
 			for _, c := range byName[f[0]] {
 				if len(f) > 1 && c.Version != f[1] {
 					continue
@@ -309,6 +310,13 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 					continue
 				}
 				chosen[f[0]] = append(chosen[f[0]], c)
+				found = true
+			}
+			if !found {
+				// The dependency named is no package of the lockfile, so
+				// there is nothing to compare, and Cargo would write the
+				// file again.
+				stale = append(stale, fmt.Sprintf("%s lists %s among the dependencies of %s and has no such package", lock, strings.Join(f, " "), m.name))
 			}
 		}
 		asked := map[string]bool{}
@@ -326,11 +334,7 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 				continue
 			}
 			if len(chosen[d.pkg]) == 0 {
-				// The dependency named is no package of the lockfile, so
-				// there is nothing to compare, and Cargo would write the
-				// file again.
-				stale = append(stale, fmt.Sprintf("%s lists %s among the dependencies of %s and has no such package", lock, d.pkg, m.name))
-				continue
+				continue // said above, where the lockfile's entry was read
 			}
 			var versions, commits, elsewhere []string
 			exact, rev := d.exact == "", d.rev == ""

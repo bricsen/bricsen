@@ -202,6 +202,13 @@ func TestADependencyTheLockfileNamesAndDoesNotHold(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "has no such package") {
 		t.Errorf("%q", got)
 	}
+	// One entry that is held does not answer for another of that name.
+	lock = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"foo 1.2.3\",\n \"foo 2.0.0\",\n]\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.2.3\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	got = staleOf(t, "[dependencies]\nfoo = \"=1.2.3\"\n", lock)
+	if len(got) != 1 || !strings.Contains(got[0], "lists foo 2.0.0 among") {
+		t.Errorf("%q", got)
+	}
 }
 
 // The source repeats the rev as written. For a commit, only the commit the
