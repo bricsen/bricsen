@@ -177,7 +177,14 @@ func Scan(dir string) (*Project, error) {
 			if err != nil {
 				return err
 			}
-			manifests[at] = parseCargoToml(raw)
+			m, err := parseCargoToml(raw)
+			if err != nil {
+				// Cargo would not build from it either. What it asks for
+				// is then unknown, and is said to be so.
+				p.NotRead = append(p.NotRead, fmt.Sprintf("%s (not read as TOML: %s)", rel, strings.Join(strings.Fields(err.Error()), " ")))
+				return nil
+			}
+			manifests[at] = m
 			return nil
 		case other[name]:
 			p.NotRead = append(p.NotRead, rel)
@@ -348,7 +355,7 @@ func (p *Project) Direct() []Package {
 				if len(f) > 1 && c.Version != f[1] {
 					continue
 				}
-				if len(f) > 2 && strings.Trim(f[2], "()") != c.Source {
+				if len(f) > 2 && !sameSource(f[2], c.Source) {
 					continue
 				}
 				key := c.Name + " " + c.Version + " " + c.Source
@@ -519,8 +526,11 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 				p.digest(v.Value, file+":"+strconv.Itoa(v.Line))
 				// With the repository written beside it (repository: and
 				// digest: as two fields), the two are one image by digest.
-				if repo := repositoryBeside(n); repo != "" {
-					p.addImage(repo+"@"+v.Value, file+":"+strconv.Itoa(v.Line))
+				where := file + ":" + strconv.Itoa(v.Line)
+				if repo, known := repositoryBeside(n); !known {
+					p.Unreadable = append(p.Unreadable, where+": the repository beside digest "+v.Value)
+				} else if repo != "" {
+					p.addImage(repo+"@"+v.Value, where)
 				}
 				continue
 			}
@@ -538,26 +548,38 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 }
 
 // repositoryBeside gives the repository a mapping names in its own
-// repository field, with its registry field in front when it has one.
-func repositoryBeside(n *yaml.Node) string {
+// repository field, as written, with its registry field in front when it
+// has one. known is false where either is there and is not plain text,
+// so that no repository can be told.
+func repositoryBeside(n *yaml.Node) (repo string, known bool) {
 	var registry, repository string
+	known = true
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		if v := n.Content[i+1]; v.Kind == yaml.ScalarNode {
-			switch strings.ToLower(n.Content[i].Value) {
-			case "registry":
-				registry = strings.TrimSpace(v.Value)
-			case "repository":
-				repository = strings.TrimSpace(v.Value)
-			}
+		k := strings.ToLower(n.Content[i].Value)
+		if k != "registry" && k != "repository" {
+			continue
+		}
+		v := n.Content[i+1]
+		if v.Kind == yaml.AliasNode && v.Alias != nil {
+			v = v.Alias
+		}
+		if v.Kind != yaml.ScalarNode || strings.ContainsAny(v.Value, "${}") {
+			known = false
+			continue
+		}
+		if k == "registry" {
+			registry = strings.TrimSpace(v.Value)
+		} else {
+			repository = strings.TrimSpace(v.Value)
 		}
 	}
-	if repository == "" {
-		return ""
+	if repository == "" || !known {
+		return "", known
 	}
 	if registry != "" {
 		repository = strings.TrimSuffix(registry, "/") + "/" + repository
 	}
-	return ParseImage(repository).Repo
+	return repository, true
 }
 
 func (p *Project) digest(d, where string) {
@@ -604,6 +626,7 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		// registry and repository are those fields of the mapping, where
 		// they are written out plainly.
 		registry, repository string
+		unknown              bool
 	}
 	var open []*mapping
 	of := make([]*mapping, len(lines))
@@ -646,17 +669,19 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		m.last = key
 		m.sibling = m.sibling || imageSiblings[strings.ToLower(key)]
 		if k := strings.ToLower(key); k == "registry" || k == "repository" {
+			// The value stands after the key, its quote if it has one,
+			// and the colon.
 			v := ""
-			if i := strings.Index(line, key); i >= 0 {
-				v = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line[i+len(key):]), ":"))
+			if g := lineValue.FindStringSubmatch(line); g != nil {
+				v = strings.TrimSpace(g[1])
 			}
 			if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
 				v = v[1 : len(v)-1]
 			}
 			if strings.ContainsAny(v, " \t\"'[]{}$&*|>") {
-				v = ""
-			}
-			if k == "registry" {
+				// A template or an alias: which repository is not told.
+				m.unknown = true
+			} else if k == "registry" {
 				m.registry = v
 			} else {
 				m.repository = v
@@ -690,7 +715,9 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 				p.digest(m[1], where)
 				// As in a file read whole: with the repository beside
 				// it, the two are one image by digest.
-				if repo := of[n].repository; repo != "" {
+				if repo := of[n].repository; of[n].unknown {
+					p.Unreadable = append(p.Unreadable, where+": the repository beside digest "+m[1])
+				} else if repo != "" {
 					if reg := of[n].registry; reg != "" {
 						repo = strings.TrimSuffix(reg, "/") + "/" + repo
 					}
@@ -708,6 +735,10 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		}
 	}
 }
+
+// lineValue takes the value of a "key: value" line, whose key may be quoted
+// and may follow a list marker.
+var lineValue = regexp.MustCompile(`^\s*(?:-\s+)?(?:"[^"]*"|'[^']*'|[^:\s]+)\s*:\s*(.*)$`)
 
 // stripComment cuts a YAML comment off a line: a "#" at its start or after
 // a space, outside quotes.

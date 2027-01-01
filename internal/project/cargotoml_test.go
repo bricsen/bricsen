@@ -52,7 +52,7 @@ func lockOf(deps ...string) string {
 var inStep = []string{"serde 1.0.200", "rustls 0.23.49", "pruvo-json 0.1.1 git+https://example.test/pruvo?rev=c0ffee#c0ffee00", "shared 2.0.0", "tiny_http 0.12.0", "tempfile 3.1.0"}
 
 func TestACargoTomlIsRead(t *testing.T) {
-	m := parseCargoToml([]byte(appToml))
+	m := mustToml(t, []byte(appToml))
 	var got []string
 	for _, d := range m.deps {
 		s := d.pkg
@@ -66,7 +66,8 @@ func TestACargoTomlIsRead(t *testing.T) {
 		}
 		got = append(got, s)
 	}
-	want := "serde, rustls =0.23.49, pruvo-json rev c0ffee, tracing optional, shared inherited, tiny_http, tempfile, winapi conditional"
+	// Each table's dependencies come by key.
+	want := "pruvo-json rev c0ffee, rustls =0.23.49, serde, shared inherited, tiny_http, tracing optional, tempfile, winapi conditional"
 	if m.name != "app" || strings.Join(got, ", ") != want {
 		t.Errorf("%s: %s", m.name, strings.Join(got, ", "))
 	}
@@ -130,7 +131,7 @@ func TestAWorkspacesMembersAreCompared(t *testing.T) {
 
 // The dotted lines of one dependency may have another between them.
 func TestDottedKeysWithAnotherDependencyBetween(t *testing.T) {
-	m := parseCargoToml([]byte("[dependencies]\nfoo.package = \"bar\"\nbaz = \"1\"\nfoo.version = \"=1.2.3\"\n\n[dev-dependencies]\nfoo.version = \"2\"\n"))
+	m := mustToml(t, []byte("[dependencies]\nfoo.package = \"bar\"\nbaz = \"1\"\nfoo.version = \"=1.2.3\"\n\n[dev-dependencies]\nfoo.version = \"2\"\n"))
 	if len(m.deps) != 3 || m.deps[0].pkg != "baz" || m.deps[1].key != "foo" || m.deps[1].pkg != "bar" || m.deps[1].exact != "1.2.3" ||
 		m.deps[2].pkg != "foo" || m.deps[2].exact != "" {
 		t.Errorf("%+v", m.deps)
@@ -139,9 +140,9 @@ func TestDottedKeysWithAnotherDependencyBetween(t *testing.T) {
 
 // One dependency written over several dotted lines is one dependency.
 func TestDottedKeysOfOneDependency(t *testing.T) {
-	m := parseCargoToml([]byte("[dependencies]\nfoo.package = \"bar\"\nfoo.version = \"=1.2.3\"\nfoo.optional = true\nbaz.workspace = true\n"))
-	if len(m.deps) != 2 || m.deps[0].key != "foo" || m.deps[0].pkg != "bar" || m.deps[0].exact != "1.2.3" || !m.deps[0].optional ||
-		m.deps[1].pkg != "baz" || !m.deps[1].inherited {
+	m := mustToml(t, []byte("[dependencies]\nfoo.package = \"bar\"\nfoo.version = \"=1.2.3\"\nfoo.optional = true\nbaz.workspace = true\n"))
+	if len(m.deps) != 2 || m.deps[1].key != "foo" || m.deps[1].pkg != "bar" || m.deps[1].exact != "1.2.3" || !m.deps[1].optional ||
+		m.deps[0].pkg != "baz" || !m.deps[0].inherited {
 		t.Errorf("%+v", m.deps)
 	}
 }
@@ -249,5 +250,115 @@ func TestTheRepositoryBesideADigestField(t *testing.T) {
 	p := scan(t, map[string]string{"values.yaml": "image:\n  registry: mirror.test\n  repository: cilium\n  digest: " + sum + "\n"})
 	if len(p.Images) != 1 || p.Images[0].Repo != "mirror.test/cilium" || p.Images[0].Digest != sum {
 		t.Errorf("%+v", p.Images)
+	}
+}
+
+func mustToml(t *testing.T, raw []byte) cargoManifest {
+	t.Helper()
+	m, err := parseCargoToml(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// A value may run over several lines, with fields after it.
+func TestADependencyWrittenOverSeveralLines(t *testing.T) {
+	m := mustToml(t, []byte("[dependencies]\nalias = { version = \"1\", features = [\n], package = \"actual\" }\n"))
+	if len(m.deps) != 1 || m.deps[0].key != "alias" || m.deps[0].pkg != "actual" {
+		t.Errorf("%+v", m.deps)
+	}
+}
+
+// A Cargo.toml that is not TOML is said to be unread, not passed over.
+func TestACargoTomlThatIsNotTOML(t *testing.T) {
+	p := scan(t, map[string]string{"Cargo.toml": "[package\nname = \"app\"\n", "Cargo.lock": lockOf()})
+	if len(p.NotRead) != 1 || !strings.Contains(p.NotRead[0], "Cargo.toml (not read as TOML") {
+		t.Errorf("%q", p.NotRead)
+	}
+}
+
+// Where two packages share a name and a version, the lockfile's dependency
+// line names the source, without the commit the package's own source ends in.
+func TestADependencyLineThatNamesItsSource(t *testing.T) {
+	const reg = "registry+https://github.com/rust-lang/crates.io-index"
+	lock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"foo 1.0.0 (git+https://example.test/foo?rev=c0ffee)\",\n \"mid\",\n]\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"" + reg + "\"\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"git+https://example.test/foo?rev=c0ffee#c0ffee0000000000000000000000000000000000\"\n" +
+		"\n[[package]]\nname = \"mid\"\nversion = \"1.0.0\"\nsource = \"" + reg + "\"\ndependencies = [\n \"foo 1.0.0 (" + reg + ")\",\n]\n"
+	files := map[string]string{"Cargo.toml": "[package]\nname = \"app\"\n\n[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\nmid = \"1\"\n", "Cargo.lock": lock}
+	p := scan(t, files)
+	if len(p.Stale) != 0 {
+		t.Errorf("%q", p.Stale)
+	}
+	var direct []string
+	for _, d := range p.Direct() {
+		direct = append(direct, d.Name+" "+d.Source)
+	}
+	if got := strings.Join(direct, "; "); !strings.Contains(got, "foo git+https://example.test/foo") || strings.Contains(got, "foo "+reg) {
+		t.Errorf("direct: %s", got)
+	}
+}
+
+// A package taken by path from outside the workspace brings no development
+// dependencies into the lockfile. A member's are there.
+func TestDevelopmentDependenciesOfAPackageOutsideTheWorkspace(t *testing.T) {
+	lock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"lib\",\n]\n\n[[package]]\nname = \"lib\"\nversion = \"0.1.0\"\n"
+	lib := "[package]\nname = \"lib\"\n\n[dev-dependencies]\ntest_helper = \"1\"\n"
+	app := "[package]\nname = \"app\"\n\n[dependencies]\nlib = { path = \"lib\" }\n"
+	if got := scan(t, map[string]string{"Cargo.toml": app, "lib/Cargo.toml": lib, "Cargo.lock": lock}).Stale; len(got) != 0 {
+		t.Errorf("no workspace: %q", got)
+	}
+	if got := scan(t, map[string]string{"Cargo.toml": app + "\n[workspace]\nexclude = [\"lib\"]\n", "lib/Cargo.toml": lib, "Cargo.lock": lock}).Stale; len(got) != 0 {
+		t.Errorf("excluded: %q", got)
+	}
+	if got := scan(t, map[string]string{"Cargo.toml": app + "\n[workspace]\n", "lib/Cargo.toml": lib, "Cargo.lock": lock}).Stale; len(got) != 1 {
+		t.Errorf("a member: %q", got)
+	}
+}
+
+// The version and the commit a line asks for have to be one package's.
+func TestAVersionAndACommitOfTwoPackages(t *testing.T) {
+	lock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"foo 1.0.0\",\n \"foo 2.0.0\",\n]\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"git+https://example.test/foo?rev=deadbeef#deadbeef00000000000000000000000000000000\"\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"2.0.0\"\nsource = \"git+https://example.test/foo?rev=c0ffee#c0ffee0000000000000000000000000000000000\"\n"
+	got := staleOf(t, "[dependencies]\nfoo = { git = \"https://example.test/foo\", version = \"=1.0.0\", rev = \"c0ffee\" }\n", lock)
+	if len(got) != 1 || !strings.Contains(got[0], "no one package") {
+		t.Errorf("%q", got)
+	}
+}
+
+// A patch table that names the package may also put another commit there.
+func TestAPatchToAnotherCommit(t *testing.T) {
+	dep := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\n"
+	lock := lockOf("foo 1.0.0 git+https://example.test/fork?rev=deadbeef#deadbeef00000000000000000000000000000000")
+	if got := staleOf(t, dep, lock); len(got) != 1 {
+		t.Errorf("%q", got)
+	}
+	if got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = { git = \"https://example.test/fork\", rev = \"deadbeef\" }\n", lock); len(got) != 0 {
+		t.Errorf("patched: %q", got)
+	}
+}
+
+// The repository beside a digest keeps the name it was written with, is
+// read through an alias and under a quoted key, and where its registry is
+// a template's to fill in, no repository is made up for it.
+func TestTheRepositoryBesideADigestAsWritten(t *testing.T) {
+	const sum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	for name, c := range map[string]struct{ text, repo, written string }{
+		"short name":           {"image:\n  repository: cilium\n  digest: " + sum + "\n", "docker.io/library/cilium", "cilium"},
+		"alias":                {"repo: &repo mirror.test/cilium\nimage:\n  repository: *repo\n  digest: " + sum + "\n", "mirror.test/cilium", "mirror.test/cilium"},
+		"empty registry":       {"image:\n  registry: \"\"\n  repository: mirror.test/cilium\n  digest: " + sum + "\n", "mirror.test/cilium", "mirror.test/cilium"},
+		"template, quoted key": {"{{- if .Values.on }}\nimage:\n  \"repository\": mirror.test/cilium\n  digest: " + sum + "\n", "mirror.test/cilium", "mirror.test/cilium"},
+		"template, short name": {"{{- if .Values.on }}\nimage:\n  repository: cilium\n  digest: " + sum + "\n", "docker.io/library/cilium", "cilium"},
+	} {
+		p := scan(t, map[string]string{"values.yaml": c.text})
+		if len(p.Images) != 1 || p.Images[0].Repo != c.repo || p.Images[0].Name != c.written || p.Images[0].Digest != sum || len(p.Unreadable) != 0 {
+			t.Errorf("%s: %+v, unreadable %q", name, p.Images, p.Unreadable)
+		}
+	}
+	p := scan(t, map[string]string{"templates/a.yaml": "image:\n  registry: {{ .Values.registry }}\n  repository: cilium\n  digest: " + sum + "\n"})
+	if len(p.Images) != 0 || len(p.Unreadable) != 1 || p.Digests[sum] == "" {
+		t.Errorf("a registry to fill in: %+v, unreadable %q", p.Images, p.Unreadable)
 	}
 }

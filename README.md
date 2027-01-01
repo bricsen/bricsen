@@ -225,18 +225,21 @@ once, and every answer above would be about that build. So each `Cargo.toml` is 
 the package of its name in the `Cargo.lock` at or above it, and `verify` fails when:
 
 - `Cargo.toml` asks for a dependency that the lockfile's package does not have, unless it is
-  optional or for some targets only, which Cargo may leave out;
-- the lockfile's package has a dependency that `Cargo.toml` does not ask for;
-- `Cargo.toml` asks for an exact version (`=1.2.3`) or a git commit (`rev`), and the lockfile
-  has another for that dependency, or has it from a registry where a commit was asked for.
-  A `[patch]` or `[replace]` table can rightly put another package there, so for a package
-  one of them names that last case is not a finding.
+  optional or for some targets only, which Cargo may leave out, or a development dependency
+  of a package taken by path from outside the workspace;
+- the lockfile's package has a dependency that `Cargo.toml` does not ask for, or names one
+  the lockfile has no package for;
+- `Cargo.toml` asks for an exact version (`=1.2.3`) or a git commit (`rev`), and no one
+  package the lockfile has for that dependency is both, or the lockfile has it from a
+  registry where a commit was asked for. A `[patch]` or `[replace]` table can rightly put
+  another source or commit there, so for a package one of them names a difference of source
+  or commit is not a finding.
 
 It does not resolve version ranges: `serde = "1"` with a lockfile at 1.0.100 passes whatever
-Cargo would pick today. `Cargo.toml` is read by line, as Cargo and people write it, with no
-TOML library. A line it does not understand is passed over, which can miss a difference and
-cannot invent one. A `Cargo.toml` whose package the lockfile does not have at all is named
-as not compared.
+Cargo would pick today. A `rev` the lockfile repeats counts as followed, so a lockfile edited
+to another commit under the same `rev` is not caught here; a block's own commit is compared
+separately. A `Cargo.toml` that is not valid TOML, or whose package the lockfile does not
+have at all, is named as not compared.
 
 A block that comes in several forms is installed when one of them is. When the project has no
 file of the kind that would name the block, such as an image block in a project with no
