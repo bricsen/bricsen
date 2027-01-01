@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"sort"
 	"strings"
@@ -21,13 +23,15 @@ import (
 
 const mcpInstructions = `Bricsen is a registry of vetted software building blocks. Use it while planning, before adding a dependency.
 
+The project needs a policy first, bricsen.policy.yaml, which says whose signed statements count and how strict to be. Until it exists every tool answers with how to write one. A need is named by a capability term, such as serialization.json.parse: search with no arguments lists every block with its terms, and resolve lists all the terms when it is given one that does not exist. A need no block answers is an ordinary dependency, which the person lists with "bricsen unvetted" on the command line. "bricsen verify", also on the command line, is the check to run at the end and in CI.
+
 1. search finds blocks by what they do. It is for looking around, and its order means nothing.
 2. describe shows one block in full: every claim, how strong its evidence is under this project's policy, the conditions each claim rests on, and the block's known hazards.
 3. resolve chooses the block for a need by a fixed rule, so the same request always gives the same block. Take the block resolve chooses. To take another, pass pick and a reason, which are recorded for review.
 
 A proof holds only while its conditions do. resolve returns the chosen block's hazards and the conditions left to the caller, in the publisher's words. Read every one of them and make the project's code handle each before you rely on the block. Only then call resolve again with acknowledge, ensure or through to record that it does. Never record one that the code does not handle: "bricsen verify" cannot check it, and nothing else will.
 
-Recording a block does not install it. After resolve, add the block to the project's own dependency files exactly as the lockfile entry pins it: a crate at that version, a git dependency at that commit, an image by that digest. "bricsen verify" compares the lockfile with those files. It fails a block those files do not name. Where it reads no file that could name the block, it only warns that it could not confirm it, so a passing verify with that warning does not show that the block is installed. Under a strict policy it also fails a direct dependency that is neither a block nor listed under unvetted in the lockfile. If the person says that something outside this project installs the block, such as another repository of theirs, pass installed_elsewhere with what they said. Never set it yourself to get past a block that verify reports as not installed.`
+Recording a block does not install it. After resolve, add the block to the project's own dependency files by the exact bytes the block names: a crate at that version, a git dependency at that commit, an image by that digest. resolve's answer lists each form the block comes in under install, with what to write. "bricsen verify" compares the lockfile with those files. It fails a block those files do not name. Where it reads no file that could name the block, it only warns that it could not confirm it, so a passing verify with that warning does not show that the block is installed. Under a strict policy it also fails a direct dependency that is neither a block nor listed under unvetted in the lockfile. If the person says that something outside this project installs the block, such as another repository of theirs, pass installed_elsewhere with what they said. Never set it yourself to get past a block that verify reports as not installed.`
 
 // served is what the MCP server was started with.
 type served struct {
@@ -55,7 +59,28 @@ func (s *served) world(notes io.Writer) (*world, error) {
 	}
 	// Read afresh for every call, so that an index or a policy that changed
 	// under a long-running server is never answered from memory.
-	return loadWorld(s.from, today, notes)
+	w, err := loadWorld(s.from, today, notes)
+	if err != nil && s.noPolicy() {
+		return nil, fmt.Errorf("%s", noPolicy(s.from.policy))
+	}
+	return w, err
+}
+
+// noPolicy says whether the project has no policy file yet.
+func (s *served) noPolicy() bool {
+	_, err := os.Stat(s.from.policy)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// noPolicy is the answer to a call made before the project has a policy:
+// what one is and where to start, since an agent new to a project has
+// nobody else to ask.
+func noPolicy(path string) string {
+	return "this project has no policy yet: " + path + " does not exist. A policy says how strict to be (trust: trusted-only, trusted-preferred or open), " +
+		"whose signed statements count and for which evidence levels (attestors), and what evidence each kind of block needs (require). " +
+		"Ask the person how strict to be, then write the file: start from the example at https://github.com/bricsen/bricsen/blob/main/examples/bricsen.policy.yaml, " +
+		"which trusts the registry's own signatures, and leave out its example exception. " +
+		"With no attestors every claim counts as asserted. The steps after that are at https://github.com/bricsen/bricsen/blob/main/docs/getting-started.md. The server reads the policy afresh on every call, so call again once it is written"
 }
 
 // mcpCmd serves search, describe and resolve to an agent over stdin and stdout.
@@ -88,8 +113,12 @@ func mcpCmd(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr io
 		}
 	}
 	// Fail at the start on a policy or an index that cannot be read, and
-	// not on an agent's first call.
-	if _, err := s.world(io.Discard); err != nil {
+	// not on an agent's first call. A project with no policy yet is not
+	// that: a server that will not start tells an agent nothing, so it
+	// starts, and each call says how to write one.
+	if s.noPolicy() {
+		fmt.Fprintln(stderr, "bricsen mcp:", noPolicy(s.from.policy))
+	} else if _, err := s.world(io.Discard); err != nil {
 		return fail(err)
 	}
 	transport := &mcp.IOTransport{Reader: stdin, Writer: stdout}
@@ -546,12 +575,17 @@ type resolveOut struct {
 	Origin     *origin        `json:"origin,omitempty" jsonschema:"where the chosen block's files came from. It says nothing about what the block does and changes no level."`
 	CallerMust []duty         `json:"caller_must" jsonschema:"what the project must do itself to use the chosen block: its hazards and the conditions of the claims the entry relies on that nothing checks. Handle each in the project's code."`
 	Open       int            `json:"not_accepted" jsonschema:"how many of those this request does not record as handled. verify reports each."`
+	Install    []string       `json:"install,omitempty" jsonschema:"every form the chosen block comes in, and what to write in the project's own files for each so that verify finds the block there. The lockfile entry pins one form, and any of them will do."`
 	Lockfile   string         `json:"lockfile,omitempty" jsonschema:"what was written, when write_lock was asked for"`
 	Notes      []string       `json:"notes" jsonschema:"the same account of the choice that the command line prints"`
 }
 
 func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolveArgs) (*mcp.CallToolResult, resolveOut, error) {
 	none := resolveOut{}
+	// Before anything else: a request cannot be judged without a policy.
+	if s.noPolicy() {
+		return nil, none, fmt.Errorf("%s", noPolicy(s.from.policy))
+	}
 	if len(args.Capabilities) == 0 {
 		return nil, none, fmt.Errorf("give at least one capability")
 	}
@@ -600,6 +634,7 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 			claim, _ := r["claim"].(string)
 			relied = append(relied, claim)
 		}
+		out.Install = installForms(&c.used.Block.Manifest)
 		out.CallerMust = dutiesOf(&c.used.Block.Manifest, relied, c.entry, c.used.Levels)
 		for _, d := range out.CallerMust {
 			if !d.Accepted {

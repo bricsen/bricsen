@@ -13,6 +13,9 @@ it and by whom, and where it stops.
 
 **Status: pre-release.** Only the formats exist so far, and they may change without notice.
 
+**New here? Start with [Getting started](docs/getting-started.md)**: install the tool, write a
+policy, choose blocks from the public index and check the project, step by step.
+
 ## How it works
 
 - **A publisher states claims** about a block in its manifest, `block.yaml`. Each claim is one
@@ -68,6 +71,7 @@ project that trusts that attestor.
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
 | `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`), and its statement about a block it described itself (`NAME-VERSION.curator.sigstore.json`) |
+| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order |
 | `examples/` | An example project: its policy, its lockfile, and the `Cargo.lock` that shows it installs the block the lockfile lists |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds, `project` reads what a project's own files install |
@@ -155,7 +159,7 @@ the lockfile or the one `-project` names, and compares them with the lockfile bo
 | The block comes as | It is installed when | Otherwise |
 |---|---|---|
 | A crate | A `Cargo.lock` has the crate at that version with that checksum | Fails: the crate is missing, or is there at another version or with another checksum |
-| A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no package from that commit, or has one of the block's name from somewhere else. Warns when the package is a copy on disk, which is not compared, and when `Cargo.lock` takes only other packages from that commit |
+| A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no package of the block's name from that commit, even if it takes other packages from it, or has one of the block's name from somewhere else. Warns when the package is a copy on disk, which is not compared |
 | A commit of a git repository, for any other library | Never yet | Warns that it could not be confirmed. AWS-LC and s2n-tls are listed this way |
 | An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
 | A file to download | Never: nothing says whether a project holds a copy | Warns, unless the block also comes in one of the forms above |
@@ -458,14 +462,18 @@ stdout. It takes the same `-policy`, `-index` and attestation flags as `resolve`
 
 ```json
 {"mcpServers": {"bricsen": {"command": "bricsen",
-  "args": ["mcp", "-index", "path/to/index", "-attestations", "path/to/bundles", "-lock", "bricsen.lock"]}}}
+  "args": ["mcp", "-index", "oci://ghcr.io/bricsen/index", "-lock", "bricsen.lock"]}}}
 ```
+
+That reads the public index. A folder works too, with `-attestations` for its signed files.
+The server starts in a project that has no policy yet, and then every call answers with what
+a policy is and where to begin, until the file is written.
 
 | Tool | What it does |
 |---|---|
 | `search` | Finds blocks by words, capability, where they fit, language, target or kind. Its order means nothing. |
 | `describe` | Shows one block whole: the manifest in the publisher's words, what each claim is worth under the project's policy, and everything a caller must do itself. |
-| `resolve` | Chooses the block for a request and returns the lockfile entry. |
+| `resolve` | Chooses the block for a request and returns the lockfile entry, and under `install` what to write in the project's files for each form the block comes in. |
 
 `resolve` runs the same code as the command, so an agent and a person get the same block for the
 same request, policy, index and date. Its answer carries the chosen block's hazards and caller

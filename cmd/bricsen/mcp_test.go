@@ -378,3 +378,77 @@ func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
 		t.Errorf("describe says %+v and resolve says %+v", d.Origin, r.Origin)
 	}
 }
+
+// An agent new to a project starts before any policy is written. The server
+// must answer it, and say what to do, not refuse to start.
+func TestTheMCPServerSaysHowToStartWhenThereIsNoPolicy(t *testing.T) {
+	s := servedExample(filepath.Join(fixtures, "index"))
+	s.from.policy = filepath.Join(t.TempDir(), "bricsen.policy.yaml")
+	call := mcpSession(t, s)
+	var found searchOut
+	msg := call("search", searchArgs{}, &found)
+	for _, want := range []string{"has no policy yet", "trusted-preferred", "examples/bricsen.policy.yaml"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the answer does not say %q:\n%s", want, msg)
+		}
+	}
+	var chosen resolveOut
+	if msg := call("resolve", resolveArgs{Capabilities: []string{"no.such"}}, &chosen); !strings.Contains(msg, "has no policy yet") {
+		t.Errorf("resolve does not say that there is no policy:\n%s", msg)
+	}
+	// Once the policy is written, the same server answers.
+	raw, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.policy.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.from.policy, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if msg := call("search", searchArgs{}, &found); msg != "" || len(found.Blocks) == 0 {
+		t.Errorf("with a policy: %d block(s), %s", len(found.Blocks), msg)
+	}
+}
+
+// The lockfile entry pins one form of a block, and it may be one that no
+// project file can name. The answer lists every form, with what to write.
+func TestResolveSaysHowToInstallEveryFormOfTheBlock(t *testing.T) {
+	call := mcpSession(t, servedExample("../../index"))
+	var got resolveOut
+	if msg := call("resolve", resolveArgs{Capabilities: []string{"serialization.json.parse"}, Languages: []string{"rust"}}, &got); msg != "" {
+		t.Fatal(msg)
+	}
+	all := strings.Join(got.Install, "\n")
+	for _, want := range []string{
+		`pruvo-json = { git = "https://github.com/thepolytheist/pruvo", rev = "f785bfb00e7a0486186613f2573c791399fef0a9" }`,
+		"a file to download",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("install does not say %q:\n%s", want, all)
+		}
+	}
+	for block, want := range map[string]string{
+		"transport.tls":    `rustls = "=0.23.49"`,
+		"messaging.pubsub": "docker.io/library/nats:2.15.4@sha256:",
+	} {
+		var got resolveOut
+		if msg := call("resolve", resolveArgs{Capabilities: []string{block}}, &got); msg != "" {
+			t.Fatal(msg)
+		}
+		if all := strings.Join(got.Install, "\n"); !strings.Contains(all, want) {
+			t.Errorf("%s: install does not say %q:\n%s", block, want, all)
+		}
+	}
+}
+
+// A term that does not exist is answered with the terms that do: an agent
+// has no other list of them.
+func TestAnUnknownCapabilityIsAnsweredWithTheTerms(t *testing.T) {
+	call := mcpSession(t, servedExample(filepath.Join(fixtures, "index")))
+	var got resolveOut
+	msg := call("resolve", resolveArgs{Capabilities: []string{"http.server"}}, &got)
+	for _, want := range []string{`"http.server" is not a capability term`, "rpc.http", "serialization.json.parse", "bricsen unvetted"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the answer does not say %q:\n%s", want, msg)
+		}
+	}
+}

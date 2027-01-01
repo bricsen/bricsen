@@ -96,7 +96,7 @@ func TestABlockMustBeInTheProjectsFiles(t *testing.T) {
 			cargo(project.Package{Name: "json", Version: "1.0.0", Source: registry, Checksum: "dd", File: "Cargo.lock"}),
 			"FAIL block-not-used", "with checksum sha256:dd"},
 		{"another package of the same commit", usageInput("open", rust, tarball, artifact), cargo(gitPackage("toml", "c0ffee")),
-			"WARN block-use-unconfirmed", "no package named json"},
+			"FAIL block-not-used", "no package named json"},
 		{"a copy on disk", usageInput("open", rust, tarball, artifact),
 			cargo(project.Package{Name: "json", Version: "1.0.0", File: "Cargo.lock"}),
 			"WARN block-use-unconfirmed", "a copy on disk is not compared"},
