@@ -103,6 +103,9 @@ type Project struct {
 	// NotRead are files of package managers that are not read yet, relative
 	// to Dir.
 	NotRead []string
+
+	// within are the alias targets being read, while a YAML file is.
+	within map[*yaml.Node]bool
 }
 
 // skipped are folders that hold other people's code or build output, not
@@ -435,9 +438,11 @@ func (p *Project) readYAML(raw []byte, file string) bool {
 	// file can nest aliases so that they stand for far more than it holds,
 	// so the reading stops at a bound and says so.
 	left := aliasBound
+	p.within = map[*yaml.Node]bool{}
 	for _, d := range docs {
 		p.walkYAML(d, "", file, &left)
 	}
+	p.within = nil
 	if left < 0 {
 		p.Unreadable = append(p.Unreadable, file+": its aliases stand for too much to read")
 	}
@@ -467,9 +472,18 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 	*left--
 	switch n.Kind {
 	case yaml.AliasNode:
-		if n.Alias != nil {
-			p.walkYAML(n.Alias, key, file, left)
+		if n.Alias == nil {
+			return
 		}
+		// An alias inside what it stands for never ends. The file is
+		// then said to be unread, as one that passes the bound is.
+		if p.within[n.Alias] {
+			*left = -1
+			return
+		}
+		p.within[n.Alias] = true
+		p.walkYAML(n.Alias, key, file, left)
+		delete(p.within, n.Alias)
 	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
 			p.walkYAML(c, key, file, left)

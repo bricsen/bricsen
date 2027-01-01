@@ -298,5 +298,9 @@ func TestAnImageGivenByAnAlias(t *testing.T) {
 	p = scan(t, map[string]string{"bomb.yaml": bomb + "image: a:1\n"})
 	if len(p.Unreadable) != 1 || !strings.Contains(p.Unreadable[0], "aliases stand for too much") {
 		t.Errorf("unreadable: %v", p.Unreadable)
+	} // An alias inside what it stands for is caught at once, not at the bound.
+	p = scan(t, map[string]string{"loop.yaml": "cycle: &loop\n  again: *loop\n  image: a:1\n"})
+	if len(p.Unreadable) != 1 || !strings.Contains(p.Unreadable[0], "loop.yaml: its aliases") {
+		t.Errorf("a cycle: unreadable %v", p.Unreadable)
 	}
 }
