@@ -350,3 +350,56 @@ func TestABlockMarkedAsInstalledElsewhere(t *testing.T) {
 		}
 	}
 }
+
+// Two blocks can be two versions of one image. Neither is the other's
+// unaccounted copy, whichever the lockfile lists first.
+func TestTwoBlocksOfOneImage(t *testing.T) {
+	const otherSum = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+	in := usageInput("trusted-only", nil, imageA)
+	older := doc.Artifact{Type: "oci-image", Ref: "quay.io/cilium/cilium:v1.19.0", Digest: otherSum}
+	var m doc.IndexedManifest
+	m.Block.Name, m.Block.Version, m.Digest = "older", "1.19.0", "sha256:manifest"
+	m.Artifacts = []doc.Artifact{older}
+	in.Index = append(in.Index, m)
+	in.Lock.Blocks = append(in.Lock.Blocks, doc.LockedBlock{Name: "older", Version: "1.19.0", Artifact: older, ManifestDigest: m.Digest})
+	got, _ := Used(in, images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium@"+otherSum))
+	for _, f := range got {
+		if f.Code == "block-beside-other-bytes" || f.Code == "dependency-unlisted" {
+			t.Errorf("%v", f)
+		}
+	}
+}
+
+// The image a block failed beside is still a dependency that can be listed,
+// and is reported once.
+func TestTheImageBesideABlockCanBeListed(t *testing.T) {
+	p := images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0")
+	in := usageInput("trusted-only", nil, imageA)
+	if got, _ := Used(in, p); codeList(got) != "FAIL block-beside-other-bytes" {
+		t.Errorf("%v", got)
+	}
+	deps := NotBlocks(in, p)
+	if len(deps) != 1 || deps[0].Name != "quay.io/cilium/cilium" || deps[0].Version != "v1.0" || deps[0].Listed {
+		t.Errorf("%+v", deps)
+	}
+}
+
+// A mark that the block is installed elsewhere does not answer for other
+// bytes of its image in the project's own files.
+func TestInstalledElsewhereDoesNotCoverOtherBytes(t *testing.T) {
+	in := usageInput("open", nil, imageA)
+	in.Lock.Blocks[0].InstalledElsewhere = &doc.Elsewhere{Reason: "the platform repository installs it"}
+	got, _ := Used(in, images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0"))
+	if codeList(got) != "FAIL block-beside-other-bytes, WARN block-installed-here" {
+		t.Errorf("%v", got)
+	}
+}
+
+// The block pulled from another registry is the block, and other bytes
+// under that registry's name stand beside it as under its own.
+func TestOtherBytesBesideAMirroredBlock(t *testing.T) {
+	got, _ := Used(usageInput("trusted-preferred", nil, imageA), images("mirror.test/cilium@"+imageSum, "mirror.test/cilium:old"))
+	if codeList(got) != "FAIL block-beside-other-bytes" || !strings.Contains(got[0].Message, "mirror.test/cilium:old") {
+		t.Errorf("%v", got)
+	}
+}

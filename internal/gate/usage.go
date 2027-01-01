@@ -92,13 +92,10 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 			strings.Join(cap5(p.Stale), "; "))
 	}
 
-	for i := range in.Lock.Blocks {
-		b := &in.Lock.Blocks[i]
-		name := b.Name + " " + b.Version
+	formsOf := func(b *doc.LockedBlock) (artifacts []doc.Artifact, rust bool) {
 		// The manifest names every form the block comes in. It is read only
 		// when it is the one the lockfile pins: the gate fails any other.
-		artifacts := []doc.Artifact{b.Artifact}
-		rust := false
+		artifacts = []doc.Artifact{b.Artifact}
 		if m := index[[2]string{b.Name, b.Version}]; m != nil && m.Digest == b.ManifestDigest {
 			artifacts = m.Artifacts
 			rust = contains(m.Block.Languages, "rust")
@@ -109,6 +106,28 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 		sort.SliceStable(artifacts, func(i, j int) bool {
 			return artifacts[i].Type != "archive" && artifacts[j].Type == "archive"
 		})
+		return artifacts, rust
+	}
+	// What is exactly some block is known before any block is asked what
+	// stands beside it: two blocks can be two versions of one image, and
+	// neither is the other's unaccounted copy.
+	isBlock := map[string]bool{}
+	for i := range in.Lock.Blocks {
+		artifacts, rust := formsOf(&in.Lock.Blocks[i])
+		for _, a := range artifacts {
+			for _, key := range lookFor(p, in.Lock.Blocks[i].Name, a, rust).is {
+				isBlock[key] = true
+			}
+		}
+	}
+	// What a block failed for beside it is not reported a second time as
+	// unlisted. It stays among the dependencies, so that it can be listed.
+	said := map[string]bool{}
+
+	for i := range in.Lock.Blocks {
+		b := &in.Lock.Blocks[i]
+		name := b.Name + " " + b.Version
+		artifacts, rust := formsOf(b)
 		best, why := unknown, ""
 		var named, whys []string
 		var beside []project.Image
@@ -133,6 +152,27 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 			why = strings.Join(uniq(whys), "; ")
 			for _, key := range named {
 				taken[key] = true
+			}
+		}
+		// The block's image is named, and so is the same image by other
+		// bytes. Nothing here reads which of them is deployed, so a file
+		// that nothing deploys could answer for the block while the project
+		// runs the other. The other one has to be accounted for: as another
+		// block, or listed as not vetted, it is a second image the project
+		// says it runs. No mark on the entry answers for it.
+		if best == there {
+			var others []string
+			for _, img := range beside {
+				if isBlock[imageKey(img)] || imageListed(listed, img) {
+					continue
+				}
+				said[imageKey(img)] = true
+				others = append(others, img.Raw+" ("+img.Where+")")
+			}
+			if len(others) > 0 {
+				add(Fail, "block-beside-other-bytes", name, "the project names this block's image by the digest the lockfile pins, and it also names the same image by other bytes: %s. "+
+					"Nothing here reads which of them is deployed. Name the image by the block's digest there too, or, if the project does run both, list the other under unvetted",
+					strings.Join(uniq(others), ", "))
 			}
 		}
 		// A project may say that something outside its folder installs the
@@ -162,25 +202,6 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 		}
 		switch best {
 		case there:
-			// The block's image is named, and so is the same image by
-			// other bytes. Nothing here reads which of them is deployed, so
-			// a file that nothing deploys could answer for the block while
-			// the project runs the other. The other one has to be accounted
-			// for: listed as not vetted, it is a second image the project
-			// says it runs.
-			var others []string
-			for _, img := range beside {
-				if taken[imageKey(img)] || imageListed(listed, img) {
-					continue
-				}
-				taken[imageKey(img)] = true
-				others = append(others, img.Raw+" ("+img.Where+")")
-			}
-			if len(others) > 0 {
-				add(Fail, "block-beside-other-bytes", name, "the project names this block's image by the digest the lockfile pins, and it also names the same image by other bytes: %s. "+
-					"Nothing here reads which of them is deployed. Name the image by the block's digest there too, or, if the project does run both, list the other under unvetted",
-					strings.Join(uniq(others), ", "))
-			}
 		case differs, absent:
 			add(Fail, "block-not-used", name, "the lockfile lists this block, and the project does not use it: %s", why)
 		default:
@@ -190,7 +211,7 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 
 	// Every direct dependency is a block or is listed as not vetted.
 	unlisted := 0
-	missing := func(names []string, version, what, where string) {
+	missing := func(names []string, version, what, where string, quiet bool) {
 		var other []string
 		for _, n := range names {
 			for _, v := range listed[n] {
@@ -202,6 +223,9 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 			}
 		}
 		deps = append(deps, Dependency{names[0], version, what, where, false})
+		if quiet {
+			return
+		}
 		s := severity(trust, Fail, Warn, "")
 		if s == "" {
 			unlisted++
@@ -217,7 +241,7 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 		if taken[packageKey(pkg)] {
 			continue
 		}
-		missing([]string{pkg.Name}, pkg.Version, "a direct dependency", pkg.File)
+		missing([]string{pkg.Name}, pkg.Version, "a direct dependency", pkg.File, false)
 	}
 	seen := map[string]bool{}
 	for _, img := range p.Images {
@@ -238,7 +262,7 @@ func used(in *Input, p *project.Project) (findings []Finding, notes []string, de
 				}
 			}
 		}
-		missing(names, version, "an image named", img.Where)
+		missing(names, version, "an image named", img.Where, said[imageKey(img)])
 	}
 
 	// What could not be compared is said, so that silence means it was.
@@ -412,14 +436,21 @@ func lookFor(p *project.Project, block string, a doc.Artifact, rust bool) looked
 	case "oci-image":
 		// The image is the block by its digest, whatever registry it is
 		// pulled from.
-		repo := project.ParseImage(a.Ref).Repo
+		// Another registry's copy of it is named under another repository,
+		// and other bytes under that name stand beside it just the same.
+		repos := map[string]bool{project.ParseImage(a.Ref).Repo: true}
+		for _, img := range p.Images {
+			if img.Digest == a.Digest {
+				repos[img.Repo] = true
+			}
+		}
 		var is, named, others []string
 		var beside []project.Image
 		for _, img := range p.Images {
 			switch {
 			case img.Digest == a.Digest:
 				is = append(is, imageKey(img))
-			case img.Repo == repo:
+			case repos[img.Repo]:
 				beside = append(beside, img)
 				named = append(named, imageKey(img))
 				others = append(others, img.Raw+" ("+img.Where+")")

@@ -213,8 +213,11 @@ the lockfile or the one `-project` names, and compares them with the lockfile bo
 file is deployed, so a file that nothing deploys could name the block's digest while the
 project runs another version from the file next to it. When the project's files name a
 block's image by its digest and also name the same repository by a tag or by another digest,
-the block fails, and the finding names both places. A project that does run two versions
-lists the other under `unvetted`, with its reason, and the block then passes.
+the block fails, and the finding names both places. The repository is the block's own, or
+another registry's that the project pulls the block's digest from. A project that does run
+two versions lists the other under `unvetted`, with its reason, or has it as a block of its
+own, and the block then passes. A mark that the block is
+[installed elsewhere](#a-block-installed-elsewhere) does not answer for it.
 
 **A `Cargo.lock` must follow its `Cargo.toml`.** Cargo keeps it so on every build. One that
 was edited by hand, or left as it was after `Cargo.toml` changed, says what the project built
@@ -225,7 +228,9 @@ the package of its name in the `Cargo.lock` at or above it, and `verify` fails w
   optional or for some targets only, which Cargo may leave out;
 - the lockfile's package has a dependency that `Cargo.toml` does not ask for;
 - `Cargo.toml` asks for an exact version (`=1.2.3`) or a git commit (`rev`), and the lockfile
-  has another.
+  has another for that dependency, or has it from a registry where a commit was asked for.
+  A `[patch]` or `[replace]` table can rightly put another package there, so with one in
+  the file that last case is not a finding.
 
 It does not resolve version ranges: `serde = "1"` with a lockfile at 1.0.100 passes whatever
 Cargo would pick today. `Cargo.toml` is read by line, as Cargo and people write it, with no

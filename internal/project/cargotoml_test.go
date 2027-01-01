@@ -127,3 +127,68 @@ func TestAWorkspacesMembersAreCompared(t *testing.T) {
 		t.Errorf("%q %q", p.Stale, p.NotRead)
 	}
 }
+
+// One dependency written over several dotted lines is one dependency.
+func TestDottedKeysOfOneDependency(t *testing.T) {
+	m := parseCargoToml([]byte("[dependencies]\nfoo.package = \"bar\"\nfoo.version = \"=1.2.3\"\nfoo.optional = true\nbaz.workspace = true\n"))
+	if len(m.deps) != 2 || m.deps[0].key != "foo" || m.deps[0].pkg != "bar" || m.deps[0].exact != "1.2.3" || !m.deps[0].optional ||
+		m.deps[1].pkg != "baz" || !m.deps[1].inherited {
+		t.Errorf("%+v", m.deps)
+	}
+}
+
+func staleOf(t *testing.T, toml, lock string) []string {
+	t.Helper()
+	return scan(t, map[string]string{"Cargo.toml": "[package]\nname = \"app\"\n\n" + toml, "Cargo.lock": lock}).Stale
+}
+
+// What is compared is the package the project's own package depends on,
+// not any package of that name the lockfile happens to hold.
+func TestTheDependencyItselfIsCompared(t *testing.T) {
+	const reg = "registry+https://github.com/rust-lang/crates.io-index"
+	lock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"foo 1.0.0\",\n \"mid\",\n]\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"" + reg + "\"\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.2.3\"\nsource = \"" + reg + "\"\n" +
+		"\n[[package]]\nname = \"mid\"\nversion = \"1.0.0\"\nsource = \"" + reg + "\"\ndependencies = [\n \"foo 1.2.3\",\n]\n"
+	got := staleOf(t, "[dependencies]\nfoo = \"=1.2.3\"\nmid = \"1\"\n", lock)
+	if len(got) != 1 || !strings.Contains(got[0], "asks for foo =1.2.3, and Cargo.lock has 1.0.0") {
+		t.Errorf("%q", got)
+	}
+}
+
+// Cargo leaves build metadata out when it matches a version.
+func TestBuildMetadataIsNotCompared(t *testing.T) {
+	if got := staleOf(t, "[dependencies]\nfoo = \"=1.2.3\"\n", lockOf("foo 1.2.3+upstream")); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+	if got := staleOf(t, "[dependencies]\nfoo = \"=1.2.3\"\n", lockOf("foo 1.2.3-rc.1")); len(got) != 1 {
+		t.Errorf("a pre-release is another version: %q", got)
+	}
+}
+
+// A rev may be a name. The lockfile keeps the name beside the commit.
+func TestARevGivenByName(t *testing.T) {
+	dep := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"refs/pull/493/head\" }\n"
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=refs%2Fpull%2F493%2Fhead#c0ffee00")); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=refs/pull/493/head#c0ffee00")); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=refs/pull/1/head#c0ffee00")); len(got) != 1 {
+		t.Errorf("another name: %q", got)
+	}
+}
+
+// Cargo.toml asks for a commit and the lockfile still has the crate from a
+// registry: out of date, unless a [patch] table may have put it there.
+func TestAGitDependencyTheLockfileTakesFromARegistry(t *testing.T) {
+	dep := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\n"
+	got := staleOf(t, dep, lockOf("foo 1.0.0"))
+	if len(got) != 1 || !strings.Contains(got[0], "asks for foo from git at commit c0ffee, and Cargo.lock has 1.0.0 from a registry") {
+		t.Errorf("%q", got)
+	}
+	if got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = \"1\"\n", lockOf("foo 1.0.0")); len(got) != 0 {
+		t.Errorf("with a patch table: %q", got)
+	}
+}
