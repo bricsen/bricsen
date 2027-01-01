@@ -58,7 +58,11 @@ func Accepted(signedDigests []string) string {
 		}
 	}
 	sort.Strings(lines)
-	sum := sha256.Sum256([]byte(strings.Join(lines, "\n") + "\n"))
+	var text strings.Builder
+	for _, line := range lines {
+		text.WriteString(line + "\n")
+	}
+	sum := sha256.Sum256([]byte(text.String()))
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 

@@ -1,6 +1,8 @@
 package resolve
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math/rand"
 	"reflect"
@@ -397,6 +399,13 @@ func TestAMismatchSaysWhenTheSignedFilesWereReadDifferently(t *testing.T) {
 	then, here := Accepted([]string{"sha256:a", "sha256:b"}), Accepted([]string{"sha256:b"})
 	if then == here || Accepted([]string{"sha256:b", "sha256:a", "sha256:a"}) != then {
 		t.Fatal("Accepted must depend on the set of files alone")
+	}
+	// One line for each file, each ended by a newline: no file, no text.
+	if got, want := Accepted(nil), "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; got != want {
+		t.Errorf("Accepted of no files = %s, want the digest of empty text", got)
+	}
+	if got, want := Accepted([]string{"sha256:b"}), sha256.Sum256([]byte("accepted sha256:b\n")); got != "sha256:"+hex.EncodeToString(want[:]) {
+		t.Errorf("Accepted of one file = %s", got)
 	}
 	record := func(accepted string) *doc.Selection {
 		return &doc.Selection{Request: req, Rule: Rule, Index: "now", Accepted: accepted, Date: "2027-02-01"}

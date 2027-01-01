@@ -95,7 +95,7 @@ func TestALockfileFromARegistryIndexVerifiesByItself(t *testing.T) {
 	}
 	code, said := verify()
 	if code != 0 || strings.Contains(said, "not replayed") || !strings.Contains(said, "0 failure(s), 0 warning(s)") ||
-		!strings.Contains(said, "4 signed attestation(s) verified") {
+		!strings.Contains(said, "11 signed attestation(s) verified") {
 		t.Errorf("verify: exit %d\n%s", code, said)
 	}
 	// A pinned index never changes, so the copy already fetched will do
