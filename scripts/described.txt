@@ -1,0 +1,11 @@
+# The blocks whose manifests Bricsen wrote itself, from the projects' public
+# documents, one NAME@VERSION per line. .github/workflows/describe.yml signs
+# a statement about each, and about no other block. Adding a line is a
+# decision to sign: a signature's log entry is public and permanent.
+aws-lc@5.19.0
+cilium@1.20.6
+coredns@1.15.0
+nats-server@2.15.4
+rustls@0.23.49
+s2n-tls@1.7.17
+spire@1.17.0

@@ -5,7 +5,7 @@
 # The index snapshot counts every bundle in signed/, so verify replays the
 # choice when it is given them: -attestations ../signed
 schema: bricsen/lock/v0
-policy_digest: sha256:328c0f49da65d12f08af04ccb2f131781cddbd2980381e41b9bfd1b72615e67a
+policy_digest: sha256:42797189d8445e6c4361bcf100cfcd833c6363f697904c7401279e889d848da3
 blocks:
   - name: pruvo-json
     version: 0.1.1

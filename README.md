@@ -67,7 +67,7 @@ project that trusts that attestor.
 |---|---|
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
-| `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), and the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`) |
+| `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`), and its statement about a block it described itself (`NAME-VERSION.curator.sigstore.json`) |
 | `examples/` | An example project: its policy and its lockfile |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds |
@@ -480,6 +480,26 @@ back to the repository by the workflow: a signed bundle is added to `signed/`
 by a pull request, like any other change. A project that trusts this
 workflow, as the example policy does, then sees the block's proven claims as
 proven first-hand.
+
+## Blocks that Bricsen described
+
+Some blocks in the index were described by Bricsen, from their projects' public
+documents, because their publishers do not write Bricsen manifests. Each such
+manifest says so in its first lines, and `scripts/described.txt` lists them.
+
+The workflow `.github/workflows/describe.yml` writes a statement about each in
+the role of `curator`. It says what Bricsen did and no more: it read the
+documents a claim rests on, such as an audit report, and checked the manifest's
+words against them. Bricsen audited, fuzzed and tested nothing itself, so the
+basis is `recorded`, and a policy that asks for first-hand evidence is not met
+by it. A claim stated as proven is left out, because Bricsen ran no proof. As
+in `attest.yml`, the statements are written unsigned on every run, signed only
+when someone starts the workflow by hand on `main` and asks for it, and added
+to `signed/` by a pull request, as `NAME-VERSION.curator.sigstore.json`.
+
+It is a separate workflow file so that a policy can tell the two apart. The
+example policy trusts `attest.yml` for proofs it re-ran and `describe.yml` for
+audited, fuzzed and tested, so a project can keep one and drop the other.
 
 ## Attesting
 
