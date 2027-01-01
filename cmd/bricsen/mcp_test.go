@@ -392,6 +392,10 @@ func TestTheMCPServerSaysHowToStartWhenThereIsNoPolicy(t *testing.T) {
 			t.Errorf("the answer does not say %q:\n%s", want, msg)
 		}
 	}
+	var chosen resolveOut
+	if msg := call("resolve", resolveArgs{Capabilities: []string{"no.such"}}, &chosen); !strings.Contains(msg, "has no policy yet") {
+		t.Errorf("resolve does not say that there is no policy:\n%s", msg)
+	}
 	// Once the policy is written, the same server answers.
 	raw, err := os.ReadFile(filepath.Join(fixtures, "examples", "bricsen.policy.yaml"))
 	if err != nil {

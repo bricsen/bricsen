@@ -457,7 +457,7 @@ func Evaluate(in *Input) []Finding {
 
 	if in.Lock.PolicyDigest != in.PolicyDigest {
 		add(Fail, "policy-changed", "bricsen.lock",
-			"the policy changed after the lockfile was written, so its blocks were chosen under another one: run \"bricsen update\", which makes every choice again under the policy as it is now and says what changed")
+			"the policy changed after the lockfile was written, so its blocks were chosen under another one: run \"bricsen update\" (with -index when the index is a folder), which makes every choice again under the policy as it is now and says what changed")
 	}
 	if len(in.Policy.Attestors) == 0 {
 		add(Warn, "no-attestors", "policy",

@@ -582,6 +582,10 @@ type resolveOut struct {
 
 func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolveArgs) (*mcp.CallToolResult, resolveOut, error) {
 	none := resolveOut{}
+	// Before anything else: a request cannot be judged without a policy.
+	if s.noPolicy() {
+		return nil, none, fmt.Errorf("%s", noPolicy(s.from.policy))
+	}
 	if len(args.Capabilities) == 0 {
 		return nil, none, fmt.Errorf("give at least one capability")
 	}

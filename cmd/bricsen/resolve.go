@@ -297,9 +297,12 @@ func installForms(m *doc.Manifest) []string {
 			}
 		case "oci-image":
 			ref := a.Ref
-			if !strings.Contains(ref, "@") {
-				ref += "@" + a.Digest
+			// The digest that counts is the artifact's own, whatever the
+			// reference was written with.
+			if at := strings.Index(ref, "@"); at >= 0 {
+				ref = ref[:at]
 			}
+			ref += "@" + a.Digest
 			out = append(out, fmt.Sprintf("an image. In a Dockerfile or a YAML file, name it with its digest: %s", ref))
 		case "archive":
 			out = append(out, fmt.Sprintf("a file to download, %s with digest %s. verify cannot confirm a copy of it, so use another form where one is listed", a.URL, a.Digest))
