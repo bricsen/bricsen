@@ -128,17 +128,20 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 	}
 }
 
-// The blocks Bricsen described itself. No project signed its manifest and
-// Bricsen has signed nothing about them, so under the example policy the
-// origin of none is shown and every claim is an assertion. Cilium's build did
-// sign the image the manifest pins, and the reason given says that this is
-// not enough without a curator's signature on the description.
-func TestABlockBricsenDescribedClaimsNothingItCannotShow(t *testing.T) {
+// The blocks Bricsen described itself. Bricsen signed, as curator, that it
+// checked each description against the public documents it rests on. Under
+// the example policy, which trusts that workflow for audited, fuzzed and
+// tested, such a claim counts at the level the manifest states, and never as
+// first-hand, since Bricsen did none of that work. A claim stated as proven
+// stays an assertion: Bricsen ran no proof. No project signed its manifest,
+// so only Cilium, whose build signed the image the manifest pins, has its
+// origin shown, as described by a curator.
+func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 	var notes strings.Builder
 	w, err := loadWorld(sources{
 		policy: filepath.Join(liveExamples, "bricsen.policy.yaml"), index: liveIndex,
 		signed: liveSigned, root: sigstoreRoot,
-	}, "2026-12-31", &notes)
+	}, "2027-01-01", &notes)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,18 +155,24 @@ func TestABlockBricsenDescribedClaimsNothingItCannotShow(t *testing.T) {
 		ref := m.Block.Name + "@" + m.Block.Version
 		for _, a := range m.Artifacts {
 			o := gate.OriginOf(&w.in, m, a)
-			if o.Shown {
-				t.Errorf("%s, %s artifact: origin shown with no curator's signature: %+v", ref, a.Type, o)
-			}
 			if m.Block.Name == "cilium" && a.Type == "oci-image" {
-				if !strings.HasPrefix(o.Why, "https://github.com/cilium/cilium/.github/workflows/build-images-releases.yaml@refs/tags/v1.20.6 signed the artifact") {
-					t.Errorf("%s: the project's signature on its image is not reported: %+v", ref, o)
+				if !o.Shown || o.Described != gate.ByCurator || o.Curator != "registry-describer" ||
+					o.Builder != "https://github.com/cilium/cilium/.github/workflows/build-images-releases.yaml@refs/tags/v1.20.6" {
+					t.Errorf("%s: origin %+v, want the project's build and Bricsen as curator", ref, o)
 				}
+				continue
+			}
+			if o.Shown {
+				t.Errorf("%s, %s artifact: origin shown with no signature by the project: %+v", ref, a.Type, o)
 			}
 		}
 		for _, c := range m.Claims {
-			if l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence); l.Any != "asserted" || l.FirstHand != "asserted" {
-				t.Errorf("%s claim %s counts as %+v with no attestation", ref, c.ID, l)
+			want := c.Evidence
+			if c.Evidence == "proven" {
+				want = "asserted"
+			}
+			if l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence); l.Any != want || l.FirstHand != "asserted" {
+				t.Errorf("%s claim %s (%s) counts as %+v, want %s and nothing first-hand", ref, c.ID, c.Evidence, l, want)
 			}
 			if c.Evidence == "proven" && c.Whole() {
 				t.Errorf("%s claim %s: a proof Bricsen has not re-run is stated for the whole block", ref, c.ID)
@@ -191,8 +200,9 @@ func TestTheRegistryBacksEveryProvenClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := published(w.in.Index); len(w.in.Attestations) != n {
-		t.Fatalf("%d published block(s) and %d signed attestation(s)", n, len(w.in.Attestations))
+	// One re-run per published block, and one description per curated one.
+	if n := published(w.in.Index) + len(curated); len(w.in.Attestations) != n {
+		t.Fatalf("%d block(s) and %d signed attestation(s)", n, len(w.in.Attestations))
 	}
 	for i := range w.in.Index {
 		m := &w.in.Index[i]
