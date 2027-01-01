@@ -231,9 +231,9 @@ the package of its name in the `Cargo.lock` at or above it, and `verify` fails w
   the lockfile has no package for;
 - `Cargo.toml` asks for an exact version (`=1.2.3`) or a git commit (`rev`), and no one
   package the lockfile has for that dependency is both, or the lockfile has it from a
-  registry where a commit was asked for. A `[patch]` or `[replace]` table can rightly put
-  another source or commit there, so for a package one of them names a difference of source
-  or commit is not a finding.
+  registry where a commit was asked for. Where a `[patch]` table for that repository names
+  the package, what the patch asks for is compared in place of the line's own repository
+  and commit, and a `[replace]` entry for the package is not compared.
 
 It does not resolve version ranges: `serde = "1"` with a lockfile at 1.0.100 passes whatever
 Cargo would pick today. A `rev` the lockfile repeats counts as followed, so a lockfile edited

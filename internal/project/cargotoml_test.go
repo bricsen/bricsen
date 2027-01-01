@@ -201,14 +201,18 @@ func TestAGitDependencyTheLockfileTakesFromARegistry(t *testing.T) {
 	if got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = \"1\"\n", lockOf("foo 1.0.0")); len(got) != 0 {
 		t.Errorf("with a patch table: %q", got)
 	}
-	for _, table := range []string{"[patch.crates-io.foo]\nversion = \"1\"\n", "[patch.crates-io]\nmine = { package = \"foo\", path = \"x\" }\n", "[patch.crates-io]\nmine.package = \"foo\"\nmine.version = \"1\"\n", "[replace]\n\"foo:1.0.0\" = { path = \"x\" }\n"} {
+	const from = "[patch.\"https://example.test/foo\"]\n"
+	for _, table := range []string{"[patch.\"https://example.test/foo\".foo]\nversion = \"1\"\n", from + "mine = { package = \"foo\", path = \"x\" }\n", from + "mine.package = \"foo\"\nmine.version = \"1\"\n", "[replace]\n\"foo:1.0.0\" = { path = \"x\" }\n"} {
 		if got := staleOf(t, dep+"\n"+table, lockOf("foo 1.0.0")); len(got) != 0 {
 			t.Errorf("%s: %q", table, got)
 		}
 	}
-	// A table that names another package answers for nothing here.
-	if got := staleOf(t, dep+"\n[patch.crates-io]\nother = { path = \"x\" }\n", lockOf("foo 1.0.0")); len(got) != 1 {
-		t.Errorf("with a patch of another package: %q", got)
+	// A table that names another package, or the package from another
+	// source, answers for nothing here.
+	for _, table := range []string{from + "other = { path = \"x\" }\n", "[patch.crates-io]\nfoo = { path = \"x\" }\n"} {
+		if got := staleOf(t, dep+"\n"+table, lockOf("foo 1.0.0")); len(got) != 1 {
+			t.Errorf("%s: %q", table, got)
+		}
 	}
 }
 
@@ -337,6 +341,11 @@ func TestAPatchToAnotherCommit(t *testing.T) {
 	}
 	if got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = { git = \"https://example.test/fork\", rev = \"deadbeef\" }\n", lock); len(got) != 0 {
 		t.Errorf("patched: %q", got)
+	}
+	// The patch's own commit is then what the lockfile has to follow.
+	got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = { git = \"https://example.test/fork\", rev = \"beadfeed\" }\n", lock)
+	if len(got) != 1 || !strings.Contains(got[0], "through a [patch] table, for foo at commit beadfeed") {
+		t.Errorf("a patch moved on: %q", got)
 	}
 }
 

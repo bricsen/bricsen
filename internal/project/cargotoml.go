@@ -35,6 +35,16 @@ type tomlDep struct {
 	inherited bool
 	// exact is the version of an "=1.2.3" requirement, and rev a git commit.
 	exact, rev string
+	// git is the repository the entry takes the package from, if any.
+	git string
+}
+
+// cargoPatch is one entry of a [patch] table: for the package the entry is
+// about, taken from source, use what to asks for instead. A [replace]
+// entry has no source, and stands for the package wherever it is from.
+type cargoPatch struct {
+	source string
+	to     tomlDep
 }
 
 // cargoManifest is what is read of one Cargo.toml.
@@ -47,10 +57,10 @@ type cargoManifest struct {
 	// folders that table keeps out of the workspace.
 	workspace bool
 	exclude   []string
-	// patched: the packages a [patch] or [replace] table of the file
-	// names, each of which it can put in place of the one a dependency
-	// asks for.
-	patched map[string]bool
+	// patches are the entries of the file's [patch] and [replace] tables,
+	// each of which can put another package in place of the one a
+	// dependency asks for.
+	patches []cargoPatch
 }
 
 var exactVersion = regexp.MustCompile(`^=\s*([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*)$`)
@@ -105,24 +115,21 @@ func parseCargoToml(raw []byte) (cargoManifest, error) {
 			}
 		}
 	}
-	// [patch.SOURCE] holds one entry per package, and [replace] one per
-	// "name:version".
+	// [patch.SOURCE] holds one entry per package, read as a dependency
+	// is, and [replace] one per "name:version".
 	if sources, ok := doc["patch"].(map[string]any); ok {
 		for _, source := range sortedKeys(sources) {
-			entries, _ := sources[source].(map[string]any)
-			for _, name := range sortedKeys(entries) {
-				m.patch(name)
-				if e, ok := entries[name].(map[string]any); ok {
-					if p, ok := e["package"].(string); ok {
-						m.patch(p)
-					}
-				}
+			for _, d := range readDeps(sources[source], false, false) {
+				m.patches = append(m.patches, cargoPatch{source: source, to: d})
 			}
 		}
 	}
 	if entries, ok := doc["replace"].(map[string]any); ok {
-		for name := range entries {
-			m.patch(name)
+		for _, name := range sortedKeys(entries) {
+			if i := strings.IndexAny(name, ":@"); i > 0 {
+				name = name[:i]
+			}
+			m.patches = append(m.patches, cargoPatch{to: tomlDep{key: name, pkg: name}})
 		}
 	}
 	return m, nil
@@ -153,6 +160,7 @@ func readDeps(table any, conditional, dev bool) []tomlDep {
 			}
 			version, _ = v["version"].(string)
 			d.rev, _ = v["rev"].(string)
+			d.git, _ = v["git"].(string)
 			d.optional, _ = v["optional"].(bool)
 			d.inherited, _ = v["workspace"].(bool)
 		default:
@@ -166,21 +174,22 @@ func readDeps(table any, conditional, dev bool) []tomlDep {
 	return out
 }
 
-// patch notes a package that a [patch] or [replace] table names. A
-// [replace] key carries the version after a colon or an @.
-func (m *cargoManifest) patch(name string) {
-	name = strings.Trim(strings.TrimSpace(name), `"'`)
-	if i := strings.IndexAny(name, ":@"); i > 0 {
-		name = name[:i]
+// patchFor gives what a [patch] table of the file puts in place of the
+// package taken from the git repository, if one does. A patch is for one
+// source: [patch.crates-io] does not reach a package asked for from git.
+func (m *cargoManifest) patchFor(pkg, git string) (tomlDep, bool) {
+	same := func(a, b string) bool {
+		clean := func(s string) string {
+			return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "/"), ".git")
+		}
+		return clean(a) == clean(b)
 	}
-	if m.patched == nil {
-		m.patched = map[string]bool{}
+	for _, p := range m.patches {
+		if p.to.pkg == pkg && (p.source == "" || git != "" && same(p.source, git)) {
+			return p.to, true
+		}
 	}
-	m.patched[name] = true
-}
-
-func (m *cargoManifest) patches(name string) bool {
-	return m.patched[name]
+	return tomlDep{}, false
 }
 
 // compareCargo says where a Cargo.toml and the Cargo.lock at or above it
@@ -287,40 +296,54 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 			if len(chosen[d.pkg]) == 0 {
 				continue // said above, where the lockfile's entry was read
 			}
+			// A patch for the repository the package is asked from puts
+			// what it asks for in place of the line's own repository and
+			// commit. It may ask for no commit at all.
+			wantRev, patched := d.rev, false
+			if d.rev != "" {
+				p, ok := root.patchFor(d.pkg, d.git)
+				if !ok {
+					p, ok = m.patchFor(d.pkg, d.git)
+				}
+				if ok {
+					wantRev, patched = p.rev, true
+				}
+			}
 			// One package of the lockfile has to be what the line asks
 			// for: the version and the commit both, where it gives both.
 			var versions, commits, elsewhere []string
-			exact, rev, both := d.exact == "", d.rev == "", false
+			exact, rev, both := d.exact == "", wantRev == "", false
 			for _, c := range chosen[d.pkg] {
 				versions = append(versions, c.Version)
 				// Cargo leaves build metadata, the part from a +, out of
 				// the comparison.
 				e := d.exact == "" || withoutBuild(c.Version) == withoutBuild(d.exact)
-				r := d.rev == ""
+				r := wantRev == ""
 				switch _, commit, ok := c.Git(); {
 				case ok:
 					commits = append(commits, commit)
-					r = r || sameRev(d.rev, commit, c.Source)
+					r = r || sameRev(wantRev, commit, c.Source)
 				case c.Source != "":
 					elsewhere = append(elsewhere, describeSource(c))
 				}
 				exact, rev, both = exact || e, rev || r, both || e && r
 			}
+			asks := file + " asks for " + d.pkg
+			if patched {
+				asks = file + " asks, through a [patch] table, for " + d.pkg
+			}
 			switch {
 			case both:
 			case !exact:
 				stale = append(stale, fmt.Sprintf("%s asks for %s =%s, and %s has %s", file, d.pkg, d.exact, lock, strings.Join(versions, ", ")))
-			case root.patches(d.pkg) || m.patches(d.pkg):
-				// A [patch] or [replace] table that names the package can
-				// rightly put another source or commit in its place.
 			case rev:
-				stale = append(stale, fmt.Sprintf("%s asks for %s =%s at commit %s, and no one package of %s is both", file, d.pkg, d.exact, d.rev, lock))
+				stale = append(stale, fmt.Sprintf("%s =%s at commit %s, and no one package of %s is both", asks, d.exact, wantRev, lock))
 			case len(commits) > 0:
-				stale = append(stale, fmt.Sprintf("%s asks for %s at commit %s, and %s has commit %s", file, d.pkg, d.rev, lock, strings.Join(commits, ", ")))
+				stale = append(stale, fmt.Sprintf("%s at commit %s, and %s has commit %s", asks, wantRev, lock, strings.Join(commits, ", ")))
 			case len(elsewhere) > 0:
 				// Not from git at all. A copy on disk has no source to
 				// compare, so that is not a finding.
-				stale = append(stale, fmt.Sprintf("%s asks for %s from git at commit %s, and %s has %s", file, d.pkg, d.rev, lock, strings.Join(elsewhere, ", ")))
+				stale = append(stale, fmt.Sprintf("%s from git at commit %s, and %s has %s", asks, wantRev, lock, strings.Join(elsewhere, ", ")))
 			}
 		}
 		var extra []string
