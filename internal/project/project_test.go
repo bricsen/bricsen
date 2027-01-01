@@ -176,3 +176,104 @@ func TestImageReferences(t *testing.T) {
 		}
 	}
 }
+
+func scan(t *testing.T, files map[string]string) *Project {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, dir, files)
+	p, err := Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+const sum = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+
+// A digest is an image's only where the file shows it: a checksum of
+// something else that happens to equal it installs nothing.
+func TestADigestCountsOnlyAsAnImages(t *testing.T) {
+	for name, c := range map[string]struct {
+		yaml string
+		want bool
+	}{
+		"a checksum of something else":  {"checksum: " + sum + "\n", false},
+		"a digest beside a plain name":  {"files:\n  - name: tool.tar.gz\n    digest: " + sum + "\n", false},
+		"a comment":                     {"a: b # quay.io/x/y@" + sum + "\n", false},
+		"Helm values":                   {"cilium:\n  image:\n    repository: quay.io/cilium/cilium\n    digest: " + sum + "\n", true},
+		"a digest beside a repository":  {"operator:\n  repository: quay.io/x/y\n  digest: \"" + sum + "\"\n", true},
+		"a kustomization":               {"images:\n  - name: nats\n    newName: mirror.test/nats\n    digest: " + sum + "\n", true},
+		"a reference under another key": {"operatorImage: quay.io/x/y@" + sum + "\n", true},
+		"a flow mapping":                {"containers: [{name: a, image: quay.io/x/y@" + sum + "}]\n", true},
+		"a template, by reference":      {"{{- if .Values.on }}\nimage: quay.io/x/y@" + sum + "\n{{- end }}\n", true},
+		"a template, by digest key":     {"{{- if .Values.on }}\n  digest: " + sum + "\n{{- end }}\n", true},
+		"a template's checksum":         {"{{- if .Values.on }}\nchecksum: " + sum + "\n{{- end }}\n", false},
+	} {
+		p := scan(t, map[string]string{"a.yaml": c.yaml})
+		if _, got := p.Digests[sum]; got != c.want {
+			t.Errorf("%s: counted %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// An image in a form that is not one to a line is still read, and one that
+// cannot be read is said to be unread.
+func TestImagesInOtherYAMLForms(t *testing.T) {
+	p := scan(t, map[string]string{
+		"flow.yaml": "containers: [{image: nats:2}, {image: 'redis:7'}]\n",
+		"template.yaml": "{{- if .Values.on }}\nspec:\n  image: \"{{ .Values.image.repository }}:{{ .Values.image.tag }}\"\n" +
+			"  other: {image: {{ .Values.x }}}\n  image: plain:1\n  image:\n    repository: x\n{{- end }}\n",
+		"quoted.yaml": "image: \"{{ tpl .Values.image . }}\"\n",
+	})
+	var got []string
+	for _, i := range p.Images {
+		got = append(got, i.Raw+" "+i.Where)
+	}
+	if want := []string{"nats:2 flow.yaml:1", "redis:7 flow.yaml:1", "plain:1 template.yaml:5"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("images: %v, want %v", got, want)
+	}
+	want := []string{
+		"quoted.yaml:1: {{ tpl .Values.image . }}",
+		"template.yaml:3: {{ .Values.image.repository }}:{{ .Values.image.tag }}",
+		"template.yaml:4: other: {image: {{ .Values.x }}}",
+	}
+	if !reflect.DeepEqual(p.Unreadable, want) {
+		t.Errorf("unreadable:\n%s\nwant:\n%s", strings.Join(p.Unreadable, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// An instruction that goes on over several lines is one instruction.
+func TestADockerfileInstructionOverSeveralLines(t *testing.T) {
+	p := scan(t, map[string]string{"Dockerfile": "FROM --platform=linux/amd64 \\\n  # why\n  quay.io/x/y@" + sum + " \\\n  AS build\nFROM build\nCOPY \\\n  --from=tool:1 /a /a\n"})
+	var got []string
+	for _, i := range p.Images {
+		got = append(got, i.Raw+" "+i.Where)
+	}
+	if want := []string{"quay.io/x/y@" + sum + " Dockerfile:1", "tool:1 Dockerfile:6"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("images: %v, want %v", got, want)
+	}
+}
+
+// A file that is not read for its size, or because it is a link, is named.
+func TestFilesLeftUnreadAreNamed(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, map[string]string{
+		"Dockerfile":  "FROM a:1\n",
+		"big.yaml":    "image: hidden:1\n# " + strings.Repeat("x", largest) + "\n",
+		"notes.txt":   "x",
+		"real/a.yaml": "image: b:1\n",
+	})
+	for link, to := range map[string]string{"deploy.yaml": "real/a.yaml", "notes-link.txt": "notes.txt"} {
+		if err := os.Symlink(filepath.Join(dir, to), filepath.Join(dir, link)); err != nil {
+			t.Skip("no links here:", err)
+		}
+	}
+	p, err := Scan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"big.yaml (over 8 MB)", "deploy.yaml (a link, which is not followed)"}
+	if !reflect.DeepEqual(p.NotRead, want) || len(p.Images) != 2 {
+		t.Errorf("not read: %v, want %v; %d images", p.NotRead, want, len(p.Images))
+	}
+}

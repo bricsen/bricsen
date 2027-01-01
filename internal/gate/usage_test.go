@@ -210,3 +210,47 @@ func TestWhatWasNotReadIsSaid(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// What the blocks take of the dependencies is one package or one image
+// each. Another version of a block's crate, or another tag of its image,
+// is a dependency like any other.
+func TestOnlyTheBlockItselfIsSpokenFor(t *testing.T) {
+	block := project.Package{Name: "rustls", Version: "0.23.49", Source: registry, Checksum: crateSum, File: "Cargo.lock"}
+	older := project.Package{Name: "rustls", Version: "0.21.0", Source: registry, Checksum: "bb", File: "Cargo.lock"}
+	got, _ := Used(usageInput("trusted-only", []string{"rust"}, crateA), cargo(block, older))
+	if codeList(got) != "FAIL dependency-unlisted" || got[0].Subject != "rustls 0.21.0" {
+		t.Errorf("a second version of the crate: %v", got)
+	}
+	// With the block itself missing, the one finding names the other version.
+	got, _ = Used(usageInput("trusted-only", []string{"rust"}, crateA), cargo(older))
+	if codeList(got) != "FAIL block-not-used" {
+		t.Errorf("only another version: %v", got)
+	}
+	got, _ = Used(usageInput("trusted-only", nil, imageA), images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:unvetted"))
+	if codeList(got) != "FAIL dependency-unlisted" || got[0].Subject != "quay.io/cilium/cilium unvetted" {
+		t.Errorf("a second tag of the image: %v", got)
+	}
+}
+
+// A block that comes as a crate and as a git commit keeps the warning for a
+// copy on disk: the crate's checksum is not there to differ.
+func TestACopyOnDiskWarnsWhateverFormsTheBlockHas(t *testing.T) {
+	local := project.Package{Name: "rustls", Version: "0.23.49", File: "Cargo.lock"}
+	git := doc.Artifact{Type: "git", Name: "rustls", Repo: "https://example.test/repo", Commit: "c0ffee"}
+	for name, forms := range map[string][]doc.Artifact{"crate": {crateA}, "crate and git": {crateA, git}, "git and crate": {git, crateA}} {
+		got, _ := Used(usageInput("open", []string{"rust"}, forms...), cargo(local))
+		if codeList(got) != "WARN block-use-unconfirmed" || !strings.Contains(got[0].Message, "a copy on disk is not compared") {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// Cargo does not build a C library, so a Cargo package of its name is
+// neither the block nor proof of other bytes.
+func TestACargoPackageNamedLikeACLibrary(t *testing.T) {
+	same := project.Package{Name: "json", Version: "1.0.0", Source: registry, Checksum: "dd", File: "Cargo.lock"}
+	got, _ := Used(usageInput("trusted-only", []string{"c"}, artifact), cargo(same))
+	if codeList(got) != "WARN block-use-unconfirmed, FAIL dependency-unlisted" || !strings.Contains(got[0].Message, "which Cargo does not build") {
+		t.Errorf("%v", got)
+	}
+}

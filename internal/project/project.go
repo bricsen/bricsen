@@ -10,6 +10,7 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // Package is one [[package]] of a Cargo.lock.
@@ -91,7 +94,8 @@ type Project struct {
 	Images     []Image
 	// Digests are the image digests written in those files, each with one
 	// place it was found. It holds more than Images does: a Helm values
-	// file or a kustomization gives a digest on a line of its own.
+	// file or a kustomization gives a digest on a line of its own. A
+	// digest counts only where the file shows it to be an image's.
 	Digests map[string]string
 	// Unreadable are image references written with a variable, as
 	// "where: reference". What they name is known only when the file is used.
@@ -131,9 +135,6 @@ func Scan(dir string) (*Project, error) {
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() {
-			return nil
-		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
@@ -141,6 +142,15 @@ func Scan(dir string) (*Project, error) {
 		rel = filepath.ToSlash(rel)
 		lower := strings.ToLower(name)
 		isYAML := strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml")
+		read := name == "Cargo.lock" || name == "Cargo.toml" || isDockerfile(lower) || isYAML || other[name]
+		if !d.Type().IsRegular() {
+			// A link is not followed: it may lead out of the project. One
+			// that stands where a file would be read is said to be unread.
+			if read && d.Type()&fs.ModeSymlink != 0 {
+				p.NotRead = append(p.NotRead, rel+" (a link, which is not followed)")
+			}
+			return nil
+		}
 		switch {
 		case name == "Cargo.toml":
 			cargoToml[filepath.ToSlash(filepath.Dir(rel))] = true
@@ -154,6 +164,7 @@ func Scan(dir string) (*Project, error) {
 		if info, err := d.Info(); err != nil {
 			return err
 		} else if info.Size() > largest {
+			p.NotRead = append(p.NotRead, fmt.Sprintf("%s (over %d MB)", rel, largest>>20))
 			return nil
 		}
 		raw, err := os.ReadFile(path)
@@ -331,8 +342,7 @@ func (p *Project) Direct() []Package {
 }
 
 var (
-	digestIn  = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
-	yamlImage = regexp.MustCompile(`^\s*(?:-\s+)?["']?image["']?\s*:\s*["']?([^\s"']+)["']?\s*$`)
+	digestIn = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
 	// Bricsen's own files name digests of images they describe, not of
 	// images the project uses.
 	ownFile = regexp.MustCompile(`(?m)^schema:\s*["']?bricsen/`)
@@ -340,12 +350,28 @@ var (
 
 func (p *Project) readDockerfile(raw []byte, file string) {
 	stages := map[string]bool{}
-	for n, line := range strings.Split(string(raw), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 2 || strings.HasPrefix(f[0], "#") {
+	lines := strings.Split(string(raw), "\n")
+	for n := 0; n < len(lines); n++ {
+		// An instruction goes on over every line that ends in a backslash.
+		// It is reported at the line it starts on.
+		start, line := n, strings.TrimRight(lines[n], " \t\r")
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		where := file + ":" + strconv.Itoa(n+1)
+		for strings.HasSuffix(line, "\\") && n+1 < len(lines) {
+			n++
+			next := strings.TrimRight(lines[n], " \t\r")
+			if strings.HasPrefix(strings.TrimSpace(next), "#") {
+				// A comment line inside an instruction is left out of it.
+				continue
+			}
+			line = strings.TrimSuffix(line, "\\") + " " + next
+		}
+		f := strings.Fields(strings.TrimSuffix(line, "\\"))
+		if len(f) < 2 {
+			continue
+		}
+		where := file + ":" + strconv.Itoa(start+1)
 		switch strings.ToUpper(f[0]) {
 		case "FROM":
 			i := 1
@@ -379,29 +405,127 @@ func (p *Project) readDockerfile(raw []byte, file string) {
 }
 
 // readYAML reads the images and image digests a YAML file names, and says
-// whether it named any. It reads lines and not the document, since a Helm
-// template is not YAML until it is rendered.
+// whether it named any. A file that is YAML is read as a document. One that
+// is not, as a Helm template is not until it is rendered, is read by line.
 func (p *Project) readYAML(raw []byte, file string) bool {
 	if ownFile.Match(raw) {
 		return false
 	}
-	found := false
+	before := len(p.Images) + len(p.Digests) + len(p.Unreadable)
+	var docs []*yaml.Node
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	for {
+		var n yaml.Node
+		err := dec.Decode(&n)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			docs = nil
+			p.readYAMLLines(raw, file)
+			return len(p.Images)+len(p.Digests)+len(p.Unreadable) > before
+		}
+		docs = append(docs, &n)
+	}
+	for _, d := range docs {
+		p.walkYAML(d, "", file)
+	}
+	return len(p.Images)+len(p.Digests)+len(p.Unreadable) > before
+}
+
+// digestKeys are the keys under which an image's digest is written on its
+// own: in a Helm values file beside "repository", in a kustomization under
+// "images".
+var digestKeys = map[string]bool{"digest": true, "newdigest": true}
+
+// imageSiblings are the keys that show a mapping to be about an image.
+var imageSiblings = map[string]bool{"repository": true, "image": true, "registry": true, "newname": true, "newtag": true}
+
+// pinned is a whole value that is an image reference by a digest.
+var pinned = regexp.MustCompile(`^[^\s@]+@sha256:[0-9a-f]{64}$`)
+
+// walkYAML reads one node. An image is the text under a key "image". A
+// digest counts where the document shows it to be an image's: in a
+// reference that ends in it, or under "digest" in a mapping that names an
+// image. A digest anywhere else, such as a file's checksum, is not an
+// image.
+func (p *Project) walkYAML(n *yaml.Node, key, file string) {
+	switch n.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
+		for _, c := range n.Content {
+			p.walkYAML(c, key, file)
+		}
+	case yaml.MappingNode:
+		about := strings.HasPrefix(key, "image")
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			about = about || imageSiblings[strings.ToLower(n.Content[i].Value)]
+		}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
+			if about && digestKeys[k] && v.Kind == yaml.ScalarNode && digestIn.FindString(v.Value) == v.Value {
+				p.digest(v.Value, file+":"+strconv.Itoa(v.Line))
+				continue
+			}
+			p.walkYAML(v, k, file)
+		}
+	case yaml.ScalarNode:
+		where := file + ":" + strconv.Itoa(n.Line)
+		switch {
+		case key == "image" && n.Value != "":
+			// The value an alias stands for is read where it is written.
+			p.addImage(n.Value, where)
+		case pinned.MatchString(n.Value):
+			p.digest(n.Value[strings.Index(n.Value, "@")+1:], where)
+		}
+	}
+}
+
+func (p *Project) digest(d, where string) {
+	if _, ok := p.Digests[d]; !ok {
+		p.Digests[d] = where
+	}
+}
+
+var (
+	lineImage  = regexp.MustCompile(`^\s*(?:-\s+)?["']?image["']?\s*:\s*(.*?)\s*$`)
+	lineDigest = regexp.MustCompile(`^\s*(?:-\s+)?["']?(?:digest|newDigest)["']?\s*:\s*["']?(sha256:[0-9a-f]{64})["']?\s*$`)
+	linePinned = regexp.MustCompile(`[^\s@"']+@(sha256:[0-9a-f]{64})`)
+	anyImage   = regexp.MustCompile(`\bimage["']?\s*:\s*\S`)
+)
+
+// readYAMLLines reads a file that is not YAML by line. What it cannot make
+// out is recorded as unreadable, never dropped.
+func (p *Project) readYAMLLines(raw []byte, file string) {
 	for n, line := range strings.Split(string(raw), "\n") {
 		line = stripComment(line)
 		where := file + ":" + strconv.Itoa(n+1)
-		if m := yamlImage.FindStringSubmatch(line); m != nil {
-			p.addImage(m[1], where)
-			found = true
+		if m := lineImage.FindStringSubmatch(line); m != nil {
+			v := m[1]
+			if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+				v = v[1 : len(v)-1]
+			}
+			switch {
+			case v == "":
+				// A mapping follows on the next lines.
+			case strings.ContainsAny(v, " \t\"'[]{}$&*|>"):
+				p.Unreadable = append(p.Unreadable, where+": "+v)
+			default:
+				p.addImage(v, where)
+			}
 			continue
 		}
-		for _, d := range digestIn.FindAllString(line, -1) {
-			if _, ok := p.Digests[d]; !ok {
-				p.Digests[d] = where
-			}
-			found = true
+		if m := lineDigest.FindStringSubmatch(line); m != nil {
+			p.digest(m[1], where)
+			continue
+		}
+		if m := linePinned.FindStringSubmatch(line); m != nil {
+			p.digest(m[1], where)
+			continue
+		}
+		if anyImage.MatchString(line) {
+			p.Unreadable = append(p.Unreadable, where+": "+strings.TrimSpace(line))
 		}
 	}
-	return found
 }
 
 // stripComment cuts a YAML comment off a line: a "#" at its start or after

@@ -154,7 +154,7 @@ the lockfile or the one `-project` names, and compares them with the lockfile bo
 | A crate | A `Cargo.lock` has the crate at that version with that checksum | Fails: the crate is missing, or is there at another version or with another checksum |
 | A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no such package, or has one of that name from somewhere else. Warns when the package is a copy on disk, which is not compared |
 | A commit of a git repository, for any other library | Never yet | Warns that it could not be confirmed. AWS-LC and s2n-tls are listed this way |
-| An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image's digest. The registry it is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
+| An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
 | A file to download | Never: nothing says whether a project holds a copy | Warns, unless the block also comes in one of the forms above |
 
 A block that comes in several forms is installed when one of them is. When the project has no
@@ -163,7 +163,8 @@ Dockerfile and no YAML file that names an image, `verify` warns that it could no
 It does not pass in silence.
 
 **Every direct dependency must be accounted for.** It is a block, or the lockfile lists it
-under `unvetted` with that version. A direct dependency is a package that one of the project's
+under `unvetted` with that version. Only the block itself is spoken for: a second version of
+a block's crate, or another tag of its image, is a dependency like any other. A direct dependency is a package that one of the project's
 own packages in `Cargo.lock` depends on, or an image that a Dockerfile or the `image:` of a
 YAML file names. An image is listed by its name as written or in full, and by its tag or its
 digest. `Cargo.lock` does not say which packages are used only by tests or at build time, so
@@ -176,8 +177,12 @@ What this does not show:
 - **What the finished image holds.** The files say what the build asks for. Nobody has looked
   inside what it made.
 - **Other package managers.** Go, npm, Python, Java, Ruby and CMake files are found and not
-  read, and `verify` says so by name. The same goes for an image written with a variable, and
-  for a `Cargo.toml` that has no `Cargo.lock`.
+  read, and `verify` says so by name. The same goes for an image written with a variable or a
+  template, a `Cargo.toml` that has no `Cargo.lock`, a file that is a link, and a file over
+  8 MB.
+- **Images given in parts.** A Helm values file that gives a repository, a tag and a digest on
+  separate lines shows that a block is installed, by the digest. An image written that way
+  that is not a block is not listed as a direct dependency.
 - **Folders it skips:** any whose name starts with a dot, `node_modules`, `target` and
   `vendor`. An image that only a workflow under `.github/` names is not seen.
 
