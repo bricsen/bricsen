@@ -1,6 +1,7 @@
 package project
 
 import (
+	"sort"
 	"strings"
 	"testing"
 )
@@ -375,4 +376,105 @@ func TestTheRepositoryBesideADigestAsWritten(t *testing.T) {
 	if len(p.Images) != 0 || len(p.Unreadable) != 1 || p.Digests[sum] == "" {
 		t.Errorf("a registry to fill in: %+v, unreadable %q", p.Images, p.Unreadable)
 	}
+}
+
+// One source can have a patch for each version of a package, under keys
+// of their own. The lockfile follows the manifest when it has any of them.
+func TestPatchesForTwoVersionsOfAPackage(t *testing.T) {
+	manifest := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\n\n" +
+		"[patch.\"https://example.test/foo\"]\nfoo-one = { package = \"foo\", git = \"https://example.test/fork\", rev = \"aaaa111\" }\nfoo-two = { package = \"foo\", git = \"https://example.test/fork\", rev = \"bbbb222\" }\n"
+	lock := func(commit string) string {
+		return lockOf("foo 2.0.0 git+https://example.test/fork?rev=x#" + commit)
+	}
+	if got := staleOf(t, manifest, lock("bbbb2220000000000000000000000000000000000")); len(got) != 0 {
+		t.Errorf("the second patch is the one in use: %q", got)
+	}
+	if got := staleOf(t, manifest, lock("cccc3330000000000000000000000000000000000")); len(got) != 1 {
+		t.Errorf("neither patch: %q", got)
+	}
+}
+
+// A patch of crates.io to a commit is compared where the lockfile took
+// the package from git, and left alone where Cargo did not use the patch.
+func TestAPatchOfTheRegistry(t *testing.T) {
+	manifest := "[dependencies]\nfoo = \"1\"\n\n[patch.crates-io]\nfoo = { git = \"https://example.test/fork\", rev = \"beadfeed\" }\n"
+	git := func(commit string) string {
+		return lockOf("foo 1.0.0 git+https://example.test/fork?rev=x#" + commit)
+	}
+	if got := staleOf(t, manifest, git("beadfeed00000000000000000000000000000000")); len(got) != 0 {
+		t.Errorf("the patch's commit: %q", got)
+	}
+	if got := staleOf(t, manifest, git("deadbeef00000000000000000000000000000000")); len(got) != 1 {
+		t.Errorf("another commit: %q", got)
+	}
+	if got := staleOf(t, manifest, lockOf("foo 1.0.0")); len(got) != 0 {
+		t.Errorf("a patch Cargo did not use: %q", got)
+	}
+}
+
+// Two packages on disk can share a name. The version says which of them a
+// Cargo.toml is, and a version the lockfile does not have is out of date.
+func TestTwoPackagesOfOneName(t *testing.T) {
+	lock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"lib 1.0.0\",\n \"lib 2.0.0\",\n]\n" +
+		"\n[[package]]\nname = \"lib\"\nversion = \"1.0.0\"\ndependencies = [\n \"a\",\n]\n" +
+		"\n[[package]]\nname = \"lib\"\nversion = \"2.0.0\"\ndependencies = [\n \"b\",\n]\n" +
+		"\n[[package]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n" +
+		"\n[[package]]\nname = \"b\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	files := map[string]string{
+		"Cargo.toml":     "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlib = { path = \"one\" }\nlib2 = { package = \"lib\", path = \"two\" }\n",
+		"Cargo.lock":     lock,
+		"one/Cargo.toml": "[package]\nname = \"lib\"\nversion = \"1.0.0\"\n\n[dependencies]\na = \"1\"\n",
+		"two/Cargo.toml": "[package]\nname = \"lib\"\nversion = \"2.0.0\"\n\n[dependencies]\nb = \"1\"\n",
+	}
+	if p := scan(t, files); len(p.Stale) != 0 {
+		t.Errorf("each is its own package: %q", p.Stale)
+	}
+	files["two/Cargo.toml"] = strings.Replace(files["two/Cargo.toml"], "2.0.0", "3.0.0", 1)
+	if p := scan(t, files); len(p.Stale) != 1 || !strings.Contains(p.Stale[0], "two/Cargo.toml is lib 3.0.0, and Cargo.lock has lib 1.0.0, 2.0.0") {
+		t.Errorf("a version the lockfile does not have: %q", p.Stale)
+	}
+}
+
+// A repository and a tag as two fields are one image by tag, in a file
+// read whole and in a template. A tag beside a digest is no second image,
+// and a git checkout's repository and tag are no image.
+func TestARepositoryAndATagAsTwoFields(t *testing.T) {
+	const d = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	for _, template := range []string{"", "{{ if .Values.on }}\n"} {
+		p := scan(t, map[string]string{"values.yaml": template +
+			"one:\n  repository: mirror.test/cilium\n  tag: old\n" +
+			"two:\n  registry: quay.io\n  repository: cilium/cilium\n  tag: \"v1.20.6\"\n  digest: " + d + "\n" +
+			"source:\n  repository: https://example.test/charts.git\n  tag: v1\n" +
+			"three:\n  repository: mirror.test/other\n  tag: \"{{ .Chart.AppVersion }}\"\n"})
+		var got []string
+		for _, i := range p.Images {
+			got = append(got, i.Raw)
+		}
+		if want := []string{"mirror.test/cilium:old", "quay.io/cilium/cilium@" + d}; !sameSet(got, want) {
+			t.Errorf("template %q: got %q, want %q (unreadable %q)", template, got, want, p.Unreadable)
+		}
+	}
+}
+
+// A repository a mapping takes through a merge key is the one beside its
+// digest, and its own field comes before a merged one.
+func TestTheRepositoryThroughAMergeKey(t *testing.T) {
+	const d = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	p := scan(t, map[string]string{"values.yaml": "defaults: &defaults\n  repository: mirror.test/cilium\n" +
+		"image:\n  <<: *defaults\n  digest: " + d + "\n" +
+		"other:\n  <<: [*defaults]\n  repository: mirror.test/own\n  digest: " + d + "\n"})
+	var got []string
+	for _, i := range p.Images {
+		got = append(got, i.Raw)
+	}
+	if want := []string{"mirror.test/cilium@" + d, "mirror.test/own@" + d}; !sameSet(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func sameSet(a, b []string) bool {
+	a, b = append([]string(nil), a...), append([]string(nil), b...)
+	sort.Strings(a)
+	sort.Strings(b)
+	return strings.Join(a, "\n") == strings.Join(b, "\n")
 }

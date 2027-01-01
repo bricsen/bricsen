@@ -61,6 +61,11 @@ type cargoManifest struct {
 	// each of which can put another package in place of the one a
 	// dependency asks for.
 	patches []cargoPatch
+	// version is the package's own version, where the file writes it.
+	// versionShared says the file takes it from its workspace, whose
+	// Cargo.toml has it as sharedVersion.
+	version, sharedVersion string
+	versionShared          bool
 }
 
 var exactVersion = regexp.MustCompile(`^=\s*([0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*)$`)
@@ -88,6 +93,12 @@ func parseCargoToml(raw []byte) (cargoManifest, error) {
 	}
 	if pkg, ok := doc["package"].(map[string]any); ok {
 		m.name, _ = pkg["name"].(string)
+		switch v := pkg["version"].(type) {
+		case string:
+			m.version = v
+		case map[string]any:
+			m.versionShared, _ = v["workspace"].(bool)
+		}
 	}
 	listed := func(in map[string]any, conditional bool) {
 		for _, t := range depTables {
@@ -104,6 +115,9 @@ func parseCargoToml(raw []byte) (cargoManifest, error) {
 	}
 	if ws, ok := doc["workspace"].(map[string]any); ok {
 		m.workspace = true
+		if pkg, ok := ws["package"].(map[string]any); ok {
+			m.sharedVersion, _ = pkg["version"].(string)
+		}
 		for _, d := range readDeps(ws["dependencies"], false, false) {
 			m.shared[d.key] = d
 		}
@@ -174,22 +188,31 @@ func readDeps(table any, conditional, dev bool) []tomlDep {
 	return out
 }
 
-// patchFor gives what a [patch] table of the file puts in place of the
-// package taken from the git repository, if one does. A patch is for one
-// source: [patch.crates-io] does not reach a package asked for from git.
-func (m *cargoManifest) patchFor(pkg, git string) (tomlDep, bool) {
-	same := func(a, b string) bool {
-		clean := func(s string) string {
-			return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "/"), ".git")
-		}
-		return clean(a) == clean(b)
+// patchFor gives what the [patch] tables of the file put in place of the
+// package taken from the git repository, or from crates.io where git is
+// empty. A patch is for one source: [patch.crates-io] does not reach a
+// package asked for from git. One source can have several entries for a
+// package, one for each version of it, and the file does not say which
+// version each is, so all of them are given.
+func (m *cargoManifest) patchFor(pkg, git string) []tomlDep {
+	clean := func(s string) string {
+		return strings.TrimSuffix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "/"), ".git")
 	}
+	var out []tomlDep
 	for _, p := range m.patches {
-		if p.to.pkg == pkg && (p.source == "" || git != "" && same(p.source, git)) {
-			return p.to, true
+		if p.to.pkg != pkg {
+			continue
+		}
+		switch {
+		case git == "":
+			if s := clean(p.source); s == "crates-io" || s == "https://github.com/rust-lang/crates.io-index" {
+				out = append(out, p.to)
+			}
+		case p.source == "" || clean(p.source) == clean(git):
+			out = append(out, p.to)
 		}
 	}
-	return tomlDep{}, false
+	return out
 }
 
 // compareCargo says where a Cargo.toml and the Cargo.lock at or above it
@@ -228,6 +251,11 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 		root := manifests[path.Dir(lock)]
 		shared := root.shared
 		var own *Package
+		var named []string
+		version := m.version
+		if m.versionShared {
+			version = root.sharedVersion
+		}
 		byName := map[string][]Package{}
 		for i := range packages {
 			pkg := &packages[i]
@@ -235,9 +263,18 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 				continue
 			}
 			byName[pkg.Name] = append(byName[pkg.Name], *pkg)
+			// Two packages on disk can share a name, and then the version
+			// tells which of them this Cargo.toml is.
 			if pkg.Source == "" && pkg.Name == m.name {
-				own = pkg
+				named = append(named, pkg.Version)
+				if own == nil || version != "" && pkg.Version == version {
+					own = pkg
+				}
 			}
+		}
+		if own != nil && version != "" && own.Version != version {
+			stale = append(stale, fmt.Sprintf("%s is %s %s, and %s has %s %s", file, m.name, version, lock, m.name, strings.Join(named, ", ")))
+			continue
 		}
 		if own == nil {
 			unmatched = append(unmatched, fmt.Sprintf("%s (%s has no package named %s)", file, lock, m.name))
@@ -299,30 +336,52 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 			// A patch for the repository the package is asked from puts
 			// what it asks for in place of the line's own repository and
 			// commit. It may ask for no commit at all.
-			wantRev, patched := d.rev, false
-			if d.rev != "" {
-				p, ok := root.patchFor(d.pkg, d.git)
-				if !ok {
-					p, ok = m.patchFor(d.pkg, d.git)
+			// A patch of crates.io is compared too, where the lockfile
+			// took the package from git: Cargo leaves a patch unused when
+			// its version does not fit, so a package still from the
+			// registry is no finding.
+			wantRevs, patched, ifGit := []string{d.rev}, false, false
+			if d.rev != "" || d.git == "" {
+				ps := root.patchFor(d.pkg, d.git)
+				if len(ps) == 0 {
+					ps = m.patchFor(d.pkg, d.git)
 				}
-				if ok {
-					wantRev, patched = p.rev, true
+				if len(ps) > 0 {
+					wantRevs, patched, ifGit = nil, true, d.git == ""
+					for _, p := range ps {
+						wantRevs = append(wantRevs, p.rev)
+					}
 				}
+			}
+			wantRev := strings.Join(wantRevs, " or ")
+			follows := func(commit, source string) bool {
+				for _, r := range wantRevs {
+					if r == "" || sameRev(r, commit, source) {
+						return true
+					}
+				}
+				return false
 			}
 			// One package of the lockfile has to be what the line asks
 			// for: the version and the commit both, where it gives both.
 			var versions, commits, elsewhere []string
-			exact, rev, both := d.exact == "", wantRev == "", false
+			free := false // no commit is asked for
+			for _, r := range wantRevs {
+				free = free || r == ""
+			}
+			exact, rev, both := d.exact == "", free, false
 			for _, c := range chosen[d.pkg] {
 				versions = append(versions, c.Version)
 				// Cargo leaves build metadata, the part from a +, out of
 				// the comparison.
 				e := d.exact == "" || withoutBuild(c.Version) == withoutBuild(d.exact)
-				r := wantRev == ""
+				r := free
 				switch _, commit, ok := c.Git(); {
 				case ok:
 					commits = append(commits, commit)
-					r = r || sameRev(wantRev, commit, c.Source)
+					r = r || follows(commit, c.Source)
+				case ifGit:
+					r = true
 				case c.Source != "":
 					elsewhere = append(elsewhere, describeSource(c))
 				}

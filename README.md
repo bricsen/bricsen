@@ -206,7 +206,7 @@ the lockfile or the one `-project` names, and compares them with the lockfile bo
 | A crate | A `Cargo.lock` has the crate at that version with that checksum | Fails: the crate is missing, or is there at another version or with another checksum |
 | A commit of a git repository, for a Rust library | A `Cargo.lock` takes a package with the block's name from that repository at that commit | Fails when a `Cargo.lock` has no package of the block's name from that commit, even if it takes other packages from it, or has one of the block's name from somewhere else. Warns when the package is a copy on disk, which is not compared |
 | A commit of a git repository, for any other library | Never yet | Warns that it could not be confirmed. AWS-LC and s2n-tls are listed this way |
-| An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
+| An image | A Dockerfile's `FROM` or `COPY --from`, or a YAML file, names the image by its digest. In YAML that is a reference ending in the digest, or a `digest:` beside the image's repository, as Helm values and kustomizations write it. A `repository:` and a `tag:` as two fields, with no digest, are read as the image by that tag. A digest anywhere else, such as a file's checksum, does not count. The registry the image is pulled from does not matter | Fails: no file names it, or a file names the same image by a tag or by another digest. A tag can be moved to other bytes |
 | A file to download | Never: nothing says whether a project holds a copy | Warns, unless the block also comes in one of the forms above |
 
 **An image is named by the block's digest wherever it is named.** Nothing here reads which
@@ -233,7 +233,9 @@ the package of its name in the `Cargo.lock` at or above it, and `verify` fails w
   package the lockfile has for that dependency is both, or the lockfile has it from a
   registry where a commit was asked for. Where a `[patch]` table for that repository names
   the package, what the patch asks for is compared in place of the line's own repository
-  and commit, and a `[replace]` entry for the package is not compared.
+  and commit, and a `[replace]` entry for the package is not compared. A `[patch.crates-io]`
+  entry with a `rev` is compared where the lockfile took the package from git;
+- `Cargo.toml` states a version for its own package that the lockfile does not have it at.
 
 It does not resolve version ranges: `serde = "1"` with a lockfile at 1.0.100 passes whatever
 Cargo would pick today. A `rev` the lockfile repeats counts as followed, so a lockfile edited
