@@ -403,3 +403,15 @@ func TestOtherBytesBesideAMirroredBlock(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// The same when the mirror is named in a values file, repository and
+// digest as two fields.
+func TestOtherBytesBesideAMirrorNamedInTwoFields(t *testing.T) {
+	p := images("mirror.test/cilium:old")
+	p.Digests[imageSum] = "values.yaml:4"
+	p.DigestRepos = map[string][]string{imageSum: {"mirror.test/cilium"}}
+	got, _ := Used(usageInput("open", nil, imageA), p)
+	if codeList(got) != "FAIL block-beside-other-bytes" {
+		t.Errorf("%v", got)
+	}
+}

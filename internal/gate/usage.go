@@ -444,6 +444,9 @@ func lookFor(p *project.Project, block string, a doc.Artifact, rust bool) looked
 				repos[img.Repo] = true
 			}
 		}
+		for _, repo := range p.DigestRepos[a.Digest] {
+			repos[repo] = true
+		}
 		var is, named, others []string
 		var beside []project.Image
 		for _, img := range p.Images {

@@ -326,6 +326,10 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 				continue
 			}
 			if len(chosen[d.pkg]) == 0 {
+				// The dependency named is no package of the lockfile, so
+				// there is nothing to compare, and Cargo would write the
+				// file again.
+				stale = append(stale, fmt.Sprintf("%s lists %s among the dependencies of %s and has no such package", lock, d.pkg, m.name))
 				continue
 			}
 			var versions, commits, elsewhere []string
@@ -387,8 +391,10 @@ var hexRev = regexp.MustCompile(`^[0-9a-fA-F]{4,40}$`)
 // or a name such as refs/pull/493/head, which the lockfile keeps in the
 // source beside the commit the name stood for.
 func sameRev(rev, commit, source string) bool {
-	if hexRev.MatchString(rev) && strings.HasPrefix(commit, strings.ToLower(rev)) {
-		return true
+	if hexRev.MatchString(rev) {
+		// The source repeats the rev as written, so for a commit only the
+		// commit itself can answer.
+		return strings.HasPrefix(commit, strings.ToLower(rev))
 	}
 	query := source
 	if i := strings.IndexByte(query, '?'); i >= 0 {

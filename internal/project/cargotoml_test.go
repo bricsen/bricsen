@@ -192,3 +192,36 @@ func TestAGitDependencyTheLockfileTakesFromARegistry(t *testing.T) {
 		t.Errorf("with a patch table: %q", got)
 	}
 }
+
+// A dependency the lockfile names and does not hold is not a comparison
+// that passed.
+func TestADependencyTheLockfileNamesAndDoesNotHold(t *testing.T) {
+	lock := "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\n \"foo 1.2.3\",\n]\n" +
+		"\n[[package]]\nname = \"foo\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+	got := staleOf(t, "[dependencies]\nfoo = \"=1.2.3\"\n", lock)
+	if len(got) != 1 || !strings.Contains(got[0], "has no such package") {
+		t.Errorf("%q", got)
+	}
+}
+
+// The source repeats the rev as written. For a commit, only the commit the
+// lockfile resolved to answers.
+func TestACommitIsNotAnsweredByItsOwnName(t *testing.T) {
+	dep := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\n"
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=c0ffee#deadbeef00000000000000000000000000000000")); len(got) != 1 {
+		t.Errorf("%q", got)
+	}
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=c0ffee#c0ffee0000000000000000000000000000000000")); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+}
+
+// A values file that writes repository and digest as two fields names
+// that repository for the digest.
+func TestTheRepositoryBesideADigestField(t *testing.T) {
+	const sum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	p := scan(t, map[string]string{"values.yaml": "image:\n  registry: mirror.test\n  repository: cilium\n  digest: " + sum + "\n"})
+	if got := p.DigestRepos[sum]; len(got) != 1 || got[0] != "mirror.test/cilium" {
+		t.Errorf("%q", got)
+	}
+}

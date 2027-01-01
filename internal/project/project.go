@@ -97,6 +97,9 @@ type Project struct {
 	// file or a kustomization gives a digest on a line of its own. A
 	// digest counts only where the file shows it to be an image's.
 	Digests map[string]string
+	// DigestRepos are the repositories a values file names beside a
+	// digest written by itself (repository: and digest: as two fields).
+	DigestRepos map[string][]string
 	// Unreadable are image references written with a variable, as
 	// "where: reference". What they name is known only when the file is used.
 	Unreadable []string
@@ -133,7 +136,7 @@ const largest = 8 << 20
 // Scan reads the project in dir. Folders whose name starts with a dot are
 // not read, nor are node_modules, target and vendor.
 func Scan(dir string) (*Project, error) {
-	p := &Project{Dir: dir, Digests: map[string]string{}}
+	p := &Project{Dir: dir, Digests: map[string]string{}, DigestRepos: map[string][]string{}}
 	cargoToml := map[string]bool{}
 	manifests := map[string]cargoManifest{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -517,6 +520,9 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 			k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
 			if about && digestKeys[k] && v.Kind == yaml.ScalarNode && digestIn.FindString(v.Value) == v.Value {
 				p.digest(v.Value, file+":"+strconv.Itoa(v.Line))
+				if repo := repositoryBeside(n); repo != "" {
+					p.DigestRepos[v.Value] = append(p.DigestRepos[v.Value], repo)
+				}
 				continue
 			}
 			p.walkYAML(v, k, file, left)
@@ -530,6 +536,29 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 			p.digest(n.Value[strings.Index(n.Value, "@")+1:], where)
 		}
 	}
+}
+
+// repositoryBeside gives the repository a mapping names in its own
+// repository field, with its registry field in front when it has one.
+func repositoryBeside(n *yaml.Node) string {
+	var registry, repository string
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if v := n.Content[i+1]; v.Kind == yaml.ScalarNode {
+			switch strings.ToLower(n.Content[i].Value) {
+			case "registry":
+				registry = strings.TrimSpace(v.Value)
+			case "repository":
+				repository = strings.TrimSpace(v.Value)
+			}
+		}
+	}
+	if repository == "" {
+		return ""
+	}
+	if registry != "" {
+		repository = strings.TrimSuffix(registry, "/") + "/" + repository
+	}
+	return ParseImage(repository).Repo
 }
 
 func (p *Project) digest(d, where string) {
