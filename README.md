@@ -27,6 +27,94 @@ it and by whom, and where it stops.
 Bricsen does not hold the blocks themselves. Code stays where it is published and is pinned by
 digest or commit.
 
+## Getting started
+
+This takes a project from nothing to a check that passes. It needs Go to build the tool, since
+no release has been made yet.
+
+**1. Install the tool.**
+
+```
+go install github.com/bricsen/bricsen/cmd/bricsen@main
+```
+
+Or build it from a clone of this repository with `go build -o bricsen ./cmd/bricsen`.
+
+**2. Write the project's policy**, `bricsen.policy.yaml`, at the top of the project. It says
+how strict to be, whose signatures count and for which evidence levels, and what evidence each
+kind of block needs. This one trusts what Bricsen itself signs:
+
+```yaml
+schema: bricsen/policy/v0
+trust: trusted-preferred        # or trusted-only, or open
+attestors:
+  # Bricsen re-runs proofs itself and signs what it reproduced.
+  - id: registry-curator
+    identity: https://github.com/bricsen/bricsen/.github/workflows/attest.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+    levels: [proven, audited, fuzzed, tested]
+  # Bricsen's reading of other people's public reports, for the blocks it
+  # described itself. It ran no proof there, so it does not back "proven".
+  - id: registry-describer
+    identity: https://github.com/bricsen/bricsen/.github/workflows/describe.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+    levels: [audited, fuzzed, tested]
+require:
+  - capability: serialization.*
+    min_evidence: fuzzed
+```
+
+A policy with no attestors is accepted, and then every claim counts as `asserted`. Start with
+`trusted-preferred`: under `trusted-only`, a block whose publisher signs nothing cannot be
+chosen at all ([where a block's files came from](#where-a-blocks-files-came-from)), which
+today rules out most of the networking blocks. [`examples/bricsen.policy.yaml`](examples/bricsen.policy.yaml)
+shows the other fields.
+
+**3. Choose a block for each need.** The public index is `oci://ghcr.io/bricsen/index`, and
+it needs no login. A need is named by a capability term from
+[`spec/capabilities.yaml`](spec/capabilities.yaml):
+
+```
+bricsen resolve -index oci://ghcr.io/bricsen/index -capability serialization.toml.parse -language rust -lock bricsen.lock
+```
+
+This prints the choice, the block's known hazards and the conditions it leaves to the caller,
+writes the entry into `bricsen.lock`, and says what to write in the project's own files for
+each form the block comes in. Once the lockfile exists, later commands find the index through
+it and need no `-index`. An agent does this step through [the MCP server](#for-agents-the-mcp-server),
+which can also search and describe.
+
+**4. Handle what the block asks of its caller**, in the project's code, and only then record
+it by resolving again with `-acknowledge ID` for a hazard or `-ensure CONDITION` for a
+condition ([choosing a block](#choosing-a-block)).
+
+**5. Add the block to the project**, in one of the forms step 3 printed, such as a line in
+`Cargo.toml` or an image named with its digest, and build so that `Cargo.lock` is up to date.
+`verify` reads `Cargo.lock`, not `Cargo.toml`.
+
+**6. List the dependencies that are not blocks**, each with the reason it is there:
+
+```
+bricsen unvetted -reason "No block offers an HTTP server yet"
+```
+
+**7. Check.**
+
+```
+bricsen verify
+```
+
+It exits 0 when the build may go on, 1 when it may not, and 2 when the check could not run.
+Warnings do not fail it. Expect some that nothing in the project can remove, such as
+`origin-not-shown` for a block whose publisher signs nothing, and `unvetted` for each
+dependency listed in step 6. [The gate](#the-gate) says what each finding means at each trust
+level.
+
+**8. Run the same check on every build**, with [the GitHub Action](#in-a-projects-workflow).
+
+After the policy changes, run `bricsen update`: it makes every choice again under the new
+policy and says what changed ([moving to a newer index](#moving-to-a-newer-index)).
+
 ## Evidence levels
 
 | Level | Meaning |
@@ -458,14 +546,18 @@ stdout. It takes the same `-policy`, `-index` and attestation flags as `resolve`
 
 ```json
 {"mcpServers": {"bricsen": {"command": "bricsen",
-  "args": ["mcp", "-index", "path/to/index", "-attestations", "path/to/bundles", "-lock", "bricsen.lock"]}}}
+  "args": ["mcp", "-index", "oci://ghcr.io/bricsen/index", "-lock", "bricsen.lock"]}}}
 ```
+
+That reads the public index. A folder works too, with `-attestations` for its signed files.
+The server starts in a project that has no policy yet, and then every call answers with what
+a policy is and where to begin, until the file is written.
 
 | Tool | What it does |
 |---|---|
 | `search` | Finds blocks by words, capability, where they fit, language, target or kind. Its order means nothing. |
 | `describe` | Shows one block whole: the manifest in the publisher's words, what each claim is worth under the project's policy, and everything a caller must do itself. |
-| `resolve` | Chooses the block for a request and returns the lockfile entry. |
+| `resolve` | Chooses the block for a request and returns the lockfile entry, and under `install` what to write in the project's files for each form the block comes in. |
 
 `resolve` runs the same code as the command, so an agent and a person get the same block for the
 same request, policy, index and date. Its answer carries the chosen block's hazards and caller
