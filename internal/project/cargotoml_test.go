@@ -1,6 +1,7 @@
 package project
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -477,4 +478,24 @@ func sameSet(a, b []string) bool {
 	sort.Strings(a)
 	sort.Strings(b)
 	return strings.Join(a, "\n") == strings.Join(b, "\n")
+}
+
+// Merges deeper than are followed may hold the repository, so the digest's
+// repository is said to be unreadable, not taken to be none.
+func TestMergeKeysTooDeepToFollow(t *testing.T) {
+	const d = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	var b strings.Builder
+	b.WriteString("m0: &m0\n  repository: mirror.test/cilium\n")
+	for i := 1; i <= 12; i++ {
+		fmt.Fprintf(&b, "m%d: &m%d\n  <<: *m%d\n", i, i, i-1)
+	}
+	b.WriteString("image:\n  <<: *m12\n  digest: " + d + "\n")
+	p := scan(t, map[string]string{"values.yaml": b.String()})
+	found := false
+	for _, u := range p.Unreadable {
+		found = found || strings.Contains(u, "the repository beside digest "+d)
+	}
+	if !found || len(p.Images) != 0 {
+		t.Errorf("images %v, unreadable %q, not read %q", p.Images, p.Unreadable, p.NotRead)
+	}
 }

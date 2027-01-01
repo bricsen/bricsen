@@ -522,8 +522,10 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 		}
 		// The repository is the same for every field of the mapping, so
 		// it is made out once.
-		fields := imageFields(n, 0)
+		fields, whole := imageFields(n, 0, left)
 		repo, known := repositoryBeside(fields)
+		// Merged mappings too deep to follow may hold the repository.
+		known = known && whole
 		byDigest := false
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
@@ -576,12 +578,25 @@ func isSplitRepository(repo string) bool {
 // imageFields gives a mapping's registry, repository, tag and digest
 // fields, by name. A field the mapping takes from another through a merge
 // key ("<<") counts where the mapping does not write its own, and of two
-// merged mappings the first one's.
-func imageFields(n *yaml.Node, depth int) map[string]*yaml.Node {
-	out := map[string]*yaml.Node{}
-	if n == nil || n.Kind != yaml.MappingNode || depth > 8 {
-		return out
+// merged mappings the first one's. Reading a merged mapping is counted
+// against the file's bound, as following an alias is. whole is false where
+// the merges go deeper than is followed, or in a ring, so that a field may
+// be missing.
+func imageFields(n *yaml.Node, depth int, left *int) (out map[string]*yaml.Node, whole bool) {
+	out = map[string]*yaml.Node{}
+	if n == nil || n.Kind != yaml.MappingNode {
+		return out, true
 	}
+	if depth > 8 {
+		return out, false
+	}
+	if depth > 0 {
+		*left -= 1 + len(n.Content)/2
+		if *left < 0 {
+			return out, false
+		}
+	}
+	whole = true
 	var merged []*yaml.Node
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
@@ -611,13 +626,15 @@ func imageFields(n *yaml.Node, depth int) map[string]*yaml.Node {
 		}
 	}
 	for _, m := range merged {
-		for k, v := range imageFields(m, depth+1) {
-			if out[k] == nil {
-				out[k] = v
+		from, all := imageFields(m, depth+1, left)
+		whole = whole && all
+		for _, k := range []string{"registry", "repository", "tag", "digest"} {
+			if out[k] == nil && from[k] != nil {
+				out[k] = from[k]
 			}
 		}
 	}
-	return out
+	return out, whole
 }
 
 // repositoryBeside gives the repository a mapping names in its own
