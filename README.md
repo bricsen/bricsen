@@ -626,6 +626,16 @@ in `attest.yml`, the statements are written unsigned on every run, signed only
 when someone starts the workflow by hand on `main` and asks for it, and added
 to `signed/` by a pull request, as `NAME-VERSION.curator.sigstore.json`.
 
+A description that turns out wrong is corrected in place, with a line in its
+first lines that says what changed and when. A statement names the exact
+manifest it is about, so the corrected one needs a new signature: start the
+workflow with `block` set to that `NAME@VERSION`, which signs it alone. Until
+its bundle is in `signed/` the block's claims count as asserted. A lockfile
+that names a registry index keeps the earlier wording, since that index never
+changes. Against the new index `verify` fails it with `manifest-changed`, and
+`bricsen update` moves it over and drops what it had accepted for the block,
+so that the project reads the corrected hazards again.
+
 It is a separate workflow file so that a policy can tell the two apart. The
 example policy trusts `attest.yml` for proofs it re-ran and `describe.yml` for
 audited, fuzzed and tested, so a project can keep one and drop the other.

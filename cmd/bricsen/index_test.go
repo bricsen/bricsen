@@ -128,6 +128,15 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 	}
 }
 
+// resigning names the descriptions that were corrected and whose new
+// signature is not in signed/ yet. A statement names the exact manifest it
+// is about, so the one signed for the earlier wording backs nothing here,
+// and until the new one lands every claim of the block is an assertion.
+// Signing happens on main, after the correction merges, so a correction and
+// its signature cannot arrive in one pull request. Empty this when the
+// bundle is added.
+var resigning = map[string]bool{"rustls@0.23.49": true}
+
 // The blocks Bricsen described itself. Bricsen signed, as curator, that it
 // checked each description against the public documents it rests on. Under
 // the example policy, which trusts that workflow for audited, fuzzed and
@@ -168,7 +177,7 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 		}
 		for _, c := range m.Claims {
 			want := c.Evidence
-			if c.Evidence == "proven" {
+			if c.Evidence == "proven" || resigning[ref] {
 				want = "asserted"
 			}
 			if l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence); l.Any != want || l.FirstHand != "asserted" {
