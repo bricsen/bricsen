@@ -136,6 +136,15 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 // stays an assertion: Bricsen ran no proof. No project signed its manifest,
 // so only Cilium, whose build signed the image the manifest pins, has its
 // origin shown, as described by a curator.
+// resigning names the descriptions that were corrected and whose new
+// signature is not in signed/ yet. A statement names the exact manifest it
+// is about, so the one signed for the earlier wording backs nothing here,
+// and until the new one lands every claim of the block is an assertion.
+// Signing happens on main, after the correction merges, so a correction and
+// its signature cannot arrive in one pull request. Empty this when the
+// bundle is added.
+var resigning = map[string]bool{"rustls@0.23.49": true}
+
 func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 	var notes strings.Builder
 	w, err := loadWorld(sources{
@@ -168,7 +177,7 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 		}
 		for _, c := range m.Claims {
 			want := c.Evidence
-			if c.Evidence == "proven" {
+			if c.Evidence == "proven" || resigning[ref] {
 				want = "asserted"
 			}
 			if l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence); l.Any != want || l.FirstHand != "asserted" {

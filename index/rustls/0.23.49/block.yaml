@@ -1,5 +1,7 @@
 # Written by Bricsen from rustls's public documents, read on 2026-12-31. The rustls project has
 # not reviewed this file and has not signed it. Each claim says where its words come from.
+# Corrected on 2027-01-01: the hazard brings-no-cryptography pointed to the aws-lc block without
+# saying that it is another version of AWS-LC than the one this crate builds with.
 schema: bricsen/manifest/v0
 block:
   name: rustls
@@ -56,8 +58,8 @@ limitations:
     text: The one audit covers version 0.16.0, from 2020. The library has been reworked many times since. The cryptography provider the crate now uses by default, aws-lc-rs, was not part of that audit.
   - id: brings-no-cryptography
     kind: hazard
-    text: rustls implements the TLS protocol and takes its cryptography from a provider crate. How secure a connection is depends on that provider as much as on this crate.
-    caller_must: Choose a provider and keep it patched. This block says nothing about any provider. The aws-lc block describes the library behind one of them.
+    text: "rustls implements the TLS protocol and takes its cryptography from a provider crate. How secure a connection is depends on that provider as much as on this crate. The default provider, aws-lc-rs, builds the C library AWS-LC from the copy inside the aws-lc-sys crate, so the version of AWS-LC in a build is the one that crate carries. On 2027-01-01 rustls 0.23.49 asked for aws-lc-rs 1.18 or newer, the newest aws-lc-rs was 1.20.0, and the aws-lc-sys 0.48.0 it asks for carried AWS-LC 5.16.0."
+    caller_must: "Choose a provider and keep it patched. This block says nothing about any provider. Bricsen's aws-lc block describes AWS-LC 5.19.0, which is not the version this crate builds with, so do not take that block as a description of the provider, and do not record it for this crate's cryptography. To see what a project builds, read which aws-lc-sys its Cargo.lock names."
   - id: advisories-since-the-audit
     kind: behavior
     text: "The OSV database holds seven vulnerabilities for rustls published after the audit, each under two identifiers. Four are from October 2026: master secrets shown in debug output, memory use when decompressing certificates, buffered data exposed after an ECH rejection, and a poisoned key-exchange cache. On 2026-12-31 a query of OSV for the crate at 0.23.49 returned none."
