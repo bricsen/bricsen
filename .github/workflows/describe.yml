@@ -1,0 +1,159 @@
+name: Attest to Bricsen's descriptions
+
+# Some blocks in the index were described by Bricsen, from their projects'
+# public documents, and not by their publishers. scripts/described.txt lists
+# them. This workflow writes a statement about each, in the role of curator:
+# Bricsen read the documents a claim rests on and checked the manifest's
+# words against them. It did not audit, fuzz or test anything itself, so the
+# basis is "recorded", and it leaves out every claim stated as proven, since
+# it ran no proof. scripts/described_statement.py holds those rules.
+#
+# Nothing from a manifest is run here. The statement follows from the index
+# and the list alone. "statement" writes it unsigned on every run, so that a
+# pull request shows exactly what would be signed. "sign" signs it with
+# Sigstore, and is the only job with a signing identity.
+#
+# A signature goes into a public log, names this workflow, and cannot be
+# removed. So "sign" runs only when someone starts the workflow by hand on
+# the main branch and asks for it. It never runs for a pull request.
+#
+# This is a different workflow file from attest.yml on purpose: a project's
+# policy names the signer by its file, so it can trust Bricsen's re-runs of
+# proofs without trusting its reading of other people's reports, or the
+# other way round.
+
+on:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the statements. The log entry is public and permanent.
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "index/**"
+      - "scripts/described.txt"
+      - "scripts/described_statement.py"
+      - "scripts/rerun_statement.requirements.txt"
+      - ".github/workflows/describe.yml"
+
+permissions: {}
+
+concurrency:
+  group: describe-${{ github.ref }}
+  # Only a pull request's run gives way to a newer one. A run that is signing
+  # is never cancelled: that could leave a log entry whose bundle was not kept.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  list:
+    name: Blocks Bricsen described
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      blocks: ${{ steps.find.outputs.blocks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
+      - id: find
+        # A name that is not a plain NAME@VERSION is dropped before it can
+        # reach another job.
+        run: |
+          blocks=$(python scripts/described_statement.py --list |
+            jq -c '[.[] | select(test("^[a-z0-9][a-z0-9-]*@[0-9A-Za-z.+-]+$"))]')
+          echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
+          echo "$blocks"
+
+  statement:
+    name: Description of ${{ matrix.block }}
+    needs: list
+    if: needs.list.outputs.blocks != '[]'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        block: ${{ fromJSON(needs.list.outputs.blocks) }}
+    env:
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
+      - name: Write the unsigned statement
+        # With the same expiry as "sign" gives, so that this is what would be signed.
+        run: |
+          python scripts/described_statement.py "$BLOCK" > "$RUNNER_TEMP/args"
+          go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
+          xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
+            -expires "$(date -u -d '+1 year' +%F)" \
+            > "$RUNNER_TEMP/statement.json"
+          cat "$RUNNER_TEMP/statement.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: description-${{ matrix.block }}
+          path: ${{ runner.temp }}/statement.json
+          retention-days: 30
+
+  sign:
+    name: Sign the description of ${{ matrix.block }}
+    needs: list
+    # By hand, on main, and asked for. The identity that signs is this
+    # workflow file at refs/heads/main, which is what a policy trusts.
+    if: >-
+      ${{ needs.list.outputs.blocks != '[]'
+      && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sign }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # the identity Sigstore turns into a signing certificate
+    strategy:
+      fail-fast: false
+      matrix:
+        block: ${{ fromJSON(needs.list.outputs.blocks) }}
+    env:
+      BLOCK: ${{ matrix.block }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache is restored in this job: what is built here signs.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
+      - name: Sign the statement
+        run: |
+          python scripts/described_statement.py "$BLOCK" > "$RUNNER_TEMP/args"
+          go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
+          mkdir "$RUNNER_TEMP/signed"
+          xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
+            -expires "$(date -u -d '+1 year' +%F)" \
+            -sign -out "$RUNNER_TEMP/signed/${BLOCK%@*}-${BLOCK#*@}.curator.sigstore.json"
+      - name: Keep the signed statement
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: signed-description-${{ matrix.block }}
+          path: ${{ runner.temp }}/signed/
+          if-no-files-found: ignore
+          retention-days: 90

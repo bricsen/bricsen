@@ -12,6 +12,12 @@ attestors:
     identity: https://github.com/thepolytheist/pruvo/.github/workflows/release.yml@refs/heads/main
     issuer: https://token.actions.githubusercontent.com
     levels: [fuzzed, tested]
+  - id: registry-describer
+    # The registry's reading of other people's public reports, for the blocks it
+    # described itself. It ran no proof there, so it does not back "proven".
+    identity: https://github.com/bricsen/bricsen/.github/workflows/describe.yml@refs/heads/main
+    issuer: https://token.actions.githubusercontent.com
+    levels: [audited, fuzzed, tested]
 require:
   - capability: transport.*
     min_evidence: audited
