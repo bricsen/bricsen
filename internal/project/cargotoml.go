@@ -40,9 +40,11 @@ type cargoManifest struct {
 	deps []tomlDep
 	// shared is [workspace.dependencies], by key.
 	shared map[string]tomlDep
-	// patched: the file has a [patch] or [replace] table, which can put
-	// any package in another's place.
-	patched bool
+	// patched: the packages a [patch] or [replace] table of the file
+	// names, each of which it can put in place of the one a dependency
+	// asks for. "*" stands for all, where the table is written in a way
+	// this reader does not take apart.
+	patched map[string]bool
 }
 
 var (
@@ -127,6 +129,7 @@ func splitDotted(s string) []string {
 func parseCargoToml(raw []byte) cargoManifest {
 	m := cargoManifest{shared: map[string]tomlDep{}}
 	section, kind, conditional, one := "", "", false, ""
+	overrides := 0 // in a patch table: 1 one line per package, 2 one package
 	var cur *tomlDep
 	flush := func() {
 		if cur == nil {
@@ -165,13 +168,26 @@ func parseCargoToml(raw []byte) cargoManifest {
 		if strings.HasPrefix(line, "[[") {
 			flush()
 			section, kind, one = "", "", ""
+			overrides = 0
 			continue
 		}
 		if g := tomlTable.FindStringSubmatch(line); g != nil {
 			flush()
 			section = strings.TrimSpace(g[1])
-			if first := splitDotted(section)[0]; first == "patch" || first == "replace" {
-				m.patched = true
+			overrides = 0
+			if parts := splitDotted(section); parts[0] == "patch" || parts[0] == "replace" {
+				// [patch.SOURCE] and [replace] hold one line per package;
+				// [patch.SOURCE.NAME] and [replace.NAME] are one package.
+				at := map[string]int{"patch": 2, "replace": 1}[parts[0]]
+				switch {
+				case len(parts) == at:
+					overrides = 1
+				case len(parts) > at:
+					overrides = 2
+					m.patch(parts[at])
+				default:
+					m.patch("*")
+				}
 			}
 			var ok bool
 			kind, conditional, one, ok = depTable(section)
@@ -188,6 +204,16 @@ func parseCargoToml(raw []byte) cargoManifest {
 			continue
 		}
 		key, dotted, value := strings.Trim(g[1], `"'`), g[2], g[3]
+		if overrides > 0 {
+			if overrides == 1 {
+				m.patch(key)
+			}
+			// The line may give the package another name than its key.
+			if p := tomlPackage.FindStringSubmatch(key + dotted + " = " + value); p != nil {
+				m.patch(p[1])
+			}
+			continue
+		}
 		switch {
 		case section == "package" && key == "name" && dotted == "":
 			m.name = strings.Trim(strings.TrimSpace(value), `"'`)
@@ -218,6 +244,23 @@ func parseCargoToml(raw []byte) cargoManifest {
 	}
 	flush()
 	return m
+}
+
+// patch notes a package that a [patch] or [replace] table names. A
+// [replace] key carries the version after a colon or an @.
+func (m *cargoManifest) patch(name string) {
+	name = strings.Trim(strings.TrimSpace(name), `"'`)
+	if i := strings.IndexAny(name, ":@"); i > 0 {
+		name = name[:i]
+	}
+	if m.patched == nil {
+		m.patched = map[string]bool{}
+	}
+	m.patched[name] = true
+}
+
+func (m *cargoManifest) patches(name string) bool {
+	return m.patched["*"] || m.patched[name]
 }
 
 // stripTOMLComment cuts a comment off a line, leaving a # inside a string.
@@ -358,9 +401,9 @@ func compareCargo(manifests map[string]cargoManifest, locks []string, packages [
 			case rev:
 			case len(commits) > 0:
 				stale = append(stale, fmt.Sprintf("%s asks for %s at commit %s, and %s has commit %s", file, d.pkg, d.rev, lock, strings.Join(commits, ", ")))
-			case len(elsewhere) > 0 && !root.patched && !m.patched:
-				// Not from git at all. A [patch] table can rightly put
-				// another package in its place, and a copy on disk has no
+			case len(elsewhere) > 0 && !root.patches(d.pkg) && !m.patches(d.pkg):
+				// Not from git at all. A [patch] table that names the
+				// package can rightly put another in its place, and a copy on disk has no
 				// source to compare, so neither is a finding.
 				stale = append(stale, fmt.Sprintf("%s asks for %s from git at commit %s, and %s has %s", file, d.pkg, d.rev, lock, strings.Join(elsewhere, ", ")))
 			}

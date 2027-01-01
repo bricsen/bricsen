@@ -229,8 +229,8 @@ the package of its name in the `Cargo.lock` at or above it, and `verify` fails w
 - the lockfile's package has a dependency that `Cargo.toml` does not ask for;
 - `Cargo.toml` asks for an exact version (`=1.2.3`) or a git commit (`rev`), and the lockfile
   has another for that dependency, or has it from a registry where a commit was asked for.
-  A `[patch]` or `[replace]` table can rightly put another package there, so with one in
-  the file that last case is not a finding.
+  A `[patch]` or `[replace]` table can rightly put another package there, so for a package
+  one of them names that last case is not a finding.
 
 It does not resolve version ranges: `serde = "1"` with a lockfile at 1.0.100 passes whatever
 Cargo would pick today. `Cargo.toml` is read by line, as Cargo and people write it, with no

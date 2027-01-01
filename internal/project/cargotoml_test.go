@@ -191,6 +191,15 @@ func TestAGitDependencyTheLockfileTakesFromARegistry(t *testing.T) {
 	if got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = \"1\"\n", lockOf("foo 1.0.0")); len(got) != 0 {
 		t.Errorf("with a patch table: %q", got)
 	}
+	for _, table := range []string{"[patch.crates-io.foo]\nversion = \"1\"\n", "[patch.crates-io]\nmine = { package = \"foo\", path = \"x\" }\n", "[replace]\n\"foo:1.0.0\" = { path = \"x\" }\n"} {
+		if got := staleOf(t, dep+"\n"+table, lockOf("foo 1.0.0")); len(got) != 0 {
+			t.Errorf("%s: %q", table, got)
+		}
+	}
+	// A table that names another package answers for nothing here.
+	if got := staleOf(t, dep+"\n[patch.crates-io]\nother = { path = \"x\" }\n", lockOf("foo 1.0.0")); len(got) != 1 {
+		t.Errorf("with a patch of another package: %q", got)
+	}
 }
 
 // A dependency the lockfile names and does not hold is not a comparison
