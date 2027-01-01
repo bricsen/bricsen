@@ -28,6 +28,7 @@ var (
 // own releases leave them out, and one test below says what holds for them.
 var curated = map[string]bool{
 	"aws-lc": true, "s2n-tls": true, "rustls": true,
+	"spire":  true,
 	"cilium": true, "nats-server": true, "coredns": true,
 }
 
