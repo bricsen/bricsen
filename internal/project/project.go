@@ -545,43 +545,51 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		lines[n] = stripComment(lines[n])
 	}
 	// about says whether the line's own mapping names an image. Without
-	// the document, the mapping is made out by indentation: the lines at
-	// the line's depth are beside it, up to a shallower line or the line
-	// that opens its list item or the next one, and the first shallower
-	// line above is what it is under. A template's own lines are passed
-	// over.
-	about := func(n int) bool {
-		depth, _, opens := keyOf(lines[n])
-		for _, step := range []int{-1, 1} {
-			// Above the line that opens the item are other items.
-			beside := step > 0 || !opens
-			for i := n + step; i >= 0 && i < len(lines); i += step {
-				t := strings.TrimSpace(lines[i])
-				if t == "" || strings.HasPrefix(t, "{{") {
-					continue
-				}
-				d, key, item := keyOf(lines[i])
-				if d < depth {
-					if step < 0 && strings.HasPrefix(strings.ToLower(key), "image") {
-						return true
-					}
-					break
-				}
-				if d > depth {
-					continue
-				}
-				if step > 0 && item {
-					break
-				}
-				if beside && imageSiblings[strings.ToLower(key)] {
-					return true
-				}
-				if item {
-					beside = false
-				}
-			}
+	// the document, the mappings are made out by indentation in one pass:
+	// a line belongs to the mapping open at its depth, a line that opens a
+	// list item starts a new one, and a mapping is under the key on the
+	// last shallower line above it. A template's own lines are passed over.
+	type mapping struct {
+		depth          int
+		last           string
+		sibling, under bool
+	}
+	var open []*mapping
+	of := make([]*mapping, len(lines))
+	for n, line := range lines {
+		t := strings.TrimSpace(line)
+		if t == "" || strings.HasPrefix(t, "{{") {
+			continue
 		}
-		return false
+		d, key, item := keyOf(line)
+		for len(open) > 0 && open[len(open)-1].depth > d {
+			open = open[:len(open)-1]
+		}
+		if key == "" {
+			// A list marker alone closes the item before it. Any other
+			// line ends what the key above it was saying.
+			if t != "-" && len(open) > 0 {
+				open[len(open)-1].last = ""
+			}
+			continue
+		}
+		if item && len(open) > 0 && open[len(open)-1].depth == d {
+			open = open[:len(open)-1]
+		}
+		if len(open) == 0 || open[len(open)-1].depth != d {
+			m := &mapping{depth: d}
+			if len(open) > 0 {
+				m.under = strings.HasPrefix(strings.ToLower(open[len(open)-1].last), "image")
+			}
+			open = append(open, m)
+		}
+		m := open[len(open)-1]
+		m.last = key
+		m.sibling = m.sibling || imageSiblings[strings.ToLower(key)]
+		of[n] = m
+	}
+	about := func(n int) bool {
+		return of[n] != nil && (of[n].sibling || of[n].under)
 	}
 	for n, line := range lines {
 		where := file + ":" + strconv.Itoa(n+1)
