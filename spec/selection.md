@@ -172,11 +172,51 @@ selection:
   request:
     capabilities: [serialization.json.parse]
     languages: [rust]
+  rule: 2                # the version of this rule that chose
   index: sha256:…        # the snapshot
+  accepted: sha256:…     # which signed files of it verified
   date: 2027-01-15
 ```
 
 The policy's digest is already in the lockfile, so the record holds all four inputs.
+
+### The rule has versions
+
+The rule can change while the format is `v0`, and a change must not turn a lockfile that was
+right into one that fails. So a record says which version of the rule made the choice, and
+`bricsen verify` replays it by that version.
+
+| Version | What it is |
+|---|---|
+| 1 | The rule before origin was part of it: under `trusted-only`, step 4 did not leave out a block whose origin is not shown. A record with no `rule` was made by it. |
+| 2 | The rule on this page. |
+
+`resolve` and `update` always choose by the newest version and record it. `update` moves an
+older record to it. A record that names a version the tool does not know fails with
+`selection-rule-unknown`, since the tool cannot say what that rule would choose.
+
+A `bricsen` from before records had a version refuses a lockfile that has one: it reports the
+field `rule` as not allowed and checks nothing. So the tool that verifies is upgraded first, in
+CI and wherever else `verify` runs, and the tool that writes lockfiles after it. A newer tool
+reads every older lockfile.
+
+Naming an older version gains nothing. Version 1 could choose a block whose origin is not
+shown, and `verify` fails that block under `trusted-only` whatever chose it.
+
+### Which signed files counted
+
+The snapshot names every signed file offered, whether or not it verified. Which of them verify
+depends on the Sigstore trusted root they are checked against, and that is not part of the
+snapshot. Two runs can so have one snapshot and still rank blocks differently: one accepts the
+statement that backs a claim or shows an origin, and the other does not.
+
+`accepted` makes that visible. It is the sha256 digest of a text with one line,
+`accepted sha256:…`, for every signed file that verified, sorted, without repeats, each ended
+by a newline. `verify` replays with the files it accepts itself and never passes a choice
+because of what the record says was accepted. When its replay gives another block and its own
+`accepted` differs from the record's, the `selection-mismatch` says that the two runs read the
+signed files differently, and `verify` lists the files it ignored. The fix is to check with the
+same trusted root as the run that chose.
 
 The entry relies on the claims that earned the block its place. For each capability of the
 request, and each capability of the block that a `require` rule matches, those are the claims
@@ -208,6 +248,7 @@ reason.
 | Case | Result |
 |---|---|
 | A block has no record | Warning `no-selection-record` under `trusted-only` and `trusted-preferred` |
+| A record names a version of the rule the tool does not know | Failure `selection-rule-unknown` |
 | A record has an override | Warning `selection-overridden`, with the reason, under every trust level |
 | The record's snapshot is the one verify was given | The choice is replayed, for the record's date |
 | Replayed, and the rule chooses another block than the one locked, with no override | Failure `selection-mismatch` |

@@ -43,6 +43,37 @@ func Snapshot(manifestDigests, signedDigests, unsignedDigests []string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// Accepted identifies the signed files of a snapshot that verified: the
+// sha256 of one line per file, "accepted DIGEST", sorted, without repeats,
+// each ended by a newline. The snapshot says which files were offered. This
+// says which of them counted, which depends on the trusted root they were
+// checked against and so can differ between two runs with one snapshot.
+func Accepted(signedDigests []string) string {
+	seen := map[string]bool{}
+	var lines []string
+	for _, d := range signedDigests {
+		if line := "accepted " + d; !seen[line] {
+			seen[line] = true
+			lines = append(lines, line)
+		}
+	}
+	sort.Strings(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n") + "\n"))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// The versions of the selection rule. A lockfile entry records the one that
+// chose it, and verify replays the entry by that one, so that a change to
+// the rule never turns an entry that was right into a mismatch.
+const (
+	// RuleWithoutOrigin is the rule before origin was part of it: under
+	// trusted-only it could choose a block whose origin is not shown. An
+	// entry that records no rule was chosen by it.
+	RuleWithoutOrigin = 1
+	// Rule is the rule of spec/selection.md as it stands.
+	Rule = 2
+)
+
 // Candidate is one block version that answers the request, with everything
 // its place in the order rests on.
 type Candidate struct {
@@ -128,9 +159,13 @@ func matches(pattern, capability string) bool {
 	return pattern == capability
 }
 
-// Select ranks the blocks that answer the request. in.Today is the day the
-// choice is made for; in.Lock is not read.
-func Select(in *gate.Input, req doc.Request) Result {
+// Select ranks the blocks that answer the request by the rule as it stands.
+// in.Today is the day the choice is made for; in.Lock is not read.
+func Select(in *gate.Input, req doc.Request) Result { return SelectBy(Rule, in, req) }
+
+// SelectBy ranks them by one version of the rule, for replaying a choice
+// that an earlier version made.
+func SelectBy(rule int, in *gate.Input, req doc.Request) Result {
 	var res Result
 	prefer := map[string]int{}
 	for i, name := range in.Policy.Prefer {
@@ -254,7 +289,7 @@ func Select(in *gate.Input, req doc.Request) Result {
 			// Nor is it chosen when nothing signed ties its files to its
 			// publisher: verify fails such a block under this level, so
 			// choosing it would write a lockfile that can never pass.
-			if c.Meets {
+			if c.Meets && rule > RuleWithoutOrigin {
 				if o := gate.OriginOf(in, m, c.Artifact); !o.Shown {
 					c.Meets, c.Why = false, "nothing signed shows that its files came from its publisher's repository: "+o.Why
 				}
@@ -523,7 +558,7 @@ func Entry(in *gate.Input, c *Candidate, req doc.Request, snapshot string) map[s
 		"artifact":        c.Artifact,
 		"manifest_digest": m.Digest,
 		"relied_on":       relied,
-		"selection":       map[string]any{"request": req, "index": snapshot, "date": in.Today},
+		"selection":       map[string]any{"request": req, "rule": Rule, "index": snapshot, "date": in.Today},
 	}
 }
 
@@ -548,7 +583,12 @@ func Relied(in *gate.Input, c *Candidate, claim string) map[string]any {
 // index snapshot at hand is also replayed, on the day it was made, and the
 // build fails when the rule gives a different block than the record says.
 // It returns its findings and how many records it could replay.
-func Replay(in *gate.Input, snapshot string) ([]gate.Finding, int) {
+//
+// Each record is replayed by the version of the rule that made it. accepted
+// is Accepted for the signed files as this run read them. Only this run's
+// own reading decides: what the record says was accepted then is never a
+// reason to pass, and is used only to say why two runs can differ.
+func Replay(in *gate.Input, snapshot, accepted string) ([]gate.Finding, int) {
 	var out []gate.Finding
 	replayed := 0
 	for _, b := range in.Lock.Blocks {
@@ -568,11 +608,26 @@ func Replay(in *gate.Input, snapshot string) ([]gate.Finding, int) {
 		if sel.Index != snapshot {
 			continue
 		}
+		by := sel.Rule
+		if by == 0 {
+			by = RuleWithoutOrigin
+		}
+		if by > Rule {
+			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-rule-unknown", Subject: name,
+				Message: fmt.Sprintf("this block was chosen by version %d of the selection rule, and this bricsen knows it up to version %d. Verify with a newer bricsen", by, Rule)})
+			continue
+		}
 		replayed++
 		then := *in
 		then.Today = sel.Date
 		rule := "nothing"
-		again := Select(&then, sel.Request)
+		again := SelectBy(by, &then, sel.Request)
+		// Two runs with one snapshot can still differ in which signed files
+		// they accept. When they do, the mismatch is said to come from that.
+		differs := ""
+		if sel.Accepted != "" && sel.Accepted != accepted {
+			differs = ". This run and the run that chose do not accept the same signed files of this index, so they can rank blocks differently: check both with the same Sigstore trusted root, and see the files this run ignored"
+		}
 		if c := again.Chosen(); c != nil {
 			rule = c.Ref()
 		}
@@ -581,19 +636,19 @@ func Replay(in *gate.Input, snapshot string) ([]gate.Finding, int) {
 		for i := range again.Ranked {
 			choosable = choosable || again.Ranked[i].Ref() == locked
 		}
+		why := ""
 		switch {
 		case sel.Override != nil && !choosable:
-			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name,
-				Message: "the override takes a block that cannot be chosen for this request"})
+			why = "the override takes a block that cannot be chosen for this request"
 		case sel.Override != nil && sel.Override.InsteadOf != rule:
-			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name,
-				Message: fmt.Sprintf("the override says the rule chose %s, and it chose %s", sel.Override.InsteadOf, rule)})
+			why = fmt.Sprintf("the override says the rule chose %s, and it chose %s", sel.Override.InsteadOf, rule)
 		case sel.Override != nil && locked == rule:
-			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name,
-				Message: "the lockfile records an override, and the rule chose this block anyway"})
+			why = "the lockfile records an override, and the rule chose this block anyway"
 		case sel.Override == nil && locked != rule:
-			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name,
-				Message: fmt.Sprintf("the rule chose %s for this request, and no override is recorded", rule)})
+			why = fmt.Sprintf("the rule chose %s for this request, and no override is recorded", rule)
+		}
+		if why != "" {
+			out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-mismatch", Subject: name, Message: why + differs})
 		}
 	}
 	return out, replayed

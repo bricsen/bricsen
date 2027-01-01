@@ -327,6 +327,93 @@ func TestOriginDoesNotChangeTheChoiceUnderTheOtherLevels(t *testing.T) {
 	}
 }
 
+// A lockfile entry says which version of the rule chose it, and is replayed
+// by that version. So a change to the rule does not turn an entry that was
+// right into a mismatch, and an entry cannot claim a rule that excuses it.
+func TestAChoiceIsReplayedByTheRuleThatMadeIt(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	sel := func(rule int) *doc.Selection {
+		return &doc.Selection{Request: req, Rule: rule, Index: "now", Date: "2027-02-01"}
+	}
+	overriding := func(rule int, insteadOf string) *doc.Selection {
+		s := sel(rule)
+		s.Override = override(insteadOf, "we already run it")
+		return s
+	}
+	// alpha's origin is not shown. The first rule chose it all the same,
+	// and the rule as it stands chooses epsilon.
+	cases := []struct {
+		name string
+		lock *doc.Lock
+		want []string
+	}{
+		{"an entry from before rules were recorded, as the first rule chose", locked("alpha@1.0.0", sel(0)), nil},
+		{"the same, saying so", locked("alpha@1.0.0", sel(1)), nil},
+		{"an old override of the first rule's choice still stands", locked("epsilon@1.0.0", overriding(0, "alpha@1.0.0")),
+			[]string{"WARN selection-overridden"}},
+		{"what the rule chooses now, under the first rule", locked("epsilon@1.0.0", sel(1)), []string{"FAIL selection-mismatch"}},
+		{"what the rule chooses now", locked("epsilon@1.0.0", sel(2)), nil},
+		{"the first rule's choice, said to be by the rule as it stands", locked("alpha@1.0.0", sel(2)), []string{"FAIL selection-mismatch"}},
+		{"an override cannot take it under the rule as it stands", locked("alpha@1.0.0", overriding(2, "epsilon@1.0.0")),
+			[]string{"WARN selection-overridden", "FAIL selection-mismatch"}},
+		{"a rule this tool does not know", locked("alpha@1.0.0", sel(3)), []string{"FAIL selection-rule-unknown"}},
+	}
+	for _, c := range cases {
+		in := without(fixture("trusted-only"), "alpha")
+		in.Lock = c.lock
+		findings, _ := Replay(in, "now", "")
+		var got []string
+		for _, f := range findings {
+			got = append(got, string(f.Severity)+" "+f.Code)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	// A new entry records the rule as it stands.
+	in := fixture("trusted-only")
+	res := Select(in, req)
+	if got := Entry(in, res.Chosen(), req, "now")["selection"].(map[string]any)["rule"]; got != Rule {
+		t.Errorf("a new entry records rule %v, want %d", got, Rule)
+	}
+}
+
+// Two runs can have one snapshot and accept different signed files of it,
+// when they check them against different trusted roots. What the lockfile
+// says was accepted never passes a choice. It only explains a mismatch.
+func TestAMismatchSaysWhenTheSignedFilesWereReadDifferently(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	then, here := Accepted([]string{"sha256:a", "sha256:b"}), Accepted([]string{"sha256:b"})
+	if then == here || Accepted([]string{"sha256:b", "sha256:a", "sha256:a"}) != then {
+		t.Fatal("Accepted must depend on the set of files alone")
+	}
+	record := func(accepted string) *doc.Selection {
+		return &doc.Selection{Request: req, Rule: Rule, Index: "now", Accepted: accepted, Date: "2027-02-01"}
+	}
+	const said = "do not accept the same signed files"
+
+	// The writer accepted what shows alpha's origin and chose alpha. This
+	// run does not, so its rule chooses epsilon: a mismatch, and it says why.
+	in := without(fixture("trusted-only"), "alpha")
+	in.Lock = locked("alpha@1.0.0", record(then))
+	findings, _ := Replay(in, "now", here)
+	if len(findings) != 1 || findings[0].Code != "selection-mismatch" || !strings.Contains(findings[0].Message, said) {
+		t.Errorf("read differently: %+v", findings)
+	}
+	// The same mismatch with the files read alike is a plain mismatch.
+	in.Lock = locked("alpha@1.0.0", record(here))
+	findings, _ = Replay(in, "now", here)
+	if len(findings) != 1 || findings[0].Code != "selection-mismatch" || strings.Contains(findings[0].Message, said) {
+		t.Errorf("read alike: %+v", findings)
+	}
+	// When the choice replays, a different reading is nothing to report.
+	in.Lock = locked("epsilon@1.0.0", record(then))
+	if findings, _ = Replay(in, "now", here); len(findings) != 0 {
+		t.Errorf("the choice replays: %+v", findings)
+	}
+}
+
 func TestWhyABlockDoesNotMeetThePolicy(t *testing.T) {
 	res := Select(fixture("trusted-preferred"), doc.Request{Capabilities: []string{parse}})
 	why := map[string]string{}
@@ -437,7 +524,7 @@ func TestReplay(t *testing.T) {
 		// The replay uses the day of the record, not today: by now alpha's
 		// attestation has expired, and the choice made in February still holds.
 		in.Today = "2027-12-01"
-		findings, replayed := Replay(in, "now")
+		findings, replayed := Replay(in, "now", "")
 		var got []string
 		for _, f := range findings {
 			got = append(got, string(f.Severity)+" "+f.Code)
@@ -522,7 +609,7 @@ func TestReplayRefusesAnOverrideOfABlockThatCannotBeChosen(t *testing.T) {
 		sel := &doc.Selection{Request: doc.Request{Capabilities: []string{parse}}, Index: "now", Date: "2027-02-01"}
 		sel.Override = override("alpha@1.0.0", "we like it")
 		in.Lock = locked(ref, sel)
-		findings, _ := Replay(in, "now")
+		findings, _ := Replay(in, "now", "")
 		var got []string
 		for _, f := range findings {
 			got = append(got, string(f.Severity)+" "+f.Code)

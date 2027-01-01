@@ -123,6 +123,8 @@ type sources struct {
 type world struct {
 	in       gate.Input
 	snapshot string
+	// accepted names the signed files that verified, for the lockfile.
+	accepted string
 	// pinned names the registry index all of it came from, or is empty.
 	pinned string
 	// news is what was signed since that index, where it was read from a
@@ -199,6 +201,7 @@ func loadWorld(from sources, today string, notes io.Writer) (*world, error) {
 		in.Attestations = append(in.Attestations, got.Attestations...)
 	}
 	w.snapshot = snapshotOf(in.Index, files)
+	w.accepted = resolve.Accepted(files.accepted)
 	trust := func() (*root.TrustedRoot, error) {
 		if from.root != "" {
 			return root.NewTrustedRootFromPath(from.root)
@@ -300,6 +303,7 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 			return out
 		}
 	}
+	entry["selection"].(map[string]any)["accepted"] = w.accepted
 	if w.pinned != "" {
 		// With this, verify can fetch the very index the choice was made from.
 		entry["selection"].(map[string]any)["source"] = w.pinned

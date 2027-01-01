@@ -327,6 +327,19 @@ func TestTrustedOnlyDoesNotChooseABlockThatVerifyWouldFail(t *testing.T) {
 	if code != 0 || !strings.Contains(out+errs, "origin not shown") {
 		t.Fatalf("under trusted-preferred: exit %d\n%s%s", code, out, errs)
 	}
+	// The entry says which version of the rule chose it, as a number, and
+	// which signed files counted.
+	kept := filepath.Join(t.TempDir(), "bricsen.lock")
+	if code, out, errs := cli("resolve", append([]string{"-lock", kept}, ask...)...); code != 0 {
+		t.Fatalf("resolve -lock: exit %d\n%s%s", code, out, errs)
+	}
+	if text := read(t, kept); !strings.Contains(text, "\n        rule: 2\n") || !strings.Contains(text, "\n        accepted: sha256:") {
+		t.Errorf("the entry does not record its rule and what was accepted:\n%s", text)
+	}
+	if code, out, errs := cli("verify", "-index", index, "-unsigned-attestations", backing, "-lock", kept); strings.Contains(out+errs, "selection-") {
+		t.Errorf("verify of the entry just written: exit %d\n%s%s", code, out, errs)
+	}
+
 	lock := filepath.Join(t.TempDir(), "bricsen.lock")
 	code, out, errs = cli("resolve", append([]string{"-policy", strict, "-lock", lock}, ask...)...)
 	if code != 1 || !strings.Contains(out+errs, "nothing signed shows that its files came from its publisher's repository") {
