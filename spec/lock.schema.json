@@ -77,6 +77,15 @@
                   "kind": { "enum": ["library", "container", "microvm-image"] }
                 }
               },
+              "rule": {
+                "description": "The version of the selection rule that made the choice, which verify replays it by. Left out by the first version of the rule, so a record without it is replayed by version 1.",
+                "type": "integer",
+                "minimum": 1
+              },
+              "accepted": {
+                "description": "Which signed files of the snapshot verified when the choice was made, as one digest. Two runs can read one snapshot with different trusted roots and accept different files. verify never passes a choice because of this field: it only uses it to say so when a replay gives another block.",
+                "$ref": "#/$defs/digest"
+              },
               "index": {
                 "description": "The index snapshot the choice was made from: manifests and attestations together.",
                 "$ref": "#/$defs/digest"

@@ -1,6 +1,8 @@
 package resolve
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math/rand"
 	"reflect"
@@ -24,6 +26,7 @@ func block(name, version, maturity, stated string, capabilities ...string) doc.I
 	m.Block.Languages = []string{"rust"}
 	m.Block.Deployment.Targets = []string{"container", "microvm"}
 	m.Digest = "sha256:" + name + "-" + version
+	m.Source.Repo = "https://example.com/" + name
 	m.Artifacts = []doc.Artifact{{Type: "git", Repo: "https://example.com/" + name, Commit: name + "-" + version}}
 	m.Claims = append(m.Claims, doc.Claim{ID: "main", Evidence: stated})
 	return m
@@ -78,7 +81,7 @@ func fixture(trust string, prefer ...string) *gate.Input {
 		Basis       string `json:"basis"`
 	}{"serialization.*", "fuzzed", ""})
 
-	return &gate.Input{
+	return shown(&gate.Input{
 		Policy: p,
 		Today:  "2027-02-01",
 		Index:  []doc.IndexedManifest{alpha, beta10, beta11, gamma, delta, epsilon, old, zeta, yamlish},
@@ -93,7 +96,26 @@ func fixture(trust string, prefer ...string) *gate.Input {
 			// Signed by someone the policy does not trust, so it changes nothing.
 			word(beta11, "stranger", "confirmed", "proven", "first-hand", ""),
 		},
+	})
+}
+
+// built is what shows where a block's files came from: a statement, signed
+// by a build of the block's own repository, that covers its manifest.
+func built(m *doc.IndexedManifest) doc.Provenance {
+	var p doc.Provenance
+	p.Builder.Identity = m.Source.Repo + "/.github/workflows/release.yml@refs/heads/main"
+	p.Repo, p.Files, p.Source = m.Source.Repo, []string{m.Digest}, "sha256:built-"+m.Block.Name+"-"+m.Block.Version
+	return p
+}
+
+// shown gives every block in the index what shows its origin, so that a
+// test about something else is not decided by it.
+func shown(in *gate.Input) *gate.Input {
+	in.Provenance = nil
+	for i := range in.Index {
+		in.Provenance = append(in.Provenance, built(&in.Index[i]))
 	}
+	return in
 }
 
 func refs(r Result) (ranked, excluded []string) {
@@ -227,11 +249,187 @@ func TestTheOrderOfTheInputChangesNothing(t *testing.T) {
 			rng.Shuffle(len(in.Attestations), func(i, j int) {
 				in.Attestations[i], in.Attestations[j] = in.Attestations[j], in.Attestations[i]
 			})
+			rng.Shuffle(len(in.Provenance), func(i, j int) {
+				in.Provenance[i], in.Provenance[j] = in.Provenance[j], in.Provenance[i]
+			})
 			ranked, excluded := refs(Select(in, c.request))
 			if !reflect.DeepEqual(ranked, c.ranked) || !reflect.DeepEqual(excluded, c.excluded) {
 				t.Fatalf("%s, shuffle %d: got %v and %v", c.name, round, ranked, excluded)
 			}
 		}
+	}
+}
+
+// without takes away what shows one block's origin.
+func without(in *gate.Input, name string) *gate.Input {
+	var kept []doc.Provenance
+	for _, p := range in.Provenance {
+		if !strings.Contains(p.Source, "built-"+name+"-") {
+			kept = append(kept, p)
+		}
+	}
+	in.Provenance = kept
+	return in
+}
+
+// verify fails a block under trusted-only when nothing signed shows where
+// its files came from. So the rule does not choose such a block there: it
+// takes the next one that can pass, and says why the first was left out.
+func TestTrustedOnlyDoesNotChooseABlockWhoseOriginIsNotShown(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	res := Select(without(fixture("trusted-only"), "alpha"), req)
+	ranked, excluded := refs(res)
+	if want := []string{"epsilon@1.0.0", "delta@1.0.0", "gamma@2.0.0"}; !reflect.DeepEqual(ranked, want) {
+		t.Errorf("ranked %v, want %v", ranked, want)
+	}
+	if want := []string{"alpha@1.0.0", "beta@1.0.0", "beta@1.1.0", "old@1.0.0", "zeta@1.0.0"}; !reflect.DeepEqual(excluded, want) {
+		t.Errorf("excluded %v, want %v", excluded, want)
+	}
+	for _, e := range res.Excluded {
+		if e.Ref == "alpha@1.0.0" && !strings.Contains(e.Why, "nothing signed shows that its files came from its publisher's repository") {
+			t.Errorf("alpha was left out for another reason: %s", e.Why)
+		}
+		// A block left out for what it is worth keeps that reason.
+		if e.Ref == "beta@1.1.0" && strings.Contains(e.Why, "nothing signed") {
+			t.Errorf("beta: %s", e.Why)
+		}
+	}
+
+	// A statement signed by another repository's build shows nothing.
+	in := fixture("trusted-only")
+	for i := range in.Provenance {
+		if strings.Contains(in.Provenance[i].Source, "built-alpha-") {
+			in.Provenance[i].Repo = "https://example.com/someone-else"
+		}
+	}
+	res = Select(in, req)
+	if c := res.Chosen(); c == nil || c.Ref() != "epsilon@1.0.0" {
+		t.Errorf("with alpha signed by a stranger's build, chosen = %v", c)
+	}
+
+	// When no block's origin is shown, nothing is chosen.
+	in = fixture("trusted-only")
+	in.Provenance = nil
+	if res := Select(in, req); res.Chosen() != nil || len(res.Excluded) != 8 {
+		t.Errorf("with no origin shown: ranked %d, excluded %d", len(res.Ranked), len(res.Excluded))
+	}
+}
+
+// Under the other two levels verify only warns, so the choice is as before.
+func TestOriginDoesNotChangeTheChoiceUnderTheOtherLevels(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	for _, trust := range []string{"trusted-preferred", "open"} {
+		with, _ := refs(Select(fixture(trust), req))
+		in := fixture(trust)
+		in.Provenance = nil
+		none, _ := refs(Select(in, req))
+		if !reflect.DeepEqual(with, none) || none[0] != "alpha@1.0.0" {
+			t.Errorf("%s: %v with origins shown, %v without", trust, with, none)
+		}
+	}
+}
+
+// A lockfile entry says which version of the rule chose it, and is replayed
+// by that version. So a change to the rule does not turn an entry that was
+// right into a mismatch, and an entry cannot claim a rule that excuses it.
+func TestAChoiceIsReplayedByTheRuleThatMadeIt(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	sel := func(rule int) *doc.Selection {
+		return &doc.Selection{Request: req, Rule: rule, Index: "now", Date: "2027-02-01"}
+	}
+	overriding := func(rule int, insteadOf string) *doc.Selection {
+		s := sel(rule)
+		s.Override = override(insteadOf, "we already run it")
+		return s
+	}
+	// alpha's origin is not shown. The first rule chose it all the same,
+	// and the rule as it stands chooses epsilon.
+	cases := []struct {
+		name string
+		lock *doc.Lock
+		want []string
+	}{
+		{"an entry from before rules were recorded, as the first rule chose", locked("alpha@1.0.0", sel(0)), nil},
+		{"the same, saying so", locked("alpha@1.0.0", sel(1)), nil},
+		{"an old override of the first rule's choice still stands", locked("epsilon@1.0.0", overriding(0, "alpha@1.0.0")),
+			[]string{"WARN selection-overridden"}},
+		{"what the rule chooses now, under the first rule", locked("epsilon@1.0.0", sel(1)), []string{"FAIL selection-mismatch"}},
+		{"what the rule chooses now", locked("epsilon@1.0.0", sel(2)), nil},
+		{"the first rule's choice, said to be by the rule as it stands", locked("alpha@1.0.0", sel(2)), []string{"FAIL selection-mismatch"}},
+		{"an override cannot take it under the rule as it stands", locked("alpha@1.0.0", overriding(2, "epsilon@1.0.0")),
+			[]string{"WARN selection-overridden", "FAIL selection-mismatch"}},
+		{"a rule this tool does not know", locked("alpha@1.0.0", sel(3)), []string{"FAIL selection-rule-unknown"}},
+	}
+	for _, c := range cases {
+		in := without(fixture("trusted-only"), "alpha")
+		in.Lock = c.lock
+		findings, _ := Replay(in, "now", "")
+		var got []string
+		for _, f := range findings {
+			got = append(got, string(f.Severity)+" "+f.Code)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	// A rule this tool does not know is refused from any snapshot, and is
+	// not counted as replayed.
+	in := fixture("trusted-only")
+	elsewhere := sel(3)
+	elsewhere.Index = "earlier"
+	in.Lock = locked("alpha@1.0.0", elsewhere)
+	if findings, replayed := Replay(in, "now", ""); len(findings) != 1 || findings[0].Code != "selection-rule-unknown" || replayed != 0 {
+		t.Errorf("an unknown rule from another snapshot: %+v, replayed %d", findings, replayed)
+	}
+
+	// A new entry records the rule as it stands.
+	in = fixture("trusted-only")
+	res := Select(in, req)
+	if got := Entry(in, res.Chosen(), req, "now")["selection"].(map[string]any)["rule"]; got != Rule {
+		t.Errorf("a new entry records rule %v, want %d", got, Rule)
+	}
+}
+
+// Two runs can have one snapshot and accept different signed files of it,
+// when they check them against different trusted roots. What the lockfile
+// says was accepted never passes a choice. It only explains a mismatch.
+func TestAMismatchSaysWhenTheSignedFilesWereReadDifferently(t *testing.T) {
+	req := doc.Request{Capabilities: []string{parse}}
+	then, here := Accepted([]string{"sha256:a", "sha256:b"}), Accepted([]string{"sha256:b"})
+	if then == here || Accepted([]string{"sha256:b", "sha256:a", "sha256:a"}) != then {
+		t.Fatal("Accepted must depend on the set of files alone")
+	}
+	// One line for each file, each ended by a newline: no file, no text.
+	if got, want := Accepted(nil), "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"; got != want {
+		t.Errorf("Accepted of no files = %s, want the digest of empty text", got)
+	}
+	if got, want := Accepted([]string{"sha256:b"}), sha256.Sum256([]byte("accepted sha256:b\n")); got != "sha256:"+hex.EncodeToString(want[:]) {
+		t.Errorf("Accepted of one file = %s", got)
+	}
+	record := func(accepted string) *doc.Selection {
+		return &doc.Selection{Request: req, Rule: Rule, Index: "now", Accepted: accepted, Date: "2027-02-01"}
+	}
+	const said = "do not accept the same signed files"
+
+	// The writer accepted what shows alpha's origin and chose alpha. This
+	// run does not, so its rule chooses epsilon: a mismatch, and it says why.
+	in := without(fixture("trusted-only"), "alpha")
+	in.Lock = locked("alpha@1.0.0", record(then))
+	findings, _ := Replay(in, "now", here)
+	if len(findings) != 1 || findings[0].Code != "selection-mismatch" || !strings.Contains(findings[0].Message, said) {
+		t.Errorf("read differently: %+v", findings)
+	}
+	// The same mismatch with the files read alike is a plain mismatch.
+	in.Lock = locked("alpha@1.0.0", record(here))
+	findings, _ = Replay(in, "now", here)
+	if len(findings) != 1 || findings[0].Code != "selection-mismatch" || strings.Contains(findings[0].Message, said) {
+		t.Errorf("read alike: %+v", findings)
+	}
+	// When the choice replays, a different reading is nothing to report.
+	in.Lock = locked("epsilon@1.0.0", record(then))
+	if findings, _ = Replay(in, "now", here); len(findings) != 0 {
+		t.Errorf("the choice replays: %+v", findings)
 	}
 }
 
@@ -345,7 +543,7 @@ func TestReplay(t *testing.T) {
 		// The replay uses the day of the record, not today: by now alpha's
 		// attestation has expired, and the choice made in February still holds.
 		in.Today = "2027-12-01"
-		findings, replayed := Replay(in, "now")
+		findings, replayed := Replay(in, "now", "")
 		var got []string
 		for _, f := range findings {
 			got = append(got, string(f.Severity)+" "+f.Code)
@@ -391,6 +589,7 @@ func TestEntryKeepsTheClaimThatMeetsAFirstHandRule(t *testing.T) {
 	run.Predicate.Claims[0].ID = "fuzz"
 	run.Source += "-fuzz"
 	in.Index = []doc.IndexedManifest{two}
+	shown(in)
 	in.Attestations = []doc.Attestation{report, run}
 
 	req := doc.Request{Capabilities: []string{parse}}
@@ -429,7 +628,7 @@ func TestReplayRefusesAnOverrideOfABlockThatCannotBeChosen(t *testing.T) {
 		sel := &doc.Selection{Request: doc.Request{Capabilities: []string{parse}}, Index: "now", Date: "2027-02-01"}
 		sel.Override = override("alpha@1.0.0", "we like it")
 		in.Lock = locked(ref, sel)
-		findings, _ := Replay(in, "now")
+		findings, _ := Replay(in, "now", "")
 		var got []string
 		for _, f := range findings {
 			got = append(got, string(f.Severity)+" "+f.Code)
@@ -484,6 +683,7 @@ func TestEntryNamesOnlyTheAttestationsThatStillCount(t *testing.T) {
 	withdrawn.Predicate.Issued = "2027-01-15"
 	tooHigh := word(two, "fuzzer", "confirmed", "audited", "first-hand", "")
 	in.Index = []doc.IndexedManifest{two}
+	shown(in)
 	in.Attestations = []doc.Attestation{earlier, tooHigh, stands, withdrawn}
 
 	req := doc.Request{Capabilities: []string{parse}}
@@ -523,6 +723,7 @@ func TestAProofOfAPartDoesNotSetTheBlocksLevel(t *testing.T) {
 	plain := block("plain", "1.0.0", "released", "fuzzed", parse)
 	in := fixture("trusted-only")
 	in.Index = []doc.IndexedManifest{plain, partly, wholly}
+	shown(in)
 	in.Attestations = []doc.Attestation{
 		claimWord(partly, "main", "fuzzed"), claimWord(partly, "one-function", "proven"),
 		claimWord(wholly, "main", "audited"), claimWord(plain, "main", "fuzzed"),
@@ -547,6 +748,7 @@ func TestAProofOfAPartDoesNotSetTheBlocksLevel(t *testing.T) {
 	// not take the block.
 	partly.Claims[0].Evidence = "asserted"
 	in.Index = []doc.IndexedManifest{partly}
+	shown(in)
 	in.Attestations = []doc.Attestation{claimWord(partly, "one-function", "proven")}
 	res = Select(in, doc.Request{Capabilities: []string{parse}})
 	if len(res.Ranked) != 0 || len(res.Excluded) != 1 || !strings.Contains(res.Excluded[0].Why, "the whole of") {
@@ -562,6 +764,7 @@ func TestABlockWithOnlyAPartClaimedReliesOnNothing(t *testing.T) {
 	part.Claims[0].Extent = "part"
 	in := fixture("open")
 	in.Index = []doc.IndexedManifest{part}
+	shown(in)
 	req := doc.Request{Capabilities: []string{parse}}
 	res := Select(in, req)
 	if len(res.Ranked) != 1 || res.Ranked[0].Stated != "asserted" {
@@ -583,6 +786,7 @@ func TestABlockIsRankedByTheCapabilityAskedFor(t *testing.T) {
 	in := fixture("open")
 	in.Policy.Require = nil
 	in.Index = []doc.IndexedManifest{two}
+	shown(in)
 	in.Attestations = []doc.Attestation{claimWord(two, "main", "proven"), claimWord(two, "parses", "tested")}
 	for name, tc := range map[string]struct {
 		capabilities []string

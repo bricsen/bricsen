@@ -69,6 +69,31 @@ func writeLock(path, policyDigest string, entry map[string]any) (string, error) 
 	return fmt.Sprintf("%s %s: %d block(s)", did, path, len(blocks)), nil
 }
 
+// numbers gives back v with every whole number an entry kept from the file
+// as a number again. A file's numbers are read as text that is known to be
+// a number, and would otherwise be written out in quotes.
+func numbers(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			out[k] = numbers(x)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			out[i] = numbers(x)
+		}
+		return out
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return i
+		}
+	}
+	return v
+}
+
 // saveLock writes a whole lockfile to path: the blocks sorted by name, and
 // the list of dependencies that are not blocks when there is one.
 func saveLock(path, policyDigest string, blocks []any, unvetted any) error {
@@ -90,7 +115,7 @@ func saveLock(path, policyDigest string, blocks []any, unvetted any) error {
 		if _, ok := lock[key]; !ok {
 			continue
 		}
-		part, err := yaml.Marshal(map[string]any{key: lock[key]})
+		part, err := yaml.Marshal(map[string]any{key: numbers(lock[key])})
 		if err != nil {
 			return err
 		}

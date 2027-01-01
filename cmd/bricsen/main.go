@@ -244,20 +244,20 @@ func verify(args []string, stdout, stderr io.Writer) int {
 			Message: "could not look for blocks withdrawn since the pinned index: " + unchecked})
 	}
 	snapshot := snapshotOf(in.Index, files)
-	chosen, replayed := resolve.Replay(&in, snapshot)
+	chosen, _ := resolve.Replay(&in, snapshot, resolve.Accepted(files.accepted))
 	findings = append(findings, chosen...)
 	sort.SliceStable(findings, func(i, j int) bool {
 		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail
 	})
-	recorded := 0
+	elsewhere := 0
 	for _, b := range in.Lock.Blocks {
-		if b.Selection != nil {
-			recorded++
+		if b.Selection != nil && b.Selection.Index != snapshot {
+			elsewhere++
 		}
 	}
-	if recorded > replayed {
+	if elsewhere > 0 {
 		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
-			recorded-replayed, snapshot)
+			elsewhere, snapshot)
 	}
 	for _, f := range findings {
 		fmt.Fprintln(stdout, f)
@@ -282,6 +282,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 // so it names exactly what the choice was made from.
 type offered struct {
 	signed, unsigned []string
+	// accepted are the signed files that verified, a part of signed.
+	accepted []string
 }
 
 func (o *offered) addUnsigned(as []doc.Attestation) {
@@ -296,9 +298,11 @@ func (o *offered) addUnsigned(as []doc.Attestation) {
 func (o *offered) addSigned(got signed.Loaded) {
 	for i := range got.Attestations {
 		o.signed = append(o.signed, got.Attestations[i].Source)
+		o.accepted = append(o.accepted, got.Attestations[i].Source)
 	}
 	for i := range got.Provenance {
 		o.signed = append(o.signed, got.Provenance[i].Source)
+		o.accepted = append(o.accepted, got.Provenance[i].Source)
 	}
 	for _, r := range got.Rejected {
 		if r.Digest != "" {

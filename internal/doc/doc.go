@@ -303,10 +303,16 @@ type Request struct {
 
 // Selection records how a locked block was chosen.
 type Selection struct {
-	Request  Request `json:"request"`
-	Index    string  `json:"index"`
-	Source   string  `json:"source,omitempty"`
-	Date     string  `json:"date"`
+	Request Request `json:"request"`
+	// Rule is the version of the selection rule that made the choice. A
+	// record without one was made by rule 1.
+	Rule  int    `json:"rule,omitempty"`
+	Index string `json:"index"`
+	// Accepted identifies the signed files of the snapshot that verified
+	// when the choice was made. It is only used to explain a mismatch.
+	Accepted string `json:"accepted,omitempty"`
+	Source   string `json:"source,omitempty"`
+	Date     string `json:"date"`
 	Override *struct {
 		InsteadOf string `json:"instead_of"`
 		Reason    string `json:"reason"`
