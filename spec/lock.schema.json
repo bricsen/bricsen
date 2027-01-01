@@ -55,7 +55,7 @@
           },
           "acknowledged_limitations": { "type": "array", "items": { "type": "string" } },
           "installed_elsewhere": {
-            "description": "Set when the project uses the block and something outside the project's folder installs it, such as another repository of the same organization. verify then does not ask for the block in the project's own files. It reports the block each time, and fails it under trusted-only.",
+            "description": "Set when the project uses the block and something outside the project's folder installs it, such as another repository of the same organization. When the project's own files do not name the block, verify then reports it with the reason in place of failing it for not being installed: a warning, and a failure under trusted-only. A copy that those files do name is still compared.",
             "type": "object",
             "required": ["reason"],
             "additionalProperties": false,

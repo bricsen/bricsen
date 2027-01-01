@@ -45,7 +45,8 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&through, "through", "a claim of the chosen block whose subject the project calls, so that the conditions it sees to are met by it; "+
 		"or CLAIM=CONDITION:THAT-CLAIM, for one condition of one claim only (repeatable)")
 	elsewhere := fs.String("installed-elsewhere", "", "record that something outside the project's folder installs the block, and say what and where; "+
-		"verify then reports the block each time in place of looking for it in the project's files, and fails it under trusted-only")
+		"when the project's own files do not name the block, verify then reports it with the reason in place of failing it for not being installed: "+
+		"a warning, and a failure under trusted-only. A copy that those files do name is still compared")
 	here := fs.Bool("installed-here", false, "with -lock: take off a mark that the block is installed elsewhere, which is otherwise kept")
 	lockPath := fs.String("lock", "", "write the entry into this lockfile, in place of an entry for the same block or request (default: print the entry)")
 	if code := parse(fs, args, stderr); code >= 0 {
@@ -260,8 +261,9 @@ func checkElsewhere(elsewhere *string, here bool, set, off string) string {
 // nextStep says what is left to do in the project once an entry is written.
 func nextStep(entry map[string]any) string {
 	if e, _ := entry["installed_elsewhere"].(map[string]any); e != nil {
-		return fmt.Sprintf("The entry says the block is installed elsewhere (%q). verify does not look for it in the project's own files: "+
-			"it reports the block each time, and fails it under trusted-only.", e["reason"])
+		return fmt.Sprintf("The entry says the block is installed elsewhere (%q). While the project's own files do not name it, "+
+			"verify reports it with that reason in place of failing it for not being installed: a warning, and a failure under trusted-only. "+
+			"A copy that those files do name is still compared.", e["reason"])
 	}
 	return "Now add the block to the project's own dependency files as the lockfile pins it: " +
 		"verify fails a block that those files do not name, and warns where it cannot tell."

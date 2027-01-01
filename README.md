@@ -189,9 +189,10 @@ installed_elsewhere:
   reason: the platform repository installs SPIRE on every cluster
 ```
 
-The reason is required and cannot be blank. `verify` then stops looking for the block in this
-project's files. It reports the block with the reason on every run, as a warning, and as a
-failure under `trusted-only`: nothing here checks that what is installed over there is the
+The reason is required and cannot be blank. `verify` still reads this project's files. While
+they do not name the block, it reports the block with the reason on every run in place of
+failing it for not being installed: as a warning, and as a failure under `trusted-only`,
+since nothing here checks that what is installed over there is the
 version and the bytes the lockfile pins. Run `verify` in that repository too, with the block
 in its lockfile, to have that checked.
 
