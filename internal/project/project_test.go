@@ -144,6 +144,8 @@ func TestImagesOfDockerfilesAndYAML(t *testing.T) {
 		"quay.io/x/tool " + d1 + " Dockerfile:6",
 		"docker.io/library/nats 2.15.4 deploy/app.yaml:3",
 		"localhost:5000/team/app 1 deploy/app.yaml:5",
+		// repository and digest as two fields are one image
+		"quay.io/cilium/cilium " + d2 + " deploy/values.yaml:4",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("images:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

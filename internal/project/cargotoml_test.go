@@ -200,7 +200,7 @@ func TestAGitDependencyTheLockfileTakesFromARegistry(t *testing.T) {
 	if got := staleOf(t, dep+"\n[patch.\"https://example.test/foo\"]\nfoo = \"1\"\n", lockOf("foo 1.0.0")); len(got) != 0 {
 		t.Errorf("with a patch table: %q", got)
 	}
-	for _, table := range []string{"[patch.crates-io.foo]\nversion = \"1\"\n", "[patch.crates-io]\nmine = { package = \"foo\", path = \"x\" }\n", "[replace]\n\"foo:1.0.0\" = { path = \"x\" }\n"} {
+	for _, table := range []string{"[patch.crates-io.foo]\nversion = \"1\"\n", "[patch.crates-io]\nmine = { package = \"foo\", path = \"x\" }\n", "[patch.crates-io]\nmine.package = \"foo\"\nmine.version = \"1\"\n", "[replace]\n\"foo:1.0.0\" = { path = \"x\" }\n"} {
 		if got := staleOf(t, dep+"\n"+table, lockOf("foo 1.0.0")); len(got) != 0 {
 			t.Errorf("%s: %q", table, got)
 		}
@@ -229,14 +229,15 @@ func TestADependencyTheLockfileNamesAndDoesNotHold(t *testing.T) {
 	}
 }
 
-// The source repeats the rev as written. For a commit, only the commit the
-// lockfile resolved to answers.
-func TestACommitIsNotAnsweredByItsOwnName(t *testing.T) {
-	dep := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"c0ffee\" }\n"
-	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=c0ffee#deadbeef00000000000000000000000000000000")); len(got) != 1 {
+// A tag may have a name that reads as a commit cut short, such as 2025.
+// The lockfile then has the tag's commit and repeats the name, and it is
+// in step. A lockfile written for another rev is not.
+func TestARevThatIsATagWithAHexName(t *testing.T) {
+	dep := "[dependencies]\nfoo = { git = \"https://example.test/foo\", rev = \"2025\" }\n"
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=2025#deadbeef00000000000000000000000000000000")); len(got) != 0 {
 		t.Errorf("%q", got)
 	}
-	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=c0ffee#c0ffee0000000000000000000000000000000000")); len(got) != 0 {
+	if got := staleOf(t, dep, lockOf("foo 1.0.0 git+https://example.test/foo?rev=2024#deadbeef00000000000000000000000000000000")); len(got) != 1 {
 		t.Errorf("%q", got)
 	}
 }
@@ -246,7 +247,7 @@ func TestACommitIsNotAnsweredByItsOwnName(t *testing.T) {
 func TestTheRepositoryBesideADigestField(t *testing.T) {
 	const sum = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	p := scan(t, map[string]string{"values.yaml": "image:\n  registry: mirror.test\n  repository: cilium\n  digest: " + sum + "\n"})
-	if got := p.DigestRepos[sum]; len(got) != 1 || got[0] != "mirror.test/cilium" {
-		t.Errorf("%q", got)
+	if len(p.Images) != 1 || p.Images[0].Repo != "mirror.test/cilium" || p.Images[0].Digest != sum {
+		t.Errorf("%+v", p.Images)
 	}
 }

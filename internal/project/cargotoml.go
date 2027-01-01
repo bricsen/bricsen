@@ -221,7 +221,12 @@ func parseCargoToml(raw []byte) cargoManifest {
 				m.patch(key)
 			}
 			// The line may give the package another name than its key.
-			if p := tomlPackage.FindStringSubmatch(key + dotted + " = " + value); p != nil {
+			field := key + " = " + value
+			if dotted != "" {
+				// mine.package = "foo"
+				field = strings.TrimPrefix(dotted, ".") + " = " + value
+			}
+			if p := tomlPackage.FindStringSubmatch(field); p != nil {
 				m.patch(p[1])
 			}
 			continue
@@ -457,11 +462,14 @@ var hexRev = regexp.MustCompile(`^[0-9a-fA-F]{4,40}$`)
 // or a name such as refs/pull/493/head, which the lockfile keeps in the
 // source beside the commit the name stood for.
 func sameRev(rev, commit, source string) bool {
-	if hexRev.MatchString(rev) {
-		// The source repeats the rev as written, so for a commit only the
-		// commit itself can answer.
-		return strings.HasPrefix(commit, strings.ToLower(rev))
+	if hexRev.MatchString(rev) && strings.HasPrefix(commit, strings.ToLower(rev)) {
+		return true
 	}
+	// Cargo writes the rev it was given into the source. Where that is
+	// the rev Cargo.toml has now, the lockfile follows Cargo.toml, also
+	// when the rev is a tag whose name reads as a commit cut short. What
+	// is asked here is whether the two files are in step; that a block
+	// is at its own commit is checked against the commit itself.
 	query := source
 	if i := strings.IndexByte(query, '?'); i >= 0 {
 		query = query[i+1:]

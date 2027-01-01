@@ -404,13 +404,12 @@ func TestOtherBytesBesideAMirroredBlock(t *testing.T) {
 	}
 }
 
-// The same when the mirror is named in a values file, repository and
-// digest as two fields.
-func TestOtherBytesBesideAMirrorNamedInTwoFields(t *testing.T) {
-	p := images("mirror.test/cilium:old")
-	p.Digests[imageSum] = "values.yaml:4"
-	p.DigestRepos = map[string][]string{imageSum: {"mirror.test/cilium"}}
-	got, _ := Used(usageInput("open", nil, imageA), p)
+// Other bytes of a block's image stand beside it also when they are named
+// in a values file, repository and digest as two fields: the scanner hands
+// those over as an image by digest.
+func TestOtherBytesBesideABlockNamedInTwoFields(t *testing.T) {
+	const otherSum = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+	got, _ := Used(usageInput("open", nil, imageA), images("mirror.test/cilium@"+imageSum, "mirror.test/cilium@"+otherSum))
 	if codeList(got) != "FAIL block-beside-other-bytes" {
 		t.Errorf("%v", got)
 	}

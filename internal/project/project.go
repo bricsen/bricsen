@@ -97,9 +97,6 @@ type Project struct {
 	// file or a kustomization gives a digest on a line of its own. A
 	// digest counts only where the file shows it to be an image's.
 	Digests map[string]string
-	// DigestRepos are the repositories a values file names beside a
-	// digest written by itself (repository: and digest: as two fields).
-	DigestRepos map[string][]string
 	// Unreadable are image references written with a variable, as
 	// "where: reference". What they name is known only when the file is used.
 	Unreadable []string
@@ -136,7 +133,7 @@ const largest = 8 << 20
 // Scan reads the project in dir. Folders whose name starts with a dot are
 // not read, nor are node_modules, target and vendor.
 func Scan(dir string) (*Project, error) {
-	p := &Project{Dir: dir, Digests: map[string]string{}, DigestRepos: map[string][]string{}}
+	p := &Project{Dir: dir, Digests: map[string]string{}}
 	cargoToml := map[string]bool{}
 	manifests := map[string]cargoManifest{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
@@ -520,8 +517,10 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 			k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
 			if about && digestKeys[k] && v.Kind == yaml.ScalarNode && digestIn.FindString(v.Value) == v.Value {
 				p.digest(v.Value, file+":"+strconv.Itoa(v.Line))
+				// With the repository written beside it (repository: and
+				// digest: as two fields), the two are one image by digest.
 				if repo := repositoryBeside(n); repo != "" {
-					p.DigestRepos[v.Value] = append(p.DigestRepos[v.Value], repo)
+					p.addImage(repo+"@"+v.Value, file+":"+strconv.Itoa(v.Line))
 				}
 				continue
 			}
