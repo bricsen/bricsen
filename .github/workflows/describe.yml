@@ -94,10 +94,12 @@ jobs:
           python-version: "3.13"
       - run: "pip install --require-hashes --only-binary :all: -r scripts/rerun_statement.requirements.txt"
       - name: Write the unsigned statement
+        # With the same expiry as "sign" gives, so that this is what would be signed.
         run: |
           python scripts/described_statement.py "$BLOCK" > "$RUNNER_TEMP/args"
           go build -o "$RUNNER_TEMP/bricsen" ./cmd/bricsen
           xargs -a "$RUNNER_TEMP/args" -d '\n' "$RUNNER_TEMP/bricsen" attest -index index \
+            -expires "$(date -u -d '+1 year' +%F)" \
             > "$RUNNER_TEMP/statement.json"
           cat "$RUNNER_TEMP/statement.json"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
