@@ -128,14 +128,6 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 	}
 }
 
-// The blocks Bricsen described itself. Bricsen signed, as curator, that it
-// checked each description against the public documents it rests on. Under
-// the example policy, which trusts that workflow for audited, fuzzed and
-// tested, such a claim counts at the level the manifest states, and never as
-// first-hand, since Bricsen did none of that work. A claim stated as proven
-// stays an assertion: Bricsen ran no proof. No project signed its manifest,
-// so only Cilium, whose build signed the image the manifest pins, has its
-// origin shown, as described by a curator.
 // resigning names the descriptions that were corrected and whose new
 // signature is not in signed/ yet. A statement names the exact manifest it
 // is about, so the one signed for the earlier wording backs nothing here,
@@ -145,6 +137,14 @@ func TestEveryPublishedBlockShowsItsOrigin(t *testing.T) {
 // bundle is added.
 var resigning = map[string]bool{"rustls@0.23.49": true}
 
+// The blocks Bricsen described itself. Bricsen signed, as curator, that it
+// checked each description against the public documents it rests on. Under
+// the example policy, which trusts that workflow for audited, fuzzed and
+// tested, such a claim counts at the level the manifest states, and never as
+// first-hand, since Bricsen did none of that work. A claim stated as proven
+// stays an assertion: Bricsen ran no proof. No project signed its manifest,
+// so only Cilium, whose build signed the image the manifest pins, has its
+// origin shown, as described by a curator.
 func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 	var notes strings.Builder
 	w, err := loadWorld(sources{
