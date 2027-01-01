@@ -109,8 +109,14 @@ func Used(in *Input, p *project.Project) (findings []Finding, notes []string) {
 			case differs:
 				why += fmt.Sprintf(". The lockfile says the block is installed elsewhere (%q), which does not answer for what the project's own files install", reason)
 			default:
+				// What could not be compared here is still said, such as
+				// a copy on disk that the project builds with.
+				seen := ""
+				if best == unknown && why != "" {
+					seen = ". In the project's own files: " + why
+				}
 				add(severity(trust, Fail, Warn, Warn), "block-installed-elsewhere", name,
-					"the lockfile says something outside the project installs this block, and nothing here checks that it is the version and bytes the lockfile pins. The reason it gives: %q", reason)
+					"the lockfile says something outside the project installs this block, and nothing here checks that it is the version and bytes the lockfile pins. The reason it gives: %q%s", reason, seen)
 				continue
 			}
 		}
