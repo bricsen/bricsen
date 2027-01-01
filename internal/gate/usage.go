@@ -350,8 +350,11 @@ func lookFor(p *project.Project, block string, a doc.Artifact, rust bool) looked
 		case len(others) > 0:
 			return looked{got: differs, named: keys, why: fmt.Sprintf("the block is commit %s of %s, and the project has %s",
 				a.Commit, a.Repo, text)}
-		case len(siblings) > 0:
-			return looked{why: fmt.Sprintf("Cargo.lock takes %s from commit %s of %s and no package named %s",
+		case rust && len(siblings) > 0:
+			// Other packages of the repository are not the block: two
+			// blocks published from one repository share a commit, and
+			// one of them installed must not answer for the other.
+			return looked{got: absent, why: fmt.Sprintf("Cargo.lock takes %s from commit %s of %s and no package named %s",
 				strings.Join(uniq(siblings), ", "), a.Commit, a.Repo, name)}
 		case rust && len(p.CargoLocks) > 0:
 			return looked{got: absent, why: fmt.Sprintf("%s names no package from commit %s of %s", locks, a.Commit, a.Repo)}
