@@ -41,7 +41,9 @@ permissions: {}
 
 concurrency:
   group: describe-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a pull request's run gives way to a newer one. A run that is signing
+  # is never cancelled: that could leave a log entry whose bundle was not kept.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   list:
