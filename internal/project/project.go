@@ -562,7 +562,13 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 			continue
 		}
 		d, key, item := keyOf(line)
-		for len(open) > 0 && open[len(open)-1].depth > d {
+		// A list marker closes whatever is deeper than the marker itself,
+		// however far its key stands from it.
+		closes := d
+		if item {
+			closes = len(line) - len(strings.TrimLeft(line, " \t"))
+		}
+		for len(open) > 0 && open[len(open)-1].depth > closes {
 			open = open[:len(open)-1]
 		}
 		if key == "" {
@@ -572,9 +578,6 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 				open[len(open)-1].last = ""
 			}
 			continue
-		}
-		if item && len(open) > 0 && open[len(open)-1].depth == d {
-			open = open[:len(open)-1]
 		}
 		if len(open) == 0 || open[len(open)-1].depth != d {
 			m := &mapping{depth: d}

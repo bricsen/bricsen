@@ -215,6 +215,8 @@ func TestADigestCountsOnlyAsAnImages(t *testing.T) {
 		"a template's digest in one item":        {"{{- if .Values.on }}\nitems:\n  - name: a\n  - repository: quay.io/x/y\n    tag: v1\n    digest: " + sum + "\n  - name: b\n{{- end }}\n", true},
 		"a template's item under a marker alone": {"{{- if .Values.on }}\nimages:\n  -\n    name: nats\n    digest: " + sum + "\n{{- end }}\n", true},
 		"a template's items under markers alone": {"{{- if .Values.on }}\nitems:\n  -\n    image: alpine:3\n  -\n    digest: " + sum + "\n{{- end }}\n", false},
+		"a template's item with a wide marker":   {"{{- if .Values.on }}\nitems:\n  - image: alpine:3\n  -   digest: " + sum + "\n{{- end }}\n", false},
+		"a template's wide marker under images":  {"{{- if .Values.on }}\nimages:\n  - name: a\n  -   digest: " + sum + "\n{{- end }}\n", true},
 		"a template's other digest":              {"{{- if .Values.on }}\nfile:\n  name: tool.tar.gz\n  digest: " + sum + "\n{{- end }}\n", false},
 		"a template's checksum":                  {"{{- if .Values.on }}\nchecksum: " + sum + "\n{{- end }}\n", false},
 	} {
