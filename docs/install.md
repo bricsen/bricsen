@@ -90,8 +90,7 @@ the tool from the version of the action the workflow names.
 
 ## For maintainers: making a release
 
-1. Raise `Version` in `cmd/bricsen/version.go`, in a pull request, and merge it. The first
-   release skips this step: the version there, 0.1.0, has no release yet.
+1. Raise `Version` in `cmd/bricsen/version.go`, in a pull request, and merge it.
 2. Wait for CI to pass on that commit of `main`.
 3. Start the workflow "Release" by hand on `main`, with `publish` ticked.
 
