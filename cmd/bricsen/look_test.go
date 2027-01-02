@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,12 +213,12 @@ func TestTextFromTheIndexCannotDriveTheTerminal(t *testing.T) {
 func TestEveryCommandKeepsControlCharactersOffTheTerminal(t *testing.T) {
 	for _, args := range [][]string{
 		{"check", "no-such\x1b[2K.yaml"},
-		{"verify", "-lock", "no-such\x1b[2K.lock"},
+		{"verify", "-policy", fixturePolicy(), "-lock", "no-such\x1b[2K.lock"},
 		{"digest", "no-such\x1b[2K"},
 	} {
 		var out, errs bytes.Buffer
 		code := run(args, &out, &errs)
-		if code == 0 || errs.Len() == 0 || strings.ContainsRune(out.String()+errs.String(), '\x1b') {
+		if code == 0 || !strings.Contains(errs.String(), "no-such?[2K") || strings.ContainsRune(out.String()+errs.String(), '\x1b') {
 			t.Errorf("%s: exit %d\n%q\n%q", args[0], code, out.String(), errs.String())
 		}
 	}
@@ -237,5 +238,42 @@ func TestJSONOutputEscapesWhatCouldDriveATerminal(t *testing.T) {
 	var back map[string]string
 	if err := json.Unmarshal(out.Bytes(), &back); err != nil || back["summary"] != text {
 		t.Errorf("read back %q, %v", back["summary"], err)
+	}
+}
+
+// A value from the index is printed on one line, so a line break in it
+// cannot write a line of its own that reads as a claim's level.
+func TestAValueFromTheIndexCannotWriteALineOfItsOwn(t *testing.T) {
+	src := filepath.Join(absIndex, "rustls", "0.23.49", "block.yaml")
+	text, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const by = "          by: "
+	at := strings.Index(string(text), by)
+	if at < 0 {
+		t.Fatal("the manifest names no auditor")
+	}
+	end := at + strings.Index(string(text[at:]), "\n")
+	forged := string(text[:at]) + by + `"x\n  forged: stated proven, counts as proven under this policy"` + string(text[end:])
+	dir := filepath.Join(t.TempDir(), "rustls", "0.23.49")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "block.yaml"), []byte(forged), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	code := run([]string{"describe", "-index", filepath.Dir(filepath.Dir(dir)), "-policy", fixturePolicy(), "-today", "2027-01-15", "rustls"}, &out, &errs)
+	if code != 0 || !strings.Contains(out.String(), "audit gap: ") {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "forged:") {
+			t.Errorf("a line of its own: %q\n%s", line, out.String())
+		}
+	}
+	if !strings.Contains(out.String(), "x forged: stated proven") {
+		t.Errorf("the auditor's name is not shown on one line:\n%s", out.String())
 	}
 }

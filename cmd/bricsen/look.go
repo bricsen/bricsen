@@ -266,7 +266,7 @@ func searchCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	stdout = plain{stdout}
 	for _, n := range out.Notes {
-		fmt.Fprintln(stderr, "note:", n)
+		fmt.Fprintln(stderr, "note:", clean(n))
 	}
 	if len(out.Blocks) == 0 {
 		fmt.Fprintln(stdout, "No block matches.")
@@ -279,7 +279,7 @@ func searchCmd(args []string, stdout, stderr io.Writer) int {
 		if b.Withdrawn != "" {
 			summary = "WITHDRAWN. " + summary
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", b.Name, b.Version, b.Kind, byWhom(b), b.Trusted, summary)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", clean(b.Name), clean(b.Version), clean(b.Kind), clean(byWhom(b)), clean(b.Trusted), clean(summary))
 	}
 	tw.Flush()
 	fmt.Fprintf(stdout, "\n%d block version(s). \"bricsen describe NAME\" shows one in full.\n", len(out.Blocks))
@@ -324,14 +324,24 @@ func describeCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	stdout = plain{stdout}
 	for _, n := range out.Notes {
-		fmt.Fprintln(stderr, "note:", n)
+		fmt.Fprintln(stderr, "note:", clean(n))
 	}
 	block, _ := out.Manifest["block"].(map[string]any)
 	text := func(key string) string {
 		s, _ := block[key].(string)
 		return clean(s)
 	}
-	p := func(format string, v ...any) { fmt.Fprintf(stdout, format+"\n", v...) }
+	// Every value printed is one line: a value from the index with a line
+	// break in it could otherwise write a line of its own, such as a claim
+	// the policy never gave. Line breaks and indents are in the format only.
+	p := func(format string, v ...any) {
+		for i, e := range v {
+			if s, ok := e.(string); ok {
+				v[i] = clean(s)
+			}
+		}
+		fmt.Fprintf(stdout, format+"\n", v...)
+	}
 	p("%s %s (%s, %s)", out.Name, out.Version, text("kind"), text("maturity"))
 	p("%s", text("summary"))
 	if s := text("solves"); s != "" {
@@ -372,7 +382,7 @@ func describeCmd(args []string, stdout, stderr io.Writer) int {
 
 	p("\nClaims:")
 	for _, c := range out.Levels {
-		line := fmt.Sprintf("  %s: stated %s, counts as %s under this policy", c.Claim, c.Stated, c.Trusted)
+		line := fmt.Sprintf("%s: stated %s, counts as %s under this policy", c.Claim, c.Stated, c.Trusted)
 		if c.Part {
 			line += " (about one part only)"
 		}
@@ -382,7 +392,7 @@ func describeCmd(args []string, stdout, stderr io.Writer) int {
 		if c.Disputed != "" {
 			line += " (disputed by " + c.Disputed + ")"
 		}
-		p("%s", line)
+		p("  %s", line)
 		if c.AuditGap != "" {
 			p("    audit gap: %s", c.AuditGap)
 		}
