@@ -584,7 +584,7 @@ a policy is and where to begin, until the file is written.
 
 | Tool | What it does |
 |---|---|
-| `search` | Finds blocks by words, capability, where they fit, language, target or kind. Its order means nothing. |
+| `search` | Finds blocks by words, capability, where they fit, language, target, kind or who described them. It says who described each. Its order means nothing. |
 | `describe` | Shows one block whole: the manifest in the publisher's words, what each claim is worth under the project's policy, and everything a caller must do itself. |
 | `resolve` | Chooses the block for a request and returns the lockfile entry, and under `install` what to write in the project's files for each form the block comes in. |
 
