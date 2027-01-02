@@ -28,6 +28,26 @@ jobs:
       id-token: write # the signing identity
       attestations: write # keep the statement with GitHub too
     steps:
+      # Everything that can be known to fail is checked before the signing
+      # step, since what that step writes to the public log stays there.
+      - name: Stop when the release could not be checked or is already made
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          set -euo pipefail
+          if [ "${PRIVATE}" != "false" ]; then
+            echo "this repository is private: its release would not be signed through the public log, and nobody could download it" >&2
+            exit 1
+          fi
+          # A release made by hand for this tag is fine, and gets the files.
+          # One that already has them is never replaced.
+          assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq '.assets[].name' 2>/dev/null || true)"
+          if printf '%s\n' "${assets}" | grep -qx -e 'block.yaml' -e "${BLOCK}-${GITHUB_REF_NAME#v}\.tar\.gz" -e "${BLOCK}-${GITHUB_REF_NAME#v}\.sigstore\.json"; then
+            echo "the release ${GITHUB_REF_NAME} already has these files; a release is never replaced, so release a new version" >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -91,5 +111,12 @@ jobs:
         run: |
           set -euo pipefail
           cp "${BUNDLE}" "dist/${NAME}.sigstore.json"
-          gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
-            "dist/${NAME}.tar.gz" dist/block.yaml "dist/${NAME}.sigstore.json"
+          # The maintainer may have made the release by hand, which also made
+          # the tag. Then the files are added to it.
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" \
+              "dist/${NAME}.tar.gz" dist/block.yaml "dist/${NAME}.sigstore.json"
+          else
+            gh release create "${GITHUB_REF_NAME}" --verify-tag --title "${GITHUB_REF_NAME}" \
+              "dist/${NAME}.tar.gz" dist/block.yaml "dist/${NAME}.sigstore.json"
+          fi

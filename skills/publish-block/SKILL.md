@@ -37,6 +37,14 @@ git clone https://github.com/bricsen/bricsen ../bricsen
 (cd ../bricsen && go build -o /tmp/bricsen ./cmd/bricsen)
 ```
 
+## Before you start
+
+The repository must be public on GitHub. A release from a private repository
+is not signed through the public log, so no project could check it, and
+nobody outside could download the archive. The release workflow stops at its
+first step in a private repository. If the repository is private, tell the
+maintainer and go no further than the draft.
+
 ## What you must not do
 
 - **Do not claim more than the repository shows.** The rules for each level
@@ -208,7 +216,12 @@ What it does when a version tag is pushed:
    `block.yaml` together. This is what shows a project that the description
    and the files came from the same build in the publisher's own repository.
 4. Attaches the archive, `block.yaml` and the signature bundle
-   (`NAME-VERSION.sigstore.json`) to the release.
+   (`NAME-VERSION.sigstore.json`) to the release. It makes the release, or
+   adds the files to one the maintainer made by hand for that tag.
+
+Before any of that it stops if the repository is private or the release
+already has these files, so that nothing is signed for a release that
+cannot be finished.
 
 Pin `bricsen` in the workflow to a commit, never to a branch. Take the
 current one with `git ls-remote https://github.com/bricsen/bricsen main`.
@@ -239,14 +252,24 @@ tie claims together, and prints notes about what will limit the block:
 every claim asserted, an audited claim with no audit listed. Fix every error. Read every note and either fix its cause
 or tell the maintainer about it.
 
-Then rehearse the release locally, without tagging or pushing anything:
-build the archive as the workflow does, fill in a copy of the manifest, and
-run the check as the workflow will:
+Then rehearse the release locally, without tagging or pushing anything.
+Commit the two files first, on a branch of your own, since the archive is
+built from a commit. Build the archive as the workflow does, fill in a copy
+of the manifest, and run the check as the workflow will:
 
 ```
-/tmp/bricsen check -release -commit "$(git rev-parse HEAD)" -version VERSION \
+commit="$(git rev-parse HEAD)"
+mkdir -p /tmp/dist
+git archive --format=tar.gz --prefix=NAME-VERSION/ -o /tmp/dist/NAME-VERSION.tar.gz "$commit"
+digest="sha256:$(sha256sum /tmp/dist/NAME-VERSION.tar.gz | cut -d' ' -f1)"
+sed -e "s/sha256:0\{64\}/$digest/" -e "s/0\{40\}/$commit/g" bricsen/block.yaml > /tmp/dist/block.yaml
+/tmp/bricsen check -release -commit "$commit" -version VERSION \
   -file /tmp/dist/NAME-VERSION.tar.gz=ARCHIVE-ADDRESS /tmp/dist/block.yaml
 ```
+
+ARCHIVE-ADDRESS is the `url` of the archive in the manifest. The commit the
+maintainer tags will differ from this one, and so will the digest. The
+rehearsal shows that the steps work, not what the release will hold.
 
 To see the block as a project's agent will, put the filled-in copy in a
 scratch index and ask for it:
@@ -281,6 +304,31 @@ Finish with a short account, in this order:
    <https://github.com/bricsen/bricsen> that adds the released `block.yaml`
    unchanged at `index/NAME/VERSION/block.yaml` and the bundle at
    `signed/NAME-VERSION.sigstore.json`.
+
+## After the first release
+
+When the maintainer has pushed the tag and the workflow has passed, check
+what it published, as a project will see it. Download the released
+`block.yaml` and the bundle, put them in a scratch index, and ask for the
+block with the signature read:
+
+```
+base=https://github.com/OWNER/REPO/releases/download/vVERSION
+mkdir -p /tmp/rel/index/NAME/VERSION /tmp/rel/signed
+curl -fsSL -o /tmp/rel/index/NAME/VERSION/block.yaml "$base/block.yaml"
+curl -fsSL -o /tmp/rel/signed/NAME-VERSION.sigstore.json "$base/NAME-VERSION.sigstore.json"
+/tmp/bricsen resolve -index /tmp/rel/index -attestations /tmp/rel/signed \
+  -policy ../bricsen/examples/bricsen.policy.yaml -capability CAPABILITY
+```
+
+The output must no longer say `origin not shown`. If it does, it says why:
+read that line to the maintainer. Do not tag again to fix it. A release is
+never replaced, so a fix is a new version.
+
+If the workflow failed, read its log before anything else. A run that
+failed before the signing step left nothing behind, and the maintainer can
+delete the tag, fix the cause and tag again. A run that failed after it has
+signed for that commit already, and the next attempt is a new version.
 
 ## Updating for a later release
 
