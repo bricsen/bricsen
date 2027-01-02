@@ -201,7 +201,7 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 // there, so a new block and the signature on its re-run cannot arrive in one
 // pull request. Until the bundle is in signed/, every claim of such a block
 // is the publisher's word alone. Empty this when the bundle is added.
-var rerunning = map[string]bool{"pruvo-html@0.1.2": true}
+var rerunning = map[string]bool{}
 
 // The registry re-ran each published block's proofs from its released archive
 // and signed what it reproduced. Under the example policy, which trusts that
@@ -212,7 +212,7 @@ func TestTheRegistryBacksEveryProvenClaim(t *testing.T) {
 	w, err := loadWorld(sources{
 		policy: filepath.Join(liveExamples, "bricsen.policy.yaml"), index: liveIndex,
 		signed: liveSigned, root: sigstoreRoot,
-	}, "2026-12-31", &notes)
+	}, "2027-01-02", &notes)
 	if err != nil {
 		t.Fatal(err)
 	}

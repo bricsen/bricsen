@@ -74,6 +74,10 @@ jobs:
           blocks=$(python scripts/rerun.py --list index |
             jq -c --arg only "$ONLY" '[.[] | select(test("^[a-z0-9][a-z0-9-]*@[0-9A-Za-z.+-]+$"))
               | select($only == "" or . == $only)]')
+          if [ -n "$ONLY" ] && [ "$blocks" = "[]" ]; then
+            echo "::error::No block with proofs to re-run is named as asked." >&2
+            exit 1
+          fi
           echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
           echo "$blocks"
 
