@@ -583,8 +583,10 @@ func Relied(in *gate.Input, c *Candidate, claim string) map[string]any {
 }
 
 // Replay checks the selection records in a lockfile. Every record is
-// reported when it is missing or holds an override. A record made from the
-// index snapshot at hand is also replayed, on the day it was made, and the
+// reported when it is missing or holds an override, and when it was made
+// from another index snapshot than the one at hand: such a choice cannot be
+// replayed, which fails under trusted-only and warns under the other levels.
+// A record made from the index snapshot at hand is replayed, on the day it was made, and the
 // build fails when the rule gives a different block than the record says.
 // It returns its findings and how many records it could replay.
 //
@@ -611,10 +613,8 @@ func ReplayFrom(in *gate.Input, snapshot, accepted, pinned string) ([]gate.Findi
 		name := b.Name + " " + b.Version
 		sel := b.Selection
 		if sel == nil {
-			if in.Policy.Trust != "open" {
-				out = append(out, gate.Finding{Severity: gate.Warn, Code: "no-selection-record", Subject: name,
-					Message: "the lockfile does not say how this block was chosen, so the choice cannot be replayed"})
-			}
+			out = append(out, gate.Finding{Severity: unreplayed(in), Code: "no-selection-record", Subject: name,
+				Message: "the lockfile does not say how this block was chosen, so the choice cannot be replayed: choose it with \"bricsen resolve -lock\""})
 			continue
 		}
 		if sel.Override != nil {
@@ -638,7 +638,13 @@ func ReplayFrom(in *gate.Input, snapshot, accepted, pinned string) ([]gate.Findi
 					Message: fmt.Sprintf("the lockfile says this block was chosen from the index %s, whose snapshot is %s, and it records the snapshot %s. "+
 						"bricsen did not write this record from that index, so the choice cannot be replayed: choose the block again with \"bricsen resolve -lock\"",
 						pinned, snapshot, sel.Index)})
+				continue
 			}
+			// Nothing shows that the rule chose this block, so it is not
+			// taken on the lockfile's word.
+			out = append(out, gate.Finding{Severity: unreplayed(in), Code: "selection-not-replayed", Subject: name,
+				Message: fmt.Sprintf("this block was chosen from the index snapshot %s, and the index read here is %s, so the choice cannot be replayed. "+
+					"Check against the index it was chosen from, or make the choice again from this one with \"bricsen update\"", sel.Index, snapshot)})
 			continue
 		}
 		replayed++
@@ -685,4 +691,15 @@ func digestOf(ref string) string {
 		return ""
 	}
 	return digest
+}
+
+// unreplayed is what a choice that cannot be replayed does to the build.
+// The rule is what keeps a block from being put in a lockfile by hand with
+// no reason given, so a project that takes only what it can trust does not
+// take such a choice. Under the other levels it is a warning.
+func unreplayed(in *gate.Input) gate.Severity {
+	if in.Policy.Trust == "trusted-only" {
+		return gate.Fail
+	}
+	return gate.Warn
 }

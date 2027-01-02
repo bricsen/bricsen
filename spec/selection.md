@@ -247,14 +247,14 @@ reason.
 
 | Case | Result |
 |---|---|
-| A block has no record | Warning `no-selection-record` under `trusted-only` and `trusted-preferred` |
+| A block has no record | `no-selection-record`: a failure under `trusted-only`, a warning under `trusted-preferred` and `open` |
 | A record names a version of the rule the tool does not know | Failure `selection-rule-unknown` |
 | A record has an override | Warning `selection-overridden`, with the reason, under every trust level |
 | The record's snapshot is the one verify was given | The choice is replayed, for the record's date |
 | Replayed, and the rule chooses another block than the one locked, with no override | Failure `selection-mismatch` |
 | Replayed, and an override's `instead_of` is not what the rule chooses | Failure `selection-mismatch` |
 | Replayed, and an override takes a block that is not among those left after step 4 | Failure `selection-mismatch` |
-| The record's snapshot is a different one | Not replayed, and verify says how many were not |
+| The record's snapshot is a different one | Not replayed. `selection-not-replayed`: a failure under `trusted-only`, a warning under `trusted-preferred` and `open` |
 | The record's snapshot is a different one, and the record names as its `source` the very registry index verify read, signed files and all | Failure `selection-record-altered`: that index has one snapshot, so `resolve` did not write the record from it |
 
 A replay uses the record's date, not today's. An attestation that has expired since does not
@@ -262,7 +262,10 @@ make an old choice wrong. Whether the block still holds up today is what the res
 checks.
 
 A choice made from an older snapshot is not replayed because the files it was made from are not
-at hand. Pinning the index to a commit, in the project or in CI, is what makes every choice
+at hand. Nothing then shows that the rule chose the block, and a lockfile written by hand could
+name any block of the index. So a project that takes only what it can trust does not take such a
+choice: check against the index the choice was made from, which is what `verify` does by itself
+for a lockfile that names a registry index, or make the choice again with `bricsen update`. Pinning the index to a commit, in the project or in CI, is what makes every choice
 replayable.
 
 ## Choosing again from a newer index

@@ -331,16 +331,6 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	sort.SliceStable(findings, func(i, j int) bool {
 		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail
 	})
-	elsewhere := 0
-	for _, b := range in.Lock.Blocks {
-		if b.Selection != nil && b.Selection.Index != snapshot {
-			elsewhere++
-		}
-	}
-	if elsewhere > 0 {
-		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
-			elsewhere, snapshot)
-	}
 	// The warnings the lockfile already records come first and are marked,
 	// so that what is new is what a reader sees last, above the count.
 	fails, known := 0, 0

@@ -441,7 +441,9 @@ has no single one to fetch, and `verify` then asks for `-index`.
 An index pinned in a lockfile does not see what was published after it: a
 newer attestation, or one that has since been withdrawn. Giving `verify` a
 newer index with `-index` checks against that one, and choices made from
-another index are then reported as not replayed.
+another index then cannot be replayed: `selection-not-replayed`, a failure
+under `trusted-only` and a warning under the other levels. `bricsen update`
+moves every choice to one index.
 
 A fetch is checked against the digest asked for, and nothing is unpacked but
 plain files inside `index/` and `signed/`. Registry credentials, if any are
