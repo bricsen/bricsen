@@ -12,6 +12,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -238,9 +240,14 @@ func Fetch(ctx context.Context, ref, cacheDir string, o Options) (*Fetched, erro
 		}
 		pinned = r.Context().Digest(d.Digest.String())
 	}
-	// The folder is named by the digest alone: the same bytes are the same
-	// index, whichever registry served them.
-	dir := filepath.Join(cacheDir, strings.ReplaceAll(pinned.DigestStr(), ":", "-"))
+	// The folder is named by the registry as well as the digest. The same
+	// bytes are the same index wherever they are kept, but a caller that
+	// reads one registry only must not be answered from the cache with an
+	// index that an earlier command fetched from another.
+	// The registry goes in as a digest of its name, so the folder's name
+	// has one length however long the registry's is.
+	place := sha256.Sum256([]byte(pinned.Context().Name()))
+	dir := filepath.Join(cacheDir, hex.EncodeToString(place[:8])+"-"+strings.ReplaceAll(pinned.DigestStr(), ":", "-"))
 	if _, err := os.Stat(filepath.Join(dir, done)); err != nil {
 		if err := download(pinned, dir, o.remote(ctx)); err != nil {
 			return nil, fmt.Errorf("could not fetch %s: %w", pinned, err)

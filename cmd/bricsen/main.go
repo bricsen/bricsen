@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -17,6 +18,7 @@ import (
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
 	"github.com/bricsen/bricsen/internal/project"
+	"github.com/bricsen/bricsen/internal/registry"
 	"github.com/bricsen/bricsen/internal/resolve"
 	"github.com/bricsen/bricsen/internal/signed"
 )
@@ -33,9 +35,18 @@ Usage:
   bricsen index push [flags] publish the index to a registry
   bricsen check FILE...      check block.yaml files one at a time, as their publisher has them before a release
   bricsen digest FILE...     print the sha256 digest the formats use for a file
+  bricsen version            print the version of this tool
 
 Run a command with -h for its flags.
 `
+
+// publicIndex is where Bricsen publishes its index, and the one registry a
+// lockfile's index is fetched from unless the caller names another.
+const publicIndex = "ghcr.io/bricsen/index"
+
+// defaultRegistry is publicIndex, except in tests, which have a registry of
+// their own on this machine.
+var defaultRegistry = publicIndex
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -126,6 +137,8 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "%s  %s\n", doc.Digest(raw), path)
 		}
 		return 0
+	case "version", "-version", "--version":
+		return versionCmd(stdout)
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -153,6 +166,12 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		"read such news from plain YAML files in this folder, WITHOUT checking who signed them")
 	projectDir := fs.String("project", "",
 		"the folder of the project, whose Cargo.lock, Dockerfiles and YAML files must name the lockfile's blocks (default: the folder of the lockfile)")
+	elseIndex := fs.String("else-index", "",
+		"a folder holding the block index, read only when -index is not given and the lockfile names no registry index")
+	elseSigned := fs.String("else-attestations", "",
+		"a folder of signed attestations to read with the -else-index folder")
+	onlyFrom := fs.String("registry", defaultRegistry,
+		"with no -index: fetch the index the lockfile names from this REGISTRY/NAME alone, by its digest, wherever the lockfile says it is kept. A lockfile whose index is not there cannot be checked")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -164,13 +183,26 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var err error
+	var fromLock string // the index as the lockfile names it, when that index is the one read
 	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(*policyPath); err == nil {
 		in.Lock, err = doc.LoadLock(*lockPath)
 	}
 	if err == nil && *indexDir == "" {
 		// The lockfile says which index its blocks were chosen from. Reading
 		// that one checks the choices against exactly what they were made from.
-		if *indexDir, err = lockedIndex(in.Lock); err == nil && *indexDir == "" {
+		if *indexDir, err = lockedIndex(in.Lock); err == nil && *indexDir == "" && *elseIndex != "" {
+			*indexDir = *elseIndex
+			if *signedDir == "" {
+				*signedDir = *elseSigned
+			}
+		} else if err == nil && *indexDir != "" {
+			// The lockfile is the project's own file, and whoever writes it
+			// could name an index of their own making. The digest is taken
+			// from it, and the place is not.
+			named := strings.TrimPrefix(*indexDir, registry.Scheme)
+			*indexDir, err = indexAt(*onlyFrom, *indexDir)
+			fromLock = named
+		} else if err == nil && *indexDir == "" {
 			err = errors.New("-index is required, since the lockfile names no registry index: " +
 				"give a folder, or oci://REGISTRY/NAME for an index in a registry")
 		}
@@ -179,6 +211,10 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		if at, err = locate(*indexDir, *signedDir, *unsignedDir, stderr); err == nil {
 			*indexDir, *signedDir = at.index, at.signed
+		} else if fromLock != "" {
+			err = fmt.Errorf("the lockfile names the index %s, and it could not be fetched from %s, the one registry this check reads. "+
+				"A lockfile does not get to say where its index is kept: if another registry is meant, name it with -registry REGISTRY/NAME, or the index with -index: %w",
+				fromLock, *onlyFrom, err)
 		}
 	}
 	if err == nil {
