@@ -17,6 +17,9 @@ for v0 stay valid. [Installing](docs/install.md) has the downloads.
 **New here? Start with [Getting started](docs/getting-started.md)**: install the tool, write a
 policy, choose blocks from the public index and check the project, step by step.
 
+To see what the index holds, run `bricsen search`. It says of each block whether its own project
+described it or someone else did: see [Looking through the index](docs/search.md).
+
 ## How it works
 
 - **A publisher states claims** about a block in its manifest, `block.yaml`. Each claim is one
@@ -72,7 +75,7 @@ project that trusts that attestor.
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
 | `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`), and its statement about a block it described itself (`NAME-VERSION.curator.sigstore.json`) |
-| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order. [Installing](docs/install.md): the downloads, how to check one, and how a release is made |
+| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order. [Installing](docs/install.md): the downloads, how to check one, and how a release is made. [Looking through the index](docs/search.md): `bricsen search` and `bricsen describe`, and how to tell who described a block |
 | `examples/` | An example project: its policy, its lockfile, and the `Cargo.lock` that shows it installs the block the lockfile lists |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds, `project` reads what a project's own files install |
@@ -581,7 +584,7 @@ a policy is and where to begin, until the file is written.
 
 | Tool | What it does |
 |---|---|
-| `search` | Finds blocks by words, capability, where they fit, language, target or kind. Its order means nothing. |
+| `search` | Finds blocks by words, capability, where they fit, language, target, kind or who described them. It says who described each. Its order means nothing. |
 | `describe` | Shows one block whole: the manifest in the publisher's words, what each claim is worth under the project's policy, and everything a caller must do itself. |
 | `resolve` | Chooses the block for a request and returns the lockfile entry, and under `install` what to write in the project's files for each form the block comes in. |
 
@@ -648,6 +651,14 @@ signed the manifest, `curator` when an attestor the project's policy trusts
 signed it in that role, and `unknown` otherwise. A manifest's own words about
 who wrote it are not read. Saying it changes nothing else: not whether the
 origin is shown, not a level, not which block is chosen.
+The publisher comes first: where a build of the source repository signed
+the manifest, in the statement that shows the origin or in one of its own,
+the description is the publisher's and `verify` does not warn
+`described-by-curator`, even when a curator is what shows the origin.
+
+`bricsen search` and `bricsen describe` say who described a block whatever
+the policy trusts, and `describe` lists every curator with whether the
+policy trusts them. See [Looking through the index](docs/search.md).
 
 `resolve` and the MCP server's `describe` and `resolve` say whether the
 origin is shown, who the description is by, and what is missing when it is

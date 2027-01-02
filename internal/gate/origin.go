@@ -40,7 +40,9 @@ type Origin struct {
 	// digest of the signed file that says so. Both are set when Shown is.
 	Builder, Statement string
 	// Described is ByPublisher, ByCurator or ByUnknown, and is always set.
-	// When Shown is, it is one of the first two.
+	// When Shown is, it is one of the first two. It is ByPublisher whenever
+	// a build of the publisher's signed the manifest, also where that is
+	// another statement than the one that shows the origin.
 	Described string
 	// DescribedStatement is the digest of the signed file that says who the
 	// description is by: the build's statement that covers the manifest, or
@@ -119,6 +121,14 @@ func OriginOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) Origin {
 		o.DescribedStatement = o.Statement
 	case o.Described == ByCurator:
 		o.DescribedStatement = o.CuratorStatement
+		// The origin is shown through a curator, since no one statement of
+		// the publisher's covers both the manifest and the artifact. If a
+		// build of the publisher's signed the manifest all the same, in a
+		// statement of its own, the description is the publisher's, and
+		// the curator is not needed to answer for it.
+		if by, statement, _, _ := describedBy(in, m, artifact); by == ByPublisher {
+			o.Described, o.DescribedStatement, o.Curator, o.CuratorStatement = ByPublisher, statement, "", ""
+		}
 	default:
 		// The origin is not shown. Whose the description is can still be
 		// signed for, and is said apart from where the files came from.

@@ -137,13 +137,14 @@ func newMCPServer(s *served) *mcp.Server {
 		Title:       "Search the block index",
 		Annotations: readOnly,
 		Description: "Find building blocks by what they do. Every argument narrows the result, and with none it lists every block. " +
+			"Each block says who wrote its manifest: its publisher, or someone else as its curator. " +
 			"The order is by name and means nothing: call resolve to choose a block.",
 	}, s.search)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "describe",
 		Title:       "Describe one block",
 		Annotations: readOnly,
-		Description: "Show one block in full: the publisher's manifest, what each claim is worth under this project's policy, " +
+		Description: "Show one block in full: its manifest, who wrote it, what each claim is worth under this project's policy, " +
 			"and everything a caller must do itself, which is the known hazards and the conditions nothing checks.",
 	}, s.describe)
 	writes := "It changes nothing: it returns the lockfile entry for the caller to record."
@@ -344,12 +345,13 @@ func full(m *doc.IndexedManifest) (map[string]any, error) {
 }
 
 type searchArgs struct {
-	Query      string `json:"query,omitempty" jsonschema:"words to look for in a block's name, summary, the problem it solves, its capabilities and where it fits. Every word must appear."`
-	Capability string `json:"capability,omitempty" jsonschema:"a capability term such as serialization.json.parse, or the start of one such as serialization."`
-	UsedFor    string `json:"used_for,omitempty" jsonschema:"where the block fits, such as config or messaging"`
-	Language   string `json:"language,omitempty" jsonschema:"a language the block offers, such as rust"`
-	Target     string `json:"target,omitempty" jsonschema:"a deployment target: container or microvm"`
-	Kind       string `json:"kind,omitempty" jsonschema:"library, container or microvm-image"`
+	Query       string `json:"query,omitempty" jsonschema:"words to look for in a block's name, summary, the problem it solves, its capabilities and where it fits. Every word must appear."`
+	Capability  string `json:"capability,omitempty" jsonschema:"a capability term such as serialization.json.parse, or the start of one such as serialization."`
+	UsedFor     string `json:"used_for,omitempty" jsonschema:"where the block fits, such as config or messaging"`
+	Language    string `json:"language,omitempty" jsonschema:"a language the block offers, such as rust"`
+	Target      string `json:"target,omitempty" jsonschema:"a deployment target: container or microvm"`
+	Kind        string `json:"kind,omitempty" jsonschema:"library, container or microvm-image"`
+	DescribedBy string `json:"described_by,omitempty" jsonschema:"only blocks whose manifest was written by: publisher, curator or unknown. See described_by in the answer."`
 }
 
 type found struct {
@@ -366,6 +368,8 @@ type found struct {
 	Trusted      string   `json:"best_trusted_level" jsonschema:"the best evidence level an attestor this project trusts backs for a claim about the whole of a capability"`
 	Hazards      int      `json:"known_hazards" jsonschema:"how many known hazards the block lists. describe shows them."`
 	Withdrawn    string   `json:"withdrawn,omitempty" jsonschema:"set when this block version is withdrawn: by whom and why. resolve never chooses it."`
+	DescribedBy  string   `json:"described_by" jsonschema:"who wrote the block's manifest, as signed files show, whoever this project trusts. publisher: a build of the block's own repository signed it, so its claims are the publisher's. curator: someone else wrote it and signed that it is theirs, and the publisher has not agreed to its claims. describe names them. unknown: nothing signed says."`
+	Curators     []string `json:"curators,omitempty" jsonschema:"when described_by is curator: the identities that signed as its curators. Whether this project trusts one is in describe."`
 }
 
 type searchOut struct {
@@ -384,6 +388,11 @@ func lines(b *bytes.Buffer) []string {
 }
 
 func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchArgs) (*mcp.CallToolResult, searchOut, error) {
+	switch args.DescribedBy {
+	case "", gate.ByPublisher, gate.ByCurator, gate.ByUnknown:
+	default:
+		return nil, searchOut{}, fmt.Errorf("described_by is publisher, curator or unknown, not %q", args.DescribedBy)
+	}
 	var notes bytes.Buffer
 	w, err := s.world(&notes)
 	if err != nil {
@@ -422,6 +431,16 @@ func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchAr
 			if !ok {
 				continue
 			}
+		}
+		d := describedIn(w.asItStands(), m)
+		f.DescribedBy = d.By
+		if d.By == gate.ByCurator {
+			for _, c := range d.Curators {
+				f.Curators = append(f.Curators, c.Identity)
+			}
+		}
+		if args.DescribedBy != "" && args.DescribedBy != f.DescribedBy {
+			continue
 		}
 		if !has(f.UsedFor, args.UsedFor) || !has(f.Languages, args.Language) || !has(f.Targets, args.Target) ||
 			(args.Kind != "" && args.Kind != f.Kind) {
@@ -481,9 +500,10 @@ type describeOut struct {
 	Name           string         `json:"name"`
 	Version        string         `json:"version"`
 	ManifestDigest string         `json:"manifest_digest"`
-	Manifest       map[string]any `json:"manifest" jsonschema:"block.yaml whole, in the publisher's words: every claim with its statement, conditions, trusted base and proof, and every limitation"`
+	Manifest       map[string]any `json:"manifest" jsonschema:"block.yaml whole, in the words of whoever wrote it (see description): every claim with its statement, conditions, trusted base and proof, and every limitation"`
 	Withdrawn      string         `json:"withdrawn,omitempty" jsonschema:"set when this block version is withdrawn: by whom, why, and where more is written. resolve never chooses it."`
 	Levels         []claimLevel   `json:"levels" jsonschema:"what each claim is worth under this project's policy"`
+	Description    description    `json:"description" jsonschema:"who wrote the manifest, as signed files show, whoever this project trusts"`
 	Origin         origin         `json:"origin" jsonschema:"where the files came from, for the artifact resolve would pin. It says nothing about what the block does and changes no level."`
 	CallerMust     []duty         `json:"caller_must" jsonschema:"everything a caller must do itself if it relied on every claim: the known hazards and the conditions nothing checks. resolve narrows this to the claims an entry relies on."`
 	Notes          []string       `json:"notes,omitempty"`
@@ -533,6 +553,7 @@ func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args descri
 		}
 	}
 	out.Origin = originOut(gate.OriginOf(w.asItStands(), m, artifact))
+	out.Description = describedIn(w.asItStands(), m)
 	trusted := map[string]string{}
 	for _, l := range out.Levels {
 		trusted[l.Claim] = l.Trusted

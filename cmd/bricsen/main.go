@@ -27,6 +27,8 @@ const usage = `bricsen checks a project's pinned building blocks against its pol
 
 Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
+  bricsen search [flags] [WORD...]   list the blocks in the index, with who described each
+  bricsen describe [flags] NAME      show one block: who described it, its origin, its claims and what a caller must do
   bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen update [flags]     make every choice in bricsen.lock again from a newer index, and say what changed
   bricsen unvetted [flags]   list the project's dependencies that are not blocks in bricsen.lock, as not vetted
@@ -106,6 +108,21 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
+	// What these commands print holds text from the index: a manifest's
+	// words, a signer's identity, a withdrawal's reason. None of it may
+	// drive the terminal it is shown on, so that a line of a result cannot
+	// be redrawn by the block it is about. The MCP server speaks a protocol
+	// on these streams and is left alone. Where a command writes data for a
+	// program to read on standard output, it sees to it itself, so that the
+	// data is not changed: JSON is escaped, and a lockfile entry with such
+	// a character is not printed.
+	if args[0] != "mcp" {
+		stderr = plain{stderr}
+	}
+	switch args[0] {
+	case "verify", "update", "unvetted", "check":
+		stdout = plain{stdout}
+	}
 	switch args[0] {
 	case "verify":
 		return verify(args[1:], stdout, stderr)
@@ -117,6 +134,10 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return unvettedCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
+	case "search":
+		return searchCmd(args[1:], stdout, stderr)
+	case "describe":
+		return describeCmd(args[1:], stdout, stderr)
 	case "index":
 		return indexCmd(args[1:], stdout, stderr)
 	case "check":

@@ -339,3 +339,23 @@ func TestWhoDescribedABlockWhoseOriginIsShown(t *testing.T) {
 		t.Errorf("origin = %+v", o)
 	}
 }
+
+// The publisher's build signs the manifest in one statement and the artifact
+// in another, and a curator stands behind the manifest too. The curator is
+// what shows the origin, and the description is still the publisher's.
+func TestThePublisherDescribedABlockWhoseOriginACuratorShows(t *testing.T) {
+	m, a := released()
+	files, words := by(release, actions, archive), by(release, actions, manifest)
+	words.Source = "sha256:words"
+	in := trusting([]doc.Provenance{files, words}, described(m, a, "registry@example.test"))
+	o := OriginOf(in, m, a)
+	if !o.Shown || o.Described != ByPublisher || o.DescribedStatement != "sha256:words" || o.Statement != files.Source ||
+		o.Builder != release || o.Curator != "" || o.CuratorStatement != "" {
+		t.Errorf("origin = %+v", o)
+	}
+	// Without the curator nothing ties that manifest to that artifact, so
+	// the origin is not shown. That is as it was.
+	if o := OriginOf(trusting([]doc.Provenance{files, words}), m, a); o.Shown || o.Described != ByPublisher {
+		t.Errorf("without the curator: origin = %+v", o)
+	}
+}
