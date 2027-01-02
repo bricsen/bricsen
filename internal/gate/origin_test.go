@@ -272,3 +272,70 @@ func TestWhatADescriptionBySomeoneElseDoesNotShow(t *testing.T) {
 		}
 	}
 }
+
+// Who a description is by is said whether or not the origin is shown, and
+// only from what is signed.
+func TestWhoDescribedABlockWhoseOriginIsNotShown(t *testing.T) {
+	m, a := released()
+	files := by(release, actions, archive)
+	good := described(m, a, "registry@example.test")
+	fork := "https://github.com/someone-else/pruvo/.github/workflows/release.yml@refs/heads/main"
+	git := doc.Artifact{Type: "git", Repo: pruvo, Commit: built}
+	gitDescribed := good
+	gitDescribed.Subject = git
+	expired := good
+	expired.Predicate.Expires = "2027-01-10"
+	otherManifest := good
+	otherManifest.Predicate.ManifestDigest = "sha256:other"
+	for name, tc := range map[string]struct {
+		artifact    doc.Artifact
+		ps          []doc.Provenance
+		atts        []doc.Attestation
+		by, curator string
+	}{
+		"a curator and no signed files":                {a, nil, []doc.Attestation{good}, ByCurator, "registry"},
+		"a curator of the block's other artifact":      {git, nil, []doc.Attestation{good}, ByCurator, "registry"},
+		"a curator of a git commit":                    {git, nil, []doc.Attestation{gitDescribed}, ByCurator, "registry"},
+		"a curator, and files signed by a fork":        {a, []doc.Provenance{by(fork, actions, archive)}, []doc.Attestation{good}, ByCurator, "registry"},
+		"the publisher's build signed the manifest":    {a, []doc.Provenance{by(release, actions, manifest)}, nil, ByPublisher, ""},
+		"the publisher's word comes before a curator":  {a, []doc.Provenance{by(release, actions, manifest)}, []doc.Attestation{good}, ByPublisher, ""},
+		"a fork's build signed the manifest":           {a, []doc.Provenance{by(fork, actions, manifest, archive)}, nil, ByUnknown, ""},
+		"signed files and no description":              {a, []doc.Provenance{files}, nil, ByUnknown, ""},
+		"a description by a stranger":                  {a, []doc.Provenance{files}, []doc.Attestation{described(m, a, "stranger@example.test")}, ByUnknown, ""},
+		"a description that has expired":               {a, nil, []doc.Attestation{expired}, ByUnknown, ""},
+		"a description of another manifest":            {a, nil, []doc.Attestation{otherManifest}, ByUnknown, ""},
+		"nothing signed at all":                        {a, nil, nil, ByUnknown, ""},
+		"nothing signed at all, for a git commit":      {git, nil, nil, ByUnknown, ""},
+		"a description of other files, for a git pin":  {git, nil, []doc.Attestation{good}, ByUnknown, ""},
+		"the publisher's build signed the files alone": {git, []doc.Provenance{files}, nil, ByUnknown, ""},
+	} {
+		in := trusting(tc.ps, tc.atts...)
+		o := OriginOf(in, m, tc.artifact)
+		if name == "a curator of the block's other artifact" {
+			two := *m
+			two.Artifacts = []doc.Artifact{a, git}
+			o = OriginOf(in, &two, tc.artifact)
+		}
+		if o.Shown || o.Why == "" || o.Described != tc.by || o.Curator != tc.curator ||
+			(o.DescribedStatement == "") != (tc.by == ByUnknown) || (tc.by == ByCurator && o.CuratorStatement != o.DescribedStatement) {
+			t.Errorf("%s: origin = %+v, want described by %q, curator %q, and not shown", name, o, tc.by, tc.curator)
+		}
+		// Saying who described a block changes nothing about its origin.
+		if s := shownOrigin(in, m, tc.artifact); s.Shown != o.Shown || s.Why != o.Why || s.Builder != o.Builder || s.Statement != o.Statement {
+			t.Errorf("%s: the origin %+v became %+v", name, s, o)
+		}
+	}
+}
+
+// Where the origin is shown, who described the block is what it was.
+func TestWhoDescribedABlockWhoseOriginIsShown(t *testing.T) {
+	m, a := released()
+	o := originOf(m, a, []doc.Provenance{by(release, actions, archive, manifest)})
+	if !o.Shown || o.Described != ByPublisher || o.DescribedStatement != o.Statement {
+		t.Errorf("origin = %+v", o)
+	}
+	o = OriginOf(trusting([]doc.Provenance{by(release, actions, archive)}, described(m, a, "registry@example.test")), m, a)
+	if !o.Shown || o.Described != ByCurator || o.DescribedStatement != o.CuratorStatement || o.CuratorStatement == "" {
+		t.Errorf("origin = %+v", o)
+	}
+}

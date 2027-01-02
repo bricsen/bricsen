@@ -510,7 +510,7 @@ func Evaluate(in *Input) []Finding {
 		switch o := OriginOf(in, m, b.Artifact); {
 		case !o.Shown:
 			add(severity(trust, Fail, Warn, Warn), "origin-not-shown", name,
-				"nothing signed shows that these files came from the publisher's repository: %s", o.Why)
+				"nothing signed shows that these files came from the publisher's repository: %s. %s", o.Why, DescribedNote(o))
 		case o.Described == ByCurator:
 			add(Warn, "described-by-curator", name,
 				"%s signed the files, and attestor %q wrote this description of them. The publisher has not signed the description, so every claim in it is the attestor's account",

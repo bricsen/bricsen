@@ -383,6 +383,11 @@ func TestTheChoiceSaysWhetherTheOriginIsShown(t *testing.T) {
 	if d.Origin.Shown || d.Origin.Why == "" || r.Origin == nil || r.Origin.Shown || r.Origin.Why != d.Origin.Why {
 		t.Errorf("describe says %+v and resolve says %+v", d.Origin, r.Origin)
 	}
+	// Who described the block is said all the same, as unknown here, where
+	// nothing is signed.
+	if d.Origin.DescribedBy != "unknown" || r.Origin.DescribedBy != "unknown" || d.Origin.DescribedStatement != "" {
+		t.Errorf("described by %q and %q, want unknown", d.Origin.DescribedBy, r.Origin.DescribedBy)
+	}
 }
 
 // An agent new to a project starts before any policy is written. The server

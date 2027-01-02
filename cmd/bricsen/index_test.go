@@ -174,6 +174,11 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 			if o.Shown {
 				t.Errorf("%s, %s artifact: origin shown with no signature by the project: %+v", ref, a.Type, o)
 			}
+			// Whose the description is does not wait for the origin: it is
+			// Bricsen's, by its signed statement, for every one of them.
+			if o.Described != gate.ByCurator || o.Curator != "registry-describer" || o.DescribedStatement == "" {
+				t.Errorf("%s, %s artifact: described by %q (%q), want Bricsen as curator", ref, a.Type, o.Described, o.Curator)
+			}
 		}
 		for _, c := range m.Claims {
 			want := c.Evidence

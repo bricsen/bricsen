@@ -642,9 +642,17 @@ every trust level `verify` warns `described-by-curator` and names the
 attestor. An artifact that is a git commit cannot be shown this way, since
 nothing the publisher signed names the commit.
 
+Who the description is by is said whether or not the origin is shown, and
+only from what is signed: `publisher` when a build of the source repository
+signed the manifest, `curator` when an attestor the project's policy trusts
+signed it in that role, and `unknown` otherwise. A manifest's own words about
+who wrote it are not read. Saying it changes nothing else: not whether the
+origin is shown, not a level, not which block is chosen.
+
 `resolve` and the MCP server's `describe` and `resolve` say whether the
 origin is shown, who the description is by, and what is missing when it is
-not shown. This is told apart
+not shown. `verify` says who the description is by in `origin-not-shown`
+too. This is told apart
 from the claims on purpose. It backs no claim, raises no level, and does not
 change the order blocks are ranked in.
 

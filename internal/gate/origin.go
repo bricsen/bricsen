@@ -15,6 +15,10 @@ const (
 	// ByCurator: the publisher's build signed the files only. Someone the
 	// project trusts wrote the description and signed that it is theirs.
 	ByCurator = "curator"
+	// ByUnknown: nothing signed says whose the description is. No build of
+	// the publisher's signed the manifest, and no attestor the project
+	// trusts signed it as curator.
+	ByUnknown = "unknown"
 )
 
 // Origin says whether something signed shows that a block's files came out
@@ -27,13 +31,21 @@ const (
 //
 // Origin is about where files came from and never about what they do: it
 // backs no claim and changes no level.
+//
+// Who the description is by is said whether or not the origin is shown. It
+// is worked out on its own, after Shown, and changes neither Shown nor Why.
 type Origin struct {
 	Shown bool
 	// Builder is the identity that signed the files, and Statement the
 	// digest of the signed file that says so. Both are set when Shown is.
 	Builder, Statement string
-	// Described is ByPublisher or ByCurator when Shown is.
+	// Described is ByPublisher, ByCurator or ByUnknown, and is always set.
+	// When Shown is, it is one of the first two.
 	Described string
+	// DescribedStatement is the digest of the signed file that says who the
+	// description is by: the build's statement that covers the manifest, or
+	// the curator's attestation. It is empty when Described is ByUnknown.
+	DescribedStatement string
 	// Curator is the policy's id of the attestor who stands behind the
 	// manifest, and CuratorStatement the digest of the attestation that
 	// says so. Both are set when Described is ByCurator.
@@ -101,6 +113,56 @@ func builtIn(p *doc.Provenance, repo string) bool {
 // that is a git commit cannot be shown this way: nothing the publisher
 // signed names the commit, only the description does.
 func OriginOf(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) Origin {
+	o := shownOrigin(in, m, artifact)
+	switch {
+	case o.Described == ByPublisher:
+		o.DescribedStatement = o.Statement
+	case o.Described == ByCurator:
+		o.DescribedStatement = o.CuratorStatement
+	default:
+		// The origin is not shown. Whose the description is can still be
+		// signed for, and is said apart from where the files came from.
+		o.Described, o.DescribedStatement, o.Curator, o.CuratorStatement = describedBy(in, m, artifact)
+	}
+	return o
+}
+
+// describedBy says who stands behind a manifest whose block's origin is not
+// shown. A build of the repository the manifest names as its source that
+// signed the manifest's own bytes makes the description the publisher's,
+// whatever else that statement lacks to show where the artifact came from.
+// Otherwise a curator the policy trusts makes it the curator's: one found as
+// for a shown origin, or one who signed about another artifact of the same
+// manifest. Otherwise nothing signed says.
+func describedBy(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) (by, statement, curator, curatorStatement string) {
+	ps := append([]doc.Provenance(nil), in.Provenance...)
+	sort.Slice(ps, func(i, j int) bool { return ps[i].Source < ps[j].Source })
+	for i := range ps {
+		if contains(ps[i].Files, m.Digest) && builtIn(&ps[i], m.Source.Repo) {
+			return ByPublisher, ps[i].Source, "", ""
+		}
+	}
+	if id, s := curatorOf(in, m, artifact); id != "" {
+		return ByCurator, s, id, s
+	}
+	// A curator signs about one artifact of the block and names the whole
+	// manifest by its digest. Whose the manifest is does not depend on
+	// which of its artifacts is asked about, so a statement about another
+	// of them says it too. Of several, the curator whose id sorts first.
+	for _, other := range m.Artifacts {
+		if id, s := curatorOf(in, m, other); id != "" && (curator == "" || id < curator) {
+			curator, curatorStatement = id, s
+		}
+	}
+	if curator != "" {
+		return ByCurator, curatorStatement, curator, curatorStatement
+	}
+	return ByUnknown, "", "", ""
+}
+
+// shownOrigin is OriginOf without the word on who described a block whose
+// origin is not shown.
+func shownOrigin(in *Input, m *doc.IndexedManifest, artifact doc.Artifact) Origin {
 	ps := append([]doc.Provenance(nil), in.Provenance...)
 	sort.Slice(ps, func(i, j int) bool { return ps[i].Source < ps[j].Source })
 	why := ""
@@ -209,4 +271,16 @@ func standsBehind(in *Input, m *doc.IndexedManifest, artifact doc.Artifact, atte
 		}
 	}
 	return false
+}
+
+// DescribedNote says in one sentence who a block's description is by, for a
+// block whose origin is not shown.
+func DescribedNote(o Origin) string {
+	switch o.Described {
+	case ByPublisher:
+		return "The description is the publisher's: a build of its repository signed it"
+	case ByCurator:
+		return "The description is attestor \"" + o.Curator + "\"'s, not the publisher's, so every claim in it is the attestor's account"
+	}
+	return "Nothing signed says who wrote the description"
 }
