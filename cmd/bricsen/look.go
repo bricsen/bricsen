@@ -1,0 +1,318 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/bricsen/bricsen/internal/gate"
+	"github.com/bricsen/bricsen/internal/registry"
+)
+
+// search and describe are the index for a person at a command line. They
+// run the MCP server's own search and describe, so a person and an agent
+// are given the same answer, and print it as text, or as the same JSON
+// with -json.
+
+// parseWords reads a command's flags and the plain words among them, in any
+// order, so that a flag after a word is not silently ignored. It returns
+// the words and the exit code to stop with, or -1 to go on.
+func parseWords(fs *flag.FlagSet, args []string) ([]string, int) {
+	var words []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, 0
+			}
+			return nil, 2
+		}
+		if fs.NArg() == 0 {
+			return words, -1
+		}
+		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
+	}
+}
+
+// looking holds the flags both commands share.
+type looking struct {
+	s    served
+	json *bool
+}
+
+func lookFlags(fs *flag.FlagSet) *looking {
+	l := &looking{}
+	fs.StringVar(&l.s.from.policy, "policy", "bricsen.policy.yaml",
+		"the project's policy, which says whose signatures count (default: bricsen.policy.yaml if it is there, otherwise nobody's)")
+	fs.StringVar(&l.s.from.index, "index", "", indexUsage+" (default: the public index, oci://"+publicIndex+")")
+	fs.StringVar(&l.s.from.signed, "attestations", "",
+		"read signed attestations (*.sigstore.json bundles) from this folder and check their signatures")
+	fs.StringVar(&l.s.from.root, "trusted-root", "", "a Sigstore trusted root file (default: fetch the public Sigstore root)")
+	fs.StringVar(&l.s.from.unsigned, "unsigned-attestations", "",
+		"read attestations from plain YAML files in this folder, WITHOUT checking who signed them")
+	fs.StringVar(&l.s.today, "today", "", "answer as of this date, as YYYY-MM-DD (default: today, UTC)")
+	l.json = fs.Bool("json", false, "print the answer as JSON, as the MCP server gives it to an agent")
+	return l
+}
+
+// ready fills in what was left out. It returns a function to call when the
+// command is done, and what to tell the reader about the answer.
+func (l *looking) ready() (done func(), note string, err error) {
+	done = func() {}
+	if l.s.today != "" {
+		if _, err := time.Parse("2006-01-02", l.s.today); err != nil {
+			return done, "", errors.New("-today must look like 2027-01-31")
+		}
+	}
+	if l.s.from.index == "" {
+		l.s.from.index = registry.Scheme + defaultRegistry
+	}
+	// Looking through the index is not choosing from it, so it needs no
+	// project. Without a policy nobody's signature counts for a level, and
+	// who described a block is said all the same.
+	explicit := false
+	flagSet := l.s.from.policy != "bricsen.policy.yaml"
+	if _, statErr := os.Stat(l.s.from.policy); statErr == nil || flagSet || !errors.Is(statErr, fs.ErrNotExist) {
+		explicit = true
+	}
+	if explicit {
+		return done, "", nil
+	}
+	dir, err := os.MkdirTemp("", "bricsen-look-")
+	if err != nil {
+		return done, "", err
+	}
+	done = func() { os.RemoveAll(dir) }
+	l.s.from.policy = filepath.Join(dir, "bricsen.policy.yaml")
+	if err := os.WriteFile(l.s.from.policy, []byte("schema: bricsen/policy/v0\ntrust: open\n"), 0o600); err != nil {
+		return done, "", err
+	}
+	return done, "No bricsen.policy.yaml here, so nobody's signature is trusted: every level reads asserted. Pass -policy to see what a project's policy makes of these blocks.", nil
+}
+
+func printJSON(stdout io.Writer, v any) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return 2
+	}
+	return 0
+}
+
+// by is who wrote a manifest, in a few words.
+func by(d string) string {
+	switch d {
+	case gate.ByPublisher:
+		return "its publisher"
+	case gate.ByCurator:
+		return "a curator"
+	}
+	return "not known"
+}
+
+// signerName shortens a signer's identity for a table: a workflow on GitHub
+// is named by its repository. describe gives the identity whole.
+func signerName(identity string) string {
+	rest, ok := strings.CutPrefix(identity, "https://github.com/")
+	if parts := strings.SplitN(rest, "/", 3); ok && len(parts) == 3 && parts[0] != "" && parts[1] != "" {
+		return parts[0] + "/" + parts[1]
+	}
+	return identity
+}
+
+// byWhom is by, with the curators' names.
+func byWhom(b found) string {
+	if b.DescribedBy != gate.ByCurator {
+		return by(b.DescribedBy)
+	}
+	var names []string
+	for _, c := range b.Curators {
+		if n := signerName(c); len(names) == 0 || names[len(names)-1] != n {
+			names = append(names, n)
+		}
+	}
+	return "curator " + strings.Join(names, ", ")
+}
+
+func searchCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("bricsen search", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: bricsen search [flags] [WORD...]\n\nList the blocks in the index. Every flag and word narrows the list.")
+		fs.PrintDefaults()
+	}
+	l := lookFlags(fs)
+	var a searchArgs
+	fs.StringVar(&a.Capability, "capability", "", "a capability term such as serialization.json.parse, or the start of one such as serialization.")
+	fs.StringVar(&a.UsedFor, "used-for", "", "where the block fits, such as config or messaging")
+	fs.StringVar(&a.Language, "language", "", "a language the block offers, such as rust")
+	fs.StringVar(&a.Target, "target", "", "a deployment target: container or microvm")
+	fs.StringVar(&a.Kind, "kind", "", "library, container or microvm-image")
+	fs.StringVar(&a.DescribedBy, "described-by", "",
+		"only blocks whose manifest was written by: publisher (the block's own project), curator (someone else, such as Bricsen) or unknown (nothing signed says)")
+	words, code := parseWords(fs, args)
+	if code >= 0 {
+		return code
+	}
+	fail := func(v ...any) int {
+		fmt.Fprintln(stderr, append([]any{"bricsen search:"}, v...)...)
+		return 2
+	}
+	a.Query = strings.Join(words, " ")
+	done, note, err := l.ready()
+	defer done()
+	if err != nil {
+		return fail(err)
+	}
+	_, out, err := l.s.search(context.Background(), nil, a)
+	if err != nil {
+		return fail(err)
+	}
+	if note != "" {
+		out.Notes = append(out.Notes, note)
+	}
+	if *l.json {
+		return printJSON(stdout, out)
+	}
+	for _, n := range out.Notes {
+		fmt.Fprintln(stderr, "note:", n)
+	}
+	if len(out.Blocks) == 0 {
+		fmt.Fprintln(stdout, "No block matches.")
+		return 0
+	}
+	tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "BLOCK\tVERSION\tKIND\tDESCRIBED BY\tTRUSTED LEVEL\tSUMMARY")
+	for _, b := range out.Blocks {
+		summary := b.Summary
+		if b.Withdrawn != "" {
+			summary = "WITHDRAWN. " + summary
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", b.Name, b.Version, b.Kind, byWhom(b), b.Trusted, summary)
+	}
+	tw.Flush()
+	fmt.Fprintf(stdout, "\n%d block version(s). \"bricsen describe NAME\" shows one in full.\n", len(out.Blocks))
+	return 0
+}
+
+func describeCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("bricsen describe", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: bricsen describe [flags] NAME[@VERSION]\n\nShow one block: who wrote its manifest, where its files came from, what each claim is worth, and what a caller must do.")
+		fs.PrintDefaults()
+	}
+	l := lookFlags(fs)
+	words, code := parseWords(fs, args)
+	if code >= 0 {
+		return code
+	}
+	fail := func(v ...any) int {
+		fmt.Fprintln(stderr, append([]any{"bricsen describe:"}, v...)...)
+		return 2
+	}
+	if len(words) != 1 {
+		return fail("name one block, as NAME or NAME@VERSION")
+	}
+	var a describeArgs
+	a.Name, a.Version, _ = strings.Cut(words[0], "@")
+	done, note, err := l.ready()
+	defer done()
+	if err != nil {
+		return fail(err)
+	}
+	_, out, err := l.s.describe(context.Background(), nil, a)
+	if err != nil {
+		return fail(strings.Replace(err.Error(), "Call search", "Run \"bricsen search\"", 1))
+	}
+	if note != "" {
+		out.Notes = append(out.Notes, note)
+	}
+	if *l.json {
+		return printJSON(stdout, out)
+	}
+	for _, n := range out.Notes {
+		fmt.Fprintln(stderr, "note:", n)
+	}
+	block, _ := out.Manifest["block"].(map[string]any)
+	text := func(key string) string {
+		s, _ := block[key].(string)
+		return clean(s)
+	}
+	p := func(format string, v ...any) { fmt.Fprintf(stdout, format+"\n", v...) }
+	p("%s %s (%s, %s)", out.Name, out.Version, text("kind"), text("maturity"))
+	p("%s", text("summary"))
+	if s := text("solves"); s != "" {
+		p("Solves: %s", s)
+	}
+	p("Capabilities: %s", strings.Join(list2(block["capabilities"]), ", "))
+	if out.Withdrawn != "" {
+		p("\nWITHDRAWN: %s", out.Withdrawn)
+	}
+
+	p("\nDescribed by: %s", by(out.Description.By))
+	switch out.Description.By {
+	case gate.ByPublisher:
+		p("  A build of the block's own repository signed this manifest, so its claims are the publisher's.")
+	case gate.ByCurator:
+		p("  The block's project has not signed this manifest. Every claim in it is the curator's account.")
+	default:
+		p("  Nothing signed says who wrote this manifest.")
+	}
+	for _, c := range out.Description.Curators {
+		trusted := "not trusted by this policy"
+		if c.Trusted != "" {
+			trusted = "trusted by this policy as " + c.Trusted
+		}
+		until := ""
+		if c.Expires != "" {
+			until = ", until " + c.Expires
+		}
+		p("  Curator: %s (%s%s)", c.Identity, trusted, until)
+		p("    signed statement %s", c.Attestation)
+	}
+
+	if o := out.Origin; o.Shown {
+		p("\nOrigin: shown. %s signed the files (signed statement %s).", o.Builder, o.Provenance)
+	} else {
+		p("\nOrigin: not shown. %s.", strings.TrimSuffix(o.Why, "."))
+	}
+
+	p("\nClaims:")
+	for _, c := range out.Levels {
+		line := fmt.Sprintf("  %s: stated %s, counts as %s under this policy", c.Claim, c.Stated, c.Trusted)
+		if c.Part {
+			line += " (about one part only)"
+		}
+		if c.TakenBack {
+			line += " (taken back by the publisher)"
+		}
+		if c.Disputed != "" {
+			line += " (disputed by " + c.Disputed + ")"
+		}
+		p("%s", line)
+		if c.AuditGap != "" {
+			p("    audit gap: %s", c.AuditGap)
+		}
+	}
+	if len(out.CallerMust) > 0 {
+		p("\nA caller must see to:")
+		for _, d := range out.CallerMust {
+			p("  %s %s: %s", d.Kind, d.ID, clean(d.Text))
+			if d.CallerMust != "" {
+				p("    The caller must: %s", clean(d.CallerMust))
+			}
+		}
+	}
+	p("\nManifest %s. \"bricsen describe -json\" prints it whole.", out.ManifestDigest)
+	return 0
+}

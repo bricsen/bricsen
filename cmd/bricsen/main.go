@@ -27,6 +27,8 @@ const usage = `bricsen checks a project's pinned building blocks against its pol
 
 Usage:
   bricsen verify [flags]     check bricsen.lock against bricsen.policy.yaml
+  bricsen search [flags] [WORD...]   list the blocks in the index, with who described each
+  bricsen describe [flags] NAME      show one block: who described it, its origin, its claims and what a caller must do
   bricsen resolve [flags]    choose the block that answers a request, by a fixed rule
   bricsen update [flags]     make every choice in bricsen.lock again from a newer index, and say what changed
   bricsen unvetted [flags]   list the project's dependencies that are not blocks in bricsen.lock, as not vetted
@@ -117,6 +119,10 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		return unvettedCmd(args[1:], stdout, stderr)
 	case "attest":
 		return attestCmd(args[1:], stdout, stderr)
+	case "search":
+		return searchCmd(args[1:], stdout, stderr)
+	case "describe":
+		return describeCmd(args[1:], stdout, stderr)
 	case "index":
 		return indexCmd(args[1:], stdout, stderr)
 	case "check":

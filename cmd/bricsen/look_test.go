@@ -1,0 +1,183 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bricsen/bricsen/internal/doc"
+	"github.com/bricsen/bricsen/internal/gate"
+)
+
+// The same folders by their whole paths, for tests that change directory.
+var absIndex, absSigned, absRoot = abs(liveIndex), abs(liveSigned), abs(sigstoreRoot)
+
+func abs(path string) string {
+	p, err := filepath.Abs(path)
+	if err != nil {
+		panic(err)
+	}
+	return p
+}
+
+// look runs search or describe on the repository's own index and signed
+// files, checked against the copy of Sigstore's root.
+func look(t *testing.T, args ...string) (string, string, int) {
+	t.Helper()
+	var out, errs bytes.Buffer
+	code := run(append([]string{args[0], "-index", absIndex, "-attestations", absSigned, "-trusted-root", absRoot,
+		"-today", "2027-01-02"}, args[1:]...), &out, &errs)
+	return out.String(), errs.String(), code
+}
+
+// search tells the blocks their publishers described from the ones Bricsen
+// described, from the signatures alone, and the filter keeps one kind.
+func TestSearchSaysWhoDescribedEachBlock(t *testing.T) {
+	policy := filepath.Join(liveExamples, "bricsen.policy.yaml")
+	for by, wantCurated := range map[string]bool{"publisher": false, "curator": true} {
+		out, errs, code := look(t, "search", "-policy", policy, "-json", "-described-by", by)
+		if code != 0 {
+			t.Fatalf("%s: exit %d\n%s", by, code, errs)
+		}
+		var got searchOut
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		index, err := doc.LoadIndex(liveIndex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range index {
+			if curated[index[i].Block.Name] == wantCurated {
+				want++
+			}
+		}
+		if len(got.Blocks) != want || want == 0 {
+			t.Errorf("%s: %d block(s), want %d", by, len(got.Blocks), want)
+		}
+		for _, b := range got.Blocks {
+			if curated[b.Name] != wantCurated || b.DescribedBy != by || (len(b.Curators) > 0) != wantCurated {
+				t.Errorf("%s: listed %s, described by %q, curators %v", by, b.Name, b.DescribedBy, b.Curators)
+			}
+		}
+	}
+	if out, errs, code := look(t, "search", "-policy", policy, "-described-by", "unknown"); code != 0 || !strings.Contains(out, "No block matches") {
+		t.Errorf("unknown: exit %d\n%s%s", code, out, errs)
+	}
+	if _, errs, code := look(t, "search", "-policy", policy, "-described-by", "bricsen"); code != 2 || !strings.Contains(errs, "publisher, curator or unknown") {
+		t.Errorf("a value that is none of the three: exit %d\n%s", code, errs)
+	}
+	// Words and flags come in any order, and a flag after a word counts.
+	out, errs, code := look(t, "search", "tls", "-policy", policy, "-described-by", "curator")
+	if code != 0 || !strings.Contains(out, "rustls") || !strings.Contains(out, "curator bricsen/bricsen") || strings.Contains(out, "coredns") ||
+		!strings.Contains(out, "2 block version(s)") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
+// Who described a block does not depend on the project's policy. Without a
+// policy file search still runs: nobody is trusted, and the answer says so.
+func TestSearchNeedsNoPolicy(t *testing.T) {
+	t.Chdir(t.TempDir())
+	out, errs, code := look(t, "search", "-described-by", "curator")
+	if code != 0 || !strings.Contains(errs, "nobody's signature is trusted") || strings.Count(out, "curator bricsen/bricsen") != len(curated) {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+	// A policy that was asked for and is not there is an error, as elsewhere.
+	if _, _, code := look(t, "search", "-policy", "no-such.yaml"); code != 2 {
+		t.Errorf("a missing policy that was named: exit %d", code)
+	}
+	// With nothing signed, nobody is named, whatever a manifest says of itself.
+	var o, e bytes.Buffer
+	if code := run([]string{"search", "-index", absIndex, "-json"}, &o, &e); code != 0 {
+		t.Fatalf("exit %d\n%s", code, e.String())
+	}
+	var got searchOut
+	if err := json.Unmarshal(o.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range got.Blocks {
+		if b.DescribedBy != gate.ByUnknown {
+			t.Errorf("%s: described by %q with nothing signed", b.Name, b.DescribedBy)
+		}
+	}
+}
+
+// describe names the curator and says whether the project's policy trusts
+// them. The origin counts a curator only when it does.
+func TestDescribeNamesTheCurator(t *testing.T) {
+	const describer = "https://github.com/bricsen/bricsen/.github/workflows/describe.yml@refs/heads/main"
+	out, errs, code := look(t, "describe", "rustls", "-policy", filepath.Join(liveExamples, "bricsen.policy.yaml"))
+	if code != 0 || !strings.Contains(out, "Described by: a curator") ||
+		!strings.Contains(out, "Curator: "+describer+" (trusted by this policy as registry-describer, until ") ||
+		!strings.Contains(out, "Origin: not shown.") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+	t.Chdir(t.TempDir())
+	out, errs, code = look(t, "describe", "rustls@0.23.49", "-json")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, errs)
+	}
+	var got describeOut
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	d := got.Description
+	if d.By != gate.ByCurator || len(d.Curators) != 1 || d.Curators[0].Identity != describer || d.Curators[0].Trusted != "" ||
+		got.Origin.DescribedBy != gate.ByUnknown {
+		t.Errorf("description %+v, origin %+v", d, got.Origin)
+	}
+	out, errs, code = look(t, "describe", "pruvo-json")
+	if code != 0 || !strings.Contains(out, "Described by: its publisher") || strings.Contains(out, "Curator:") || !strings.Contains(out, "Origin: shown.") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+	if _, errs, code := look(t, "describe", "no-such-block"); code != 2 || !strings.Contains(errs, "bricsen search") {
+		t.Errorf("a block that is not there: exit %d\n%s", code, errs)
+	}
+	if _, _, code := look(t, "describe"); code != 2 {
+		t.Errorf("no block named: exit %d", code)
+	}
+}
+
+// Every curator who stands behind a manifest is listed, not only the one
+// the origin names, and the publisher's own signature comes before them.
+func TestEveryCuratorIsListed(t *testing.T) {
+	m := &doc.IndexedManifest{Digest: "sha256:manifest"}
+	m.Source.Repo = "https://github.com/example/lib"
+	m.Claims = []doc.Claim{{ID: "main", Evidence: "audited"}}
+	m.Artifacts = []doc.Artifact{{Type: "archive", Digest: "sha256:archive"}}
+	said := func(identity, verdict, issued string) doc.Attestation {
+		var a doc.Attestation
+		a.Signer.Identity, a.Source = identity, "sha256:by-"+identity+"-"+issued
+		a.Subject = m.Artifacts[0]
+		a.Predicate.ManifestDigest, a.Predicate.Role, a.Predicate.Issued = m.Digest, "curator", issued
+		a.Predicate.Claims = append(a.Predicate.Claims, struct {
+			ID      string `json:"id"`
+			Verdict string `json:"verdict"`
+			Level   string `json:"level"`
+		}{"main", verdict, "audited"})
+		return a
+	}
+	in := &gate.Input{Today: "2027-01-15", Policy: &doc.Policy{Attestors: []doc.Attestor{{ID: "ours", Identity: "b@example.test", Levels: []string{"audited"}}}}}
+	in.Attestations = []doc.Attestation{
+		said("b@example.test", "confirmed", "2027-01-01"),
+		said("a@example.test", "confirmed", "2027-01-01"),
+		// This one took its word back, so it no longer stands behind it.
+		said("c@example.test", "confirmed", "2027-01-01"), said("c@example.test", "withdrawn", "2027-01-05"),
+	}
+	d := describedIn(in, m)
+	if d.By != gate.ByCurator || len(d.Curators) != 2 || d.Curators[0].Identity != "a@example.test" || d.Curators[0].Trusted != "" ||
+		d.Curators[1].Identity != "b@example.test" || d.Curators[1].Trusted != "ours" {
+		t.Errorf("description = %+v", d)
+	}
+	var p doc.Provenance
+	p.Builder.Identity, p.Builder.Issuer = m.Source.Repo+"/.github/workflows/release.yml@refs/tags/v1", "https://token.actions.githubusercontent.com"
+	p.Files, p.Source = []string{m.Digest}, "sha256:statement"
+	in.Provenance = []doc.Provenance{p}
+	if d := describedIn(in, m); d.By != gate.ByPublisher || len(d.Curators) != 2 {
+		t.Errorf("with the publisher's signature: %+v", d)
+	}
+}
