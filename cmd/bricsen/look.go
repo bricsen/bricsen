@@ -39,12 +39,35 @@ func parseWords(fs *flag.FlagSet, args []string) ([]string, int) {
 			return words, -1
 		}
 		// After "--" everything is a word, as Parse itself has it. Parse
-		// drops the "--", so it is found by what Parse took.
-		if taken := len(args) - fs.NArg(); taken > 0 && args[taken-1] == "--" {
+		// drops the "--", so it is found in what Parse took.
+		if endedByDashes(fs, args[:len(args)-fs.NArg()]) {
 			return append(words, fs.Args()...), -1
 		}
 		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
 	}
+}
+
+// endedByDashes says whether Parse stopped at a "--" that ends the flags,
+// given the arguments it took. A "--" that is the value of a flag, as in
+// "-capability --", does not end them, so the arguments are walked as Parse
+// walks them: a flag that is not a switch takes the next one as its value
+// unless it is written -name=value.
+func endedByDashes(fs *flag.FlagSet, taken []string) bool {
+	for i := 0; i < len(taken); i++ {
+		if taken[i] == "--" {
+			return i == len(taken)-1
+		}
+		name, _, inline := strings.Cut(strings.TrimLeft(taken[i], "-"), "=")
+		f := fs.Lookup(name)
+		if f == nil || inline {
+			continue
+		}
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && b.IsBoolFlag() {
+			continue
+		}
+		i++
+	}
+	return false
 }
 
 // plain keeps text from an index off a terminal's controls. A manifest is

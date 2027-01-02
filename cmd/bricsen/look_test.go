@@ -98,6 +98,10 @@ func TestSearchNeedsNoPolicy(t *testing.T) {
 	if out, errs, code := look(t, "search", "--", "tls", "-json"); code != 0 || !strings.Contains(out, "No block matches") {
 		t.Errorf("words after --: exit %d\n%s%s", code, out, errs)
 	}
+	// A "--" that is a flag's value ends nothing: the flag after it counts.
+	if out, errs, code := look(t, "search", "-capability", "--", "tls", "-json"); code != 0 || !strings.Contains(out, `"blocks": []`) {
+		t.Errorf("-- as a flag's value: exit %d\n%s%s", code, out, errs)
+	}
 	// With nothing signed, nobody is named, whatever a manifest says of itself.
 	var o, e bytes.Buffer
 	if code := run([]string{"search", "-index", absIndex, "-json"}, &o, &e); code != 0 {
