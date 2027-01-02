@@ -150,15 +150,11 @@ func lockedIndexAt(path string) (string, error) {
 	return lockedIndex(lock)
 }
 
-// indexCmd publishes the index, or writes the page that says who described
-// each block in it. Reading it back is not a command of its own: every
-// command that takes -index takes a registry reference.
+// indexCmd publishes the index. Reading it back is not a command of its
+// own: every command that takes -index takes a registry reference.
 func indexCmd(args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "page" {
-		return pageCmd(args[1:], stdout, stderr)
-	}
 	if len(args) == 0 || args[0] != "push" {
-		fmt.Fprintln(stderr, "bricsen index: say \"bricsen index push\" or \"bricsen index page\"")
+		fmt.Fprintln(stderr, "bricsen index: the one thing to do with it is \"bricsen index push\"")
 		return 2
 	}
 	fs := flag.NewFlagSet("bricsen index push", flag.ContinueOnError)

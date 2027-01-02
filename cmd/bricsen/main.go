@@ -33,7 +33,6 @@ Usage:
   bricsen attest [flags]     write an attestation about a block's claims, and sign it
   bricsen mcp [flags]        serve search, describe and resolve to an agent, as an MCP server on stdin and stdout
   bricsen index push [flags] publish the index to a registry
-  bricsen index page [flags] list every block with who described it, as signed files show
   bricsen check FILE...      check block.yaml files one at a time, as their publisher has them before a release
   bricsen digest FILE...     print the sha256 digest the formats use for a file
   bricsen version            print the version of this tool

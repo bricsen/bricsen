@@ -17,9 +17,6 @@ for v0 stay valid. [Installing](docs/install.md) has the downloads.
 **New here? Start with [Getting started](docs/getting-started.md)**: install the tool, write a
 policy, choose blocks from the public index and check the project, step by step.
 
-[Who described each block](docs/blocks.md) lists the blocks in the index, and whether each is
-described by its publisher or by Bricsen.
-
 ## How it works
 
 - **A publisher states claims** about a block in its manifest, `block.yaml`. Each claim is one
@@ -75,7 +72,7 @@ project that trusts that attestor.
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
 | `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`), and its statement about a block it described itself (`NAME-VERSION.curator.sigstore.json`) |
-| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order. [Installing](docs/install.md): the downloads, how to check one, and how a release is made. [Who described each block](docs/blocks.md): every block in the index, and whether its publisher or Bricsen wrote its manifest, made from the signed files by `bricsen index page` |
+| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order. [Installing](docs/install.md): the downloads, how to check one, and how a release is made |
 | `examples/` | An example project: its policy, its lockfile, and the `Cargo.lock` that shows it installs the block the lockfile lists |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds, `project` reads what a project's own files install |
@@ -651,8 +648,6 @@ signed the manifest, `curator` when an attestor the project's policy trusts
 signed it in that role, and `unknown` otherwise. A manifest's own words about
 who wrote it are not read. Saying it changes nothing else: not whether the
 origin is shown, not a level, not which block is chosen.
-[Who described each block](docs/blocks.md) lists it for every block in the
-index.
 
 `resolve` and the MCP server's `describe` and `resolve` say whether the
 origin is shown, who the description is by, and what is missing when it is
