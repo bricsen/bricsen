@@ -129,7 +129,7 @@ func mcpCmd(args []string, stdin io.ReadCloser, stdout io.WriteCloser, stderr io
 }
 
 func newMCPServer(s *served) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "bricsen", Title: "Bricsen building blocks", Version: "0.1.0"},
+	server := mcp.NewServer(&mcp.Implementation{Name: "bricsen", Title: "Bricsen building blocks", Version: Version},
 		&mcp.ServerOptions{Instructions: mcpInstructions})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	mcp.AddTool(server, &mcp.Tool{
