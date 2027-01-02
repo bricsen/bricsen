@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"gopkg.in/yaml.v3"
@@ -420,8 +422,78 @@ func Digest(raw []byte) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// Unseen says whether a character can drive a display, reorder the text
+// shown on it, or sit in it unseen: the control characters, the line and
+// paragraph separators, the marks that turn the direction of text, and
+// every character that takes no room where it is shown, the tag characters
+// among them. A person who reads a file does not see such a character, and
+// a program or an agent that reads the same file does.
+func Unseen(r rune) bool {
+	return r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
+		unicode.Is(unicode.Cf, r) || (r >= 0xe0000 && r <= 0xe0fff)
+}
+
+// unseenIn names the first character of s that a reader would not see, or
+// returns "". Line breaks and tabs are seen for what they are.
+func unseenIn(s string) string {
+	for _, r := range s {
+		if r != '\n' && r != '\t' && Unseen(r) {
+			return fmt.Sprintf("%U", r)
+		}
+	}
+	return ""
+}
+
+// checkSeen refuses a file's bytes that hold a character a reader would not
+// see, in a value, a key or a comment. None of Bricsen's files may hold
+// one: what a person reviews must be what a program and an agent read.
+func checkSeen(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("the file is not UTF-8")
+	}
+	// A byte order mark at the very start is what some editors write, and
+	// says nothing to any reader.
+	raw = bytes.TrimPrefix(raw, []byte("\ufeff"))
+	for i, line := range strings.Split(string(raw), "\n") {
+		if c := unseenIn(strings.TrimSuffix(line, "\r")); c != "" {
+			return fmt.Errorf("line %d: the character %s is not seen when the file is read, and no Bricsen file may hold one", i+1, c)
+		}
+	}
+	return nil
+}
+
+// checkValuesSeen does the same for the values and keys of a document once
+// it is read, which also covers a character written as an escape.
+func checkValuesSeen(v any) error {
+	switch v := v.(type) {
+	case string:
+		if c := unseenIn(v); c != "" {
+			return fmt.Errorf("a value holds the character %s, which is not seen when it is read, and no Bricsen file may hold one", c)
+		}
+	case []any:
+		for _, x := range v {
+			if err := checkValuesSeen(x); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for k, x := range v {
+			if c := unseenIn(k); c != "" {
+				return fmt.Errorf("a key holds the character %s, which is not seen when it is read, and no Bricsen file may hold one", c)
+			}
+			if err := checkValuesSeen(x); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // Parse turns YAML into plain values. Every date stays a string, as the schemas describe it.
 func Parse(raw []byte) (any, error) {
+	if err := checkSeen(raw); err != nil {
+		return nil, err
+	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var node yaml.Node
 	if err := dec.Decode(&node); err != nil {
@@ -559,6 +631,9 @@ func Validate(schema string, v any) error {
 		return err
 	}
 	if err := s.Validate(inst); err != nil {
+		return err
+	}
+	if err := checkValuesSeen(v); err != nil {
 		return err
 	}
 	if schema == LockSchema {

@@ -533,9 +533,14 @@ func TestReplay(t *testing.T) {
 			[]string{"WARN selection-overridden", "FAIL selection-mismatch"}},
 		{"an override of nothing", "trusted-only", locked("alpha@1.0.0", withOverride("alpha@1.0.0")), 1,
 			[]string{"WARN selection-overridden", "FAIL selection-mismatch"}},
-		{"chosen from another snapshot", "trusted-only", locked("delta@1.0.0", sel("earlier")), 0, nil},
+		// A choice that cannot be replayed is not taken on the lockfile's
+		// word where only what can be trusted is taken.
+		{"chosen from another snapshot", "trusted-only", locked("delta@1.0.0", sel("earlier")), 0, []string{"FAIL selection-not-replayed"}},
+		{"chosen from another snapshot, under trusted-preferred", "trusted-preferred", locked("delta@1.0.0", sel("earlier")), 0, []string{"WARN selection-not-replayed"}},
+		{"chosen from another snapshot, under open", "open", locked("delta@1.0.0", sel("earlier")), 0, []string{"WARN selection-not-replayed"}},
+		{"no record under trusted-only", "trusted-only", locked("alpha@1.0.0", nil), 0, []string{"FAIL no-selection-record"}},
 		{"no record", "trusted-preferred", locked("alpha@1.0.0", nil), 0, []string{"WARN no-selection-record"}},
-		{"no record under open", "open", locked("alpha@1.0.0", nil), 0, nil},
+		{"no record under open", "open", locked("alpha@1.0.0", nil), 0, []string{"WARN no-selection-record"}},
 	}
 	for _, c := range cases {
 		in := fixture(c.trust)

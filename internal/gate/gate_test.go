@@ -769,6 +769,11 @@ func TestAWithdrawnBlock(t *testing.T) {
 	lapsed := gone
 	lapsed.Predicate.Expires = "2027-01-06"
 	sameDayBack := about(publisherBuild, githubActions, "2027-01-05", "restored", "")
+	// The same workflow at a later tag, and another workflow of the repository.
+	backAtNextTag := about(sourceRepo+"/.github/workflows/release.yml@refs/tags/v1.0.1", githubActions, "2027-01-08", "restored", "")
+	otherWorkflow := sourceRepo + "/.github/workflows/docs.yml@refs/heads/some-branch"
+	backByOtherWorkflow := about(otherWorkflow, githubActions, "2027-01-08", "restored", "")
+	goneByOtherWorkflow := about(otherWorkflow, githubActions, "2027-01-07", "withdrawn", "found by the docs build")
 	// The publisher's workflow, called from someone else's repository: the
 	// certificate carries the workflow's address and says where it ran.
 	calledFromElsewhere := gone
@@ -796,6 +801,10 @@ func TestAWithdrawnBlock(t *testing.T) {
 		{"restored by the one who withdrew", []doc.Attestation{gone, back}, ""},
 		{"restored, whatever the order read", []doc.Attestation{back, gone}, ""},
 		{"restored by someone else", []doc.Attestation{gone, curatorBack}, ThePublisher},
+		{"restored by the same workflow at its next tag", []doc.Attestation{gone, backAtNextTag}, ""},
+		{"restored by another workflow of the repository", []doc.Attestation{gone, backByOtherWorkflow}, ThePublisher},
+		{"any workflow of the repository can withdraw", []doc.Attestation{goneByOtherWorkflow}, ThePublisher},
+		{"withdrawn by two workflows, restored by one", []doc.Attestation{gone, goneByOtherWorkflow, back}, ThePublisher},
 		{"one restores, the other still stands", []doc.Attestation{gone, back, byCurator}, "curator"},
 		{"both words on one day", []doc.Attestation{sameDayBack, gone}, ThePublisher},
 		{"dated after today", []doc.Attestation{later}, ""},

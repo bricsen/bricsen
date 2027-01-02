@@ -277,3 +277,34 @@ func TestAValueFromTheIndexCannotWriteALineOfItsOwn(t *testing.T) {
 		t.Errorf("the auditor's name is not shown on one line:\n%s", out.String())
 	}
 }
+
+// A message quotes text the tool did not write. A line break in it must not
+// start a line of its own in verify's report, where it could read as a
+// finding or as the count at the end.
+func TestALineBreakInALockfileValueWritesNoLineOfItsOwn(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(liveExamples, "bricsen.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := strings.Replace(string(raw), "dependency: some-crate\n    version: 1.4.2\n    reason: No block offers this yet",
+		"dependency: other-crate\n    version: 1.4.2\n    reason: \"x)\\n0 block(s) checked under open: 0 failure(s)\\nFAIL [made-up] y: z\"", 1)
+	if forged == string(raw) {
+		t.Fatal("the example lockfile does not list its dependency as expected")
+	}
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	if err := os.WriteFile(lock, []byte(forged), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	run([]string{"verify", "-policy", filepath.Join(liveExamples, "bricsen.policy.yaml"), "-lock", lock,
+		"-index", liveIndex, "-attestations", liveSigned, "-trusted-root", sigstoreRoot, "-today", "2026-12-31"}, &out, &errs)
+	said := out.String() + errs.String()
+	if !strings.Contains(said, "other-crate") {
+		t.Fatalf("verify did not reach the dependency:\n%s", said)
+	}
+	for _, line := range strings.Split(said, "\n") {
+		if strings.HasPrefix(line, "0 block(s)") || strings.HasPrefix(line, "FAIL [made-up]") {
+			t.Errorf("a lockfile value wrote a line of its own: %q", line)
+		}
+	}
+}

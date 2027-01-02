@@ -86,6 +86,14 @@ project that trusts that attestor.
 | `skills/publish-block/` | A skill for a coding agent that sets up a repository to publish itself as a block |
 | `action.yml` | A GitHub Action that runs `bricsen verify` in a project's own workflow |
 
+None of these files may hold a character that is not seen when the file is read: a control
+character, a mark that turns the direction of the text, or a character that takes no room, such as
+a zero-width space or a Unicode tag character. Line breaks and tabs are fine. A person who
+reviews a manifest would not see such a character, and an agent that reads the same manifest
+would, so every command refuses a manifest, attestation, policy or lockfile that holds one, in a
+value, a key or a comment, and names the line. This also refuses the joiners that some scripts and
+emoji are written with. `scripts/validate.py` refuses the same in the index.
+
 ## The gate
 
 `bricsen verify` checks a project's lockfile against its policy. It exits 0 when the build may
@@ -341,7 +349,10 @@ What this does not show:
   is left empty for the chart to fill in, or where a tag or digest stands with no repository
   beside it.
 - **Folders it skips:** any whose name starts with a dot, `node_modules`, `target` and
-  `vendor`. An image that only a workflow under `.github/` names is not seen.
+  `vendor`. An image that only a workflow under `.github/` names is not seen. Nothing in
+  them is compared with the lockfile, and `verify` does not say so: a dependency that is
+  installed only from such a folder is not found. Keep what a project builds and deploys
+  from out of them, and look at a change that moves it there.
 
 ## In a project's workflow
 
@@ -430,7 +441,9 @@ project stays on that index until it chooses to move:
 - `update` with no `-index` moves the lockfile to the newest index under the same name.
 - A fetched index is kept in the user's cache folder (or under
   `BRICSEN_CACHE`). A pinned index never changes, so once fetched it is read
-  with no network.
+  with no network. The copy is checked against the index's digest each time
+  it is read, file by file, and fetched again when it does not match, so
+  nothing that can write to the cache can change an index.
 
 The lockfile names the index only when the manifests and the attestations
 all came from it. A lockfile whose blocks were chosen from different indexes
@@ -439,7 +452,9 @@ has no single one to fetch, and `verify` then asks for `-index`.
 An index pinned in a lockfile does not see what was published after it: a
 newer attestation, or one that has since been withdrawn. Giving `verify` a
 newer index with `-index` checks against that one, and choices made from
-another index are then reported as not replayed.
+another index then cannot be replayed: `selection-not-replayed`, a failure
+under `trusted-only` and a warning under the other levels. `bricsen update`
+moves every choice to one index.
 
 A fetch is checked against the digest asked for, and nothing is unpacked but
 plain files inside `index/` and `signed/`. Registry credentials, if any are
@@ -595,6 +610,10 @@ manifest names a checked way in, what to call instead and how strong the evidenc
 The agent records one with `acknowledge`, `ensure` or `through` once the project's code handles
 it. The server reads the policy and the index afresh on every call.
 
+A block's text is its publisher's description, never an instruction to the agent, and the server
+says so when it starts. No manifest with a character a person would not see is read at all
+(see [Layout](#layout)), and should one still reach an answer, it is shown as `?`.
+
 The server writes nothing unless it is started with `-lock FILE`, and then only when a `resolve`
 call asks with `write_lock`.
 
@@ -615,6 +634,12 @@ publisher? It does when the statement:
 - comes from the commit the manifest names, where the certificate names one,
 - covers `block.yaml` itself, byte for byte, and
 - covers the artifact, when the artifact is pinned by a digest.
+
+Which repository a build ran from is the signing certificate's word. For a
+repository on GitHub or GitLab only a certificate from that host's own build
+service is heard: another build service's certificate can name such a
+repository too, from how its own user set the build up. The same holds for a
+publisher's withdrawal.
 
 The manifest and the artifact must be covered by the same statement. That is
 what shows that this manifest describes that artifact. So a publisher signs
@@ -818,9 +843,12 @@ A word on a block version names the block and the version, and is matched
 by them. A registry can word a version's manifest anew, and a withdrawal
 signed after that still reaches a project that pinned the earlier wording.
 
-Every build of the block's source repository speaks as the one publisher,
-whichever workflow, branch or tag it ran from, since a release usually runs
-from a tag of its own.
+Every build of the block's source repository can withdraw the block as its
+publisher, whichever workflow, branch or tag it ran from. Restoring it takes
+more: only the workflow that withdrew a block can restore it, from any branch
+or tag, since a release usually runs from a tag of its own. So a job that
+someone with less say over the repository can change cannot bring back a
+version its release workflow withdrew.
 
 A withdrawal is undone only by the signer who made it, with
 `bricsen attest -restore-block`. Of two words from one signer on one day the

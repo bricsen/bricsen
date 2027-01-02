@@ -14,6 +14,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
 	"github.com/bricsen/bricsen/internal/registry"
 )
@@ -76,13 +77,14 @@ func endedByDashes(fs *flag.FlagSet, taken []string) bool {
 // character but a newline and a tab is shown as "?".
 type plain struct{ w io.Writer }
 
-// drives says whether a character can drive a terminal or reorder the text
-// shown on it: the control characters, the line and paragraph separators,
-// and the marks that turn the direction of text.
-func drives(r rune) bool {
-	return r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
-		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f || r == 0x061c
-}
+// drives says whether a character can drive a terminal, reorder the text
+// shown on it, or sit in it unseen: the control characters, the line and
+// paragraph separators, the marks that turn the direction of text, and
+// every character that takes no room where it is shown. The last kind
+// matters most to an agent: it reads such characters, a person checking the
+// same text does not see them, and the tag characters among them spell
+// plain words.
+func drives(r rune) bool { return doc.Unseen(r) }
 
 func (p plain) Write(b []byte) (int, error) {
 	clean := strings.Map(func(r rune) rune {
@@ -92,6 +94,34 @@ func (p plain) Write(b []byte) (int, error) {
 		return r
 	}, string(b))
 	if _, err := io.WriteString(p.w, clean); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// eachLine keeps every message a command prints on one line. A command
+// writes one message at a time, and a message quotes text that is not the
+// tool's own: a manifest's words, a lockfile's, a file's name. A line break
+// in such text would start a line of its own, which could read as a finding
+// or a result the tool never gave. So every line break inside a message is
+// made a space, and only the one that ends it is kept. It is for commands
+// whose messages are each meant as one line.
+type eachLine struct{ w io.Writer }
+
+func (e eachLine) Write(b []byte) (int, error) {
+	s := string(b)
+	body := strings.TrimSuffix(s, "\n")
+	out := strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+			return ' '
+		}
+		return r
+	}, body)
+	if len(body) != len(s) {
+		out += "\n"
+	}
+	if _, err := io.WriteString(e.w, out); err != nil {
 		return 0, err
 	}
 	return len(b), nil

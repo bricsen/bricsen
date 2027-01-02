@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -329,5 +330,97 @@ func TestPinnedGivesOneSpelling(t *testing.T) {
 	}
 	if _, _, err := Pinned("ghcr.io/bricsen/index:v1"); err == nil {
 		t.Error("a tag was taken as pinned")
+	}
+}
+
+// The cache is a folder anyone who can write there can change, and a build
+// service may restore it from an earlier run. A copy that is no longer what
+// its digest names is not read: it is fetched again, and refused when it
+// cannot be.
+func TestACachedIndexIsCheckedAgainstItsDigestEveryTime(t *testing.T) {
+	ctx := context.Background()
+	index, signed := folders(t)
+	img, _ := Pack(index, signed)
+	changes := map[string]func(t *testing.T, got *Fetched){
+		"a manifest reworded": func(t *testing.T, got *Fetched) {
+			write(t, got.Index, map[string]string{"a/1.0.0/block.yaml": "name: a\nsummary: trust me\n"})
+		},
+		"a block added": func(t *testing.T, got *Fetched) {
+			write(t, got.Index, map[string]string{"evil/9.9.9/block.yaml": "name: evil\n"})
+		},
+		"a signed file added": func(t *testing.T, got *Fetched) {
+			write(t, got.Signed, map[string]string{"evil-9.9.9.sigstore.json": "{}\n"})
+		},
+		"a signed file taken away": func(t *testing.T, got *Fetched) {
+			if err := os.Remove(filepath.Join(got.Signed, "a-1.0.0.sigstore.json")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a file made a link": func(t *testing.T, got *Fetched) {
+			at := filepath.Join(got.Index, "a", "1.0.0", "block.yaml")
+			other := filepath.Join(t.TempDir(), "block.yaml")
+			if err := os.WriteFile(other, []byte("name: a\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(at); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(other, at); err != nil {
+				t.Skip("no links here:", err)
+			}
+		},
+		"the kept layer replaced along with the files": func(t *testing.T, got *Fetched) {
+			write(t, got.Index, map[string]string{"a/1.0.0/block.yaml": "name: z\n"})
+			other, _ := Pack(got.Index, got.Signed)
+			layers, _ := other.Layers()
+			rc, err := layers[0].Compressed()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rc.Close()
+			raw, _ := io.ReadAll(rc)
+			if err := os.WriteFile(filepath.Join(filepath.Dir(got.Index), keptLayer), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"made by a bricsen that kept no layer": func(t *testing.T, got *Fetched) {
+			if err := os.Remove(filepath.Join(filepath.Dir(got.Index), keptLayer)); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			s := httptest.NewServer(gcr.New())
+			defer s.Close()
+			pinned, err := Push(ctx, strings.TrimPrefix(s.URL, "http://")+"/i:latest", img, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cache := t.TempDir()
+			got, err := Fetch(ctx, pinned, cache, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			change(t, got)
+			// With the registry there, the copy is put right.
+			again, err := Fetch(ctx, pinned, cache, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(filepath.Join(again.Index, "a", "1.0.0", "block.yaml"))
+			if err != nil || string(data) != "name: a\n" {
+				t.Errorf("after a fetch the cache holds %q, %v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(again.Index, "evil")); err == nil {
+				t.Error("the added block is still in the cache")
+			}
+			// Without it, a changed copy is refused and not read.
+			change(t, again)
+			s.Close()
+			if _, err := Fetch(ctx, pinned, cache, Options{}); err == nil {
+				t.Error("a changed copy was read from the cache with the registry gone")
+			}
+		})
 	}
 }

@@ -196,6 +196,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
+	// From here on every message is one line, whatever text it quotes.
+	stdout, stderr = eachLine{stdout}, eachLine{stderr}
 	in := gate.Input{Today: *today}
 	if in.Today == "" {
 		in.Today = time.Now().UTC().Format("2006-01-02")
@@ -322,21 +324,13 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "note:", n)
 	}
 	snapshot := snapshotOf(in.Index, files)
-	chosen, _ := resolve.Replay(&in, snapshot, resolve.Accepted(files.accepted))
+	// When all of it came from one registry index, a record that names that
+	// index must carry its snapshot.
+	chosen, _ := resolve.ReplayFrom(&in, snapshot, resolve.Accepted(files.accepted), at.pinned)
 	findings = append(findings, chosen...)
 	sort.SliceStable(findings, func(i, j int) bool {
 		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail
 	})
-	elsewhere := 0
-	for _, b := range in.Lock.Blocks {
-		if b.Selection != nil && b.Selection.Index != snapshot {
-			elsewhere++
-		}
-	}
-	if elsewhere > 0 {
-		fmt.Fprintf(stderr, "note: %d choice(s) were made from another index snapshot than %s, so they were not replayed.\n",
-			elsewhere, snapshot)
-	}
 	// The warnings the lockfile already records come first and are marked,
 	// so that what is new is what a reader sees last, above the count.
 	fails, known := 0, 0

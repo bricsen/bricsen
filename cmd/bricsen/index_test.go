@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
@@ -248,5 +250,35 @@ func TestTheRegistryBacksEveryProvenClaim(t *testing.T) {
 		if proven == 0 {
 			t.Errorf("%s@%s has no proven claim", m.Block.Name, m.Block.Version)
 		}
+	}
+}
+
+// A manifest in the index is reviewed by a person reading it, and read by
+// agents afterwards. So nothing in the index may hold a character that the
+// person would not have seen: a control character, a mark that reorders
+// text, or one that takes no room, such as the tag characters.
+func TestNoManifestInTheIndexHoldsACharacterAReviewerWouldNotSee(t *testing.T) {
+	err := filepath.WalkDir(liveIndex, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if !utf8.Valid(raw) {
+			t.Errorf("%s is not UTF-8", path)
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			for _, r := range line {
+				if drives(r) {
+					t.Errorf("%s:%d holds the character %U, which is not seen when the file is read", path, i+1, r)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

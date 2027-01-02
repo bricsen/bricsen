@@ -47,7 +47,7 @@
       }
     },
     "block": {
-      "description": "The signer's word on this block version as a whole, whichever of its artifacts the subject names and however its manifest was worded when this was signed: it is matched by name and version, not by manifest_digest. withdrawn: nobody should use it. restored: an earlier withdrawal by the same signer no longer stands. It counts for a project when the signer is a build of the block's own source repository, or an attestor the project's policy trusts. It does not lapse on the expires date.",
+      "description": "The signer's word on this block version as a whole, whichever of its artifacts the subject names and however its manifest was worded when this was signed: it is matched by name and version, not by manifest_digest. withdrawn: nobody should use it. restored: an earlier withdrawal by the same signer no longer stands. Among the builds of the block's source repository, the same signer is the same workflow file, on any branch or tag. It counts for a project when the signer is a build of the block's own source repository, or an attestor the project's policy trusts. It does not lapse on the expires date.",
       "type": "object",
       "required": ["name", "version", "verdict"],
       "additionalProperties": false,

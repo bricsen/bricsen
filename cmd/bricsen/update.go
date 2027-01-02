@@ -46,6 +46,8 @@ func updateCmd(args []string, stdout, stderr io.Writer) int {
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
+	// From here on every message is one line, whatever text it quotes.
+	stdout, stderr = eachLine{stdout}, eachLine{stderr}
 	fail := func(v ...any) int {
 		fmt.Fprintln(stderr, append([]any{"bricsen update:"}, v...)...)
 		return 2
