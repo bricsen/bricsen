@@ -691,7 +691,8 @@ read the result as data that must agree with the index. One writes the
 attestation unsigned on every run. The other signs it
 with Sigstore, and runs only when someone starts the workflow by hand on
 `main` and asks for a signature, because a signature's log entry is public
-and permanent. The signed bundle is kept with the run. Nothing is written
+and permanent. Such a run can be started for one block, by its name and
+version, and then re-runs and signs nothing else. The signed bundle is kept with the run. Nothing is written
 back to the repository by the workflow: a signed bundle is added to `signed/`
 by a pull request, like any other change. A project that trusts this
 workflow, as the example policy does, then sees the block's proven claims as
