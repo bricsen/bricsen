@@ -9,6 +9,7 @@ folder its name and version give.
 import hashlib
 import json
 import sys
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -33,7 +34,18 @@ def load_yaml(path):
         k: [(tag, rx) for tag, rx in v if tag != "tag:yaml.org,2002:timestamp"]
         for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
     }
-    return yaml.load(path.read_text(), Loader=Loader)
+    text = path.read_text(encoding="utf-8")
+    for number, line in enumerate(text.removeprefix("\ufeff").split("\n"), 1):
+        for c in line.removesuffix("\r"):
+            if c != "\t" and unseen(c):
+                fail(path, f"line {number}: the character U+{ord(c):04X} is not seen when the file is read")
+                break
+    return yaml.load(text, Loader=Loader)
+
+
+def unseen(c):
+    """The same rule as Unseen in internal/doc: what a reader would not see."""
+    return unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") or 0xE0000 <= ord(c) <= 0xE0FFF
 
 
 schemas = {p.name: json.loads(p.read_text()) for p in sorted(SPEC.glob("*.schema.json"))}

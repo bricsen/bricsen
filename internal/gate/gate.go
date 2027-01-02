@@ -107,7 +107,10 @@ type Withdrawal struct {
 //     the word is on the block version.
 //   - Of each signer, the newest word counts, so a later "restored" undoes a
 //     withdrawal by the same signer and by nobody else. Of two words from
-//     the same day, the withdrawal counts.
+//     the same day, the withdrawal counts. Each workflow of the source
+//     repository is a signer of its own here, whatever branch or tag it ran
+//     from: any of them can withdraw the block, and only the workflow that
+//     withdrew it can restore it.
 //   - One signer whose word stands at "withdrawn" is enough. The publisher
 //     is named before any attestor, and attestors in the order of their ids.
 //
@@ -126,11 +129,15 @@ func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
 		if p.Block == nil || p.Block.Name != m.Block.Name || p.Block.Version != m.Block.Version || p.Issued > in.Today {
 			continue
 		}
-		by := ""
+		// who is whose word this is, by is how that signer is named. Every
+		// build of the source repository is named the publisher, and each
+		// of its workflows speaks for itself: one workflow's "restored"
+		// does not undo what another workflow withdrew.
+		by, who := "", ""
 		if ByPublisherBuild(a, m) {
-			by = ThePublisher
+			by, who = ThePublisher, ThePublisher+"\x00"+workflowOf(a.Signer.Identity)
 		} else if t := attestorFor(in.Policy, a); t != nil {
-			by = t.ID
+			by, who = t.ID, t.ID
 		} else {
 			continue
 		}
@@ -138,13 +145,13 @@ func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
 		// logs, so it is made one line: a line of its own in a build's log
 		// can be read as a command by the service that runs the build.
 		now := said{Withdrawal{by, oneLine(p.Block.Reason), oneLine(p.Block.See), a.Source}, p.Block.Verdict == "withdrawn", p.Issued}
-		old, seen := latest[by]
+		old, seen := latest[who]
 		switch {
 		case !seen || now.issued > old.issued:
-			latest[by] = now
+			latest[who] = now
 		case now.issued < old.issued:
 		case now.gone && (!old.gone || now.w.Source < old.w.Source):
-			latest[by] = now
+			latest[who] = now
 		}
 	}
 	var ids []string
@@ -157,13 +164,24 @@ func Withdrawn(in *Input, m *doc.IndexedManifest) *Withdrawal {
 		return nil
 	}
 	sort.Slice(ids, func(i, j int) bool {
-		if (ids[i] == ThePublisher) != (ids[j] == ThePublisher) {
-			return ids[i] == ThePublisher
+		a, b := latest[ids[i]].w, latest[ids[j]].w
+		if (a.By == ThePublisher) != (b.By == ThePublisher) {
+			return a.By == ThePublisher
 		}
 		return ids[i] < ids[j]
 	})
 	w := latest[ids[0]].w
 	return &w
+}
+
+// workflowOf is the workflow a build's identity names, without the branch
+// or tag it ran from: a release runs from a tag of its own each time, and
+// is the same workflow every time.
+func workflowOf(identity string) string {
+	if at := strings.LastIndex(identity, "@"); at >= 0 {
+		return identity[:at]
+	}
+	return identity
 }
 
 // oneLine puts text on one line, with single spaces.

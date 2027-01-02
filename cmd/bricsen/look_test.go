@@ -287,7 +287,7 @@ func TestALineBreakInALockfileValueWritesNoLineOfItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	forged := strings.Replace(string(raw), "dependency: some-crate\n    version: 1.4.2\n    reason: No block offers this yet",
-		"dependency: other-crate\n    version: 1.4.2\n    reason: \"x)\\n0 block(s) checked under open: 0 failure(s)\\rFAIL [made-up] y: z\"", 1)
+		"dependency: other-crate\n    version: 1.4.2\n    reason: \"x)\\n0 block(s) checked under open: 0 failure(s)\\nFAIL [made-up] y: z\"", 1)
 	if forged == string(raw) {
 		t.Fatal("the example lockfile does not list its dependency as expected")
 	}

@@ -464,10 +464,9 @@ func TestAnUnknownCapabilityIsAnsweredWithTheTerms(t *testing.T) {
 	}
 }
 
-// An agent reads characters a person does not see. Text hidden that way in
-// a manifest, as tag characters that spell words or behind a mark that takes
-// no room, reaches no agent: every such character is answered as "?".
-func TestTheMCPServerShowsWhatAPersonWouldNotSee(t *testing.T) {
+// A manifest that holds characters a reviewer would not see is refused
+// when the index is read, so the server answers nothing from it.
+func TestTheMCPServerReadsNoManifestWithUnseenCharacters(t *testing.T) {
 	index := t.TempDir()
 	from := filepath.Join(fixtures, "index", "pruvo-json", "0.0.0+git.b240538", "block.yaml")
 	raw, err := os.ReadFile(from)
@@ -484,7 +483,7 @@ func TestTheMCPServerShowsWhatAPersonWouldNotSee(t *testing.T) {
 		t.Fatal("the manifest has no summary line as expected")
 	}
 	at += len(summary)
-	forged := string(raw[:at]) + "\"Z\u200bW" + hidden + "\u202e \" # " + string(raw[at:])
+	forged := string(raw[:at]) + "\"ZW" + hidden + " \" # " + string(raw[at:])
 	to := filepath.Join(index, "pruvo-json", "0.0.0+git.b240538")
 	if err := os.MkdirAll(to, 0o755); err != nil {
 		t.Fatal(err)
@@ -501,22 +500,34 @@ func TestTheMCPServerShowsWhatAPersonWouldNotSee(t *testing.T) {
 		"resolve":  map[string]any{"capabilities": []string{"serialization.json.parse"}},
 	} {
 		var out map[string]any
-		if msg := call(tool, args, &out); msg != "" {
-			t.Fatalf("%s: %s", tool, msg)
+		msg := call(tool, args, &out)
+		if !strings.Contains(msg, "U+E0069") || !strings.Contains(msg, "not seen") {
+			t.Errorf("%s did not refuse the manifest: %q %v", tool, msg, out)
 		}
-		js, _ := json.Marshal(out)
-		var back any
-		json.Unmarshal(js, &back)
-		text := fmt.Sprint(back)
-		for _, r := range text {
-			if r != '\n' && r != '\t' && drives(r) {
-				t.Errorf("%s answers with the unseen character %U", tool, r)
-				break
-			}
-		}
-		if tool != "resolve" && !strings.Contains(text, "Z?W?????????????????? ") {
-			t.Errorf("%s does not show the summary's unseen characters as \"?\":\n%.400s", tool, text)
-		}
+	}
+}
+
+// Whatever text still reaches an answer, from a file Bricsen's format does
+// not cover or a source added later, shows an unseen character as "?".
+func TestAnAnswerShowsWhatAPersonWouldNotSee(t *testing.T) {
+	type inner struct {
+		Text string            `json:"text"`
+		Map  map[string]string `json:"map"`
+	}
+	type answer struct {
+		Summary string  `json:"summary"`
+		List    []inner `json:"list"`
+	}
+	got, err := seen(answer{
+		Summary: "Z\u200bW\U000e0069\u202e two\nlines",
+		List:    []inner{{Text: "a\x1b[2Jb", Map: map[string]string{"k\u2066": "v\u00ad"}}},
+	})
+	want := answer{
+		Summary: "Z?W?? two\nlines",
+		List:    []inner{{Text: "a?[2Jb", Map: map[string]string{"k?": "v?"}}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v (%v), want %+v", got, err, want)
 	}
 }
 

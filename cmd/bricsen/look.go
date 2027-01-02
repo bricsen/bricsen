@@ -13,8 +13,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode"
 
+	"github.com/bricsen/bricsen/internal/doc"
 	"github.com/bricsen/bricsen/internal/gate"
 	"github.com/bricsen/bricsen/internal/registry"
 )
@@ -84,10 +84,7 @@ type plain struct{ w io.Writer }
 // matters most to an agent: it reads such characters, a person checking the
 // same text does not see them, and the tag characters among them spell
 // plain words.
-func drives(r rune) bool {
-	return r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
-		unicode.Is(unicode.Cf, r) || (r >= 0xe0000 && r <= 0xe0fff)
-}
+func drives(r rune) bool { return doc.Unseen(r) }
 
 func (p plain) Write(b []byte) (int, error) {
 	clean := strings.Map(func(r rune) rune {

@@ -357,3 +357,43 @@ func TestAManifestSaysWhatAClaimAndAnAuditCover(t *testing.T) {
 		}
 	}
 }
+
+// What a person reviews must be what a program and an agent read, so a file
+// with a character that is not seen is refused wherever the character is.
+func TestParseRefusesACharacterAReaderWouldNotSee(t *testing.T) {
+	for name, raw := range map[string]string{
+		"a tag character in a value":       "summary: a\U000e0069b\n",
+		"a zero-width space in a key":      "sum\u200bmary: a\n",
+		"a direction mark in a comment":    "summary: a # \u202e\n",
+		"an escape character":              "summary: a\x1b[2J\n",
+		"a byte order mark inside":         "summary: a\ufeff\n",
+		"a carriage return inside a line":  "summary: a\rb\n",
+		"a character written as an escape": `summary: "a\u200bb"` + "\n",
+		"a line separator as an escape":    `summary: "a\u2028b"` + "\n",
+	} {
+		v, err := Parse([]byte(raw))
+		if err == nil {
+			err = checkValuesSeen(v)
+		}
+		if err == nil || !strings.Contains(err.Error(), "not seen") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, raw := range map[string]string{
+		"a byte order mark at the start": "\ufeffsummary: a\n",
+		"Windows line ends":              "summary: a\r\nother: b\r\n",
+		"a tab and text in many scripts": "summary: \"a\\tb\" # \tnaïve 日本語 Ελληνικά\n",
+		"a text of several lines":        "summary: |\n  one\n  two\n",
+	} {
+		v, err := Parse([]byte(raw))
+		if err == nil {
+			err = checkValuesSeen(v)
+		}
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := Parse([]byte("summary: a\xff\n")); err == nil {
+		t.Error("a file that is not UTF-8 was read")
+	}
+}
