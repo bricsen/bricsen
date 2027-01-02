@@ -27,6 +27,10 @@ on:
         description: Sign the attestations. The log entry is public and permanent.
         type: boolean
         default: false
+      block:
+        description: Only this block, as NAME@VERSION. Empty means every block with proofs.
+        type: string
+        default: ""
   pull_request:
     paths:
       - "index/**"
@@ -60,10 +64,16 @@ jobs:
       - run: pip install -r requirements.txt
       - id: find
         # The manifests are only read here. A name that is not a plain
-        # NAME@VERSION is dropped before it can reach another job.
+        # NAME@VERSION is dropped before it can reach another job. When the
+        # run was started for one block, only that block is kept, so that
+        # nothing else is re-run or signed. The name asked for is compared
+        # as data and is never part of a command.
+        env:
+          ONLY: ${{ inputs.block }}
         run: |
           blocks=$(python scripts/rerun.py --list index |
-            jq -c '[.[] | select(test("^[a-z0-9][a-z0-9-]*@[0-9A-Za-z.+-]+$"))]')
+            jq -c --arg only "$ONLY" '[.[] | select(test("^[a-z0-9][a-z0-9-]*@[0-9A-Za-z.+-]+$"))
+              | select($only == "" or . == $only)]')
           echo "blocks=$blocks" >> "$GITHUB_OUTPUT"
           echo "$blocks"
 

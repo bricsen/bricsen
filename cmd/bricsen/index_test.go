@@ -196,6 +196,13 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 	}
 }
 
+// rerunning names the published blocks whose proofs the registry has not yet
+// re-run and signed for. A re-run is signed on main, from the index as it is
+// there, so a new block and the signature on its re-run cannot arrive in one
+// pull request. Until the bundle is in signed/, every claim of such a block
+// is the publisher's word alone. Empty this when the bundle is added.
+var rerunning = map[string]bool{"pruvo-html@0.1.2": true}
+
 // The registry re-ran each published block's proofs from its released archive
 // and signed what it reproduced. Under the example policy, which trusts that
 // workflow, every claim a publisher marks proven counts as proven first-hand,
@@ -210,7 +217,7 @@ func TestTheRegistryBacksEveryProvenClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	// One re-run per published block, and one description per curated one.
-	if n := published(w.in.Index) + len(curated); len(w.in.Attestations) != n {
+	if n := published(w.in.Index) + len(curated) - len(rerunning); len(w.in.Attestations) != n {
 		t.Fatalf("%d block(s) and %d signed attestation(s)", n, len(w.in.Attestations))
 	}
 	for i := range w.in.Index {
@@ -219,12 +226,15 @@ func TestTheRegistryBacksEveryProvenClaim(t *testing.T) {
 			continue
 		}
 		proven := 0
+		waiting := rerunning[m.Block.Name+"@"+m.Block.Version]
 		for _, c := range m.Claims {
 			l := gate.EffectiveLevel(&w.in, m, m.Artifacts[0], c.ID, c.Evidence)
 			want := "asserted"
 			if c.Evidence == "proven" {
-				want = "proven"
 				proven++
+				if !waiting {
+					want = "proven"
+				}
 			}
 			if l.Any != want || l.FirstHand != want {
 				t.Errorf("%s@%s claim %s (%s) counts as %+v, want %s", m.Block.Name, m.Block.Version, c.ID, c.Evidence, l, want)
