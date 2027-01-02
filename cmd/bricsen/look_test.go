@@ -206,3 +206,19 @@ func TestTextFromTheIndexCannotDriveTheTerminal(t *testing.T) {
 		t.Errorf("shown as %q", got)
 	}
 }
+
+// The older commands print text from the index and from files too, and none
+// of it reaches the terminal with its control characters.
+func TestEveryCommandKeepsControlCharactersOffTheTerminal(t *testing.T) {
+	for _, args := range [][]string{
+		{"check", "no-such\x1b[2K.yaml"},
+		{"verify", "-lock", "no-such\x1b[2K.lock"},
+		{"digest", "no-such\x1b[2K"},
+	} {
+		var out, errs bytes.Buffer
+		code := run(args, &out, &errs)
+		if code == 0 || errs.Len() == 0 || strings.ContainsRune(out.String()+errs.String(), '\x1b') {
+			t.Errorf("%s: exit %d\n%q\n%q", args[0], code, out.String(), errs.String())
+		}
+	}
+}

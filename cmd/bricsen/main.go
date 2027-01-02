@@ -108,6 +108,19 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return 2
 	}
+	// What these commands print holds text from the index: a manifest's
+	// words, a signer's identity, a withdrawal's reason. None of it may
+	// drive the terminal it is shown on, so that a line of a result cannot
+	// be redrawn by the block it is about. The MCP server speaks a protocol
+	// on these streams and is left alone, and so is standard output where a
+	// command writes data for a program to read: a lockfile entry, JSON.
+	if args[0] != "mcp" {
+		stderr = plain{stderr}
+	}
+	switch args[0] {
+	case "verify", "update", "unvetted", "check":
+		stdout = plain{stdout}
+	}
 	switch args[0] {
 	case "verify":
 		return verify(args[1:], stdout, stderr)

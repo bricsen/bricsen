@@ -238,7 +238,7 @@ func searchCmd(args []string, stdout, stderr io.Writer) int {
 	if *l.json {
 		return printJSON(stdout, out)
 	}
-	stdout, stderr = plain{stdout}, plain{stderr}
+	stdout = plain{stdout}
 	for _, n := range out.Notes {
 		fmt.Fprintln(stderr, "note:", n)
 	}
@@ -296,7 +296,7 @@ func describeCmd(args []string, stdout, stderr io.Writer) int {
 	if *l.json {
 		return printJSON(stdout, out)
 	}
-	stdout, stderr = plain{stdout}, plain{stderr}
+	stdout = plain{stdout}
 	for _, n := range out.Notes {
 		fmt.Fprintln(stderr, "note:", n)
 	}
