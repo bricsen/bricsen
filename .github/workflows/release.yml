@@ -126,7 +126,8 @@ jobs:
           set -euo pipefail
           cd release
           case "$FILE" in
-            *.zip) unzip -q "bricsen-$VERSION-$FILE" ;;
+            # As someone on Windows would: its own shell unpacks the zip.
+            *.zip) powershell.exe -NoProfile -Command "Expand-Archive -Path 'bricsen-$VERSION-$FILE' -DestinationPath ." ;;
             *) tar -xzf "bricsen-$VERSION-$FILE" ;;
           esac
           dir="bricsen-$VERSION-${FILE%%.*}"
