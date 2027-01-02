@@ -255,6 +255,7 @@ reason.
 | Replayed, and an override's `instead_of` is not what the rule chooses | Failure `selection-mismatch` |
 | Replayed, and an override takes a block that is not among those left after step 4 | Failure `selection-mismatch` |
 | The record's snapshot is a different one | Not replayed, and verify says how many were not |
+| The record's snapshot is a different one, and the record names as its `source` the very registry index verify read, signed files and all | Failure `selection-record-altered`: that index has one snapshot, so `resolve` did not write the record from it |
 
 A replay uses the record's date, not today's. An attestation that has expired since does not
 make an old choice wrong. Whether the block still holds up today is what the rest of `verify`

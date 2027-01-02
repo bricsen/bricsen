@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/bricsen/bricsen/internal/gate"
 	"github.com/bricsen/bricsen/internal/registry"
@@ -76,12 +77,16 @@ func endedByDashes(fs *flag.FlagSet, taken []string) bool {
 // character but a newline and a tab is shown as "?".
 type plain struct{ w io.Writer }
 
-// drives says whether a character can drive a terminal or reorder the text
-// shown on it: the control characters, the line and paragraph separators,
-// and the marks that turn the direction of text.
+// drives says whether a character can drive a terminal, reorder the text
+// shown on it, or sit in it unseen: the control characters, the line and
+// paragraph separators, the marks that turn the direction of text, and
+// every character that takes no room where it is shown. The last kind
+// matters most to an agent: it reads such characters, a person checking the
+// same text does not see them, and the tag characters among them spell
+// plain words.
 func drives(r rune) bool {
 	return r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
-		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f || r == 0x061c
+		unicode.Is(unicode.Cf, r) || (r >= 0xe0000 && r <= 0xe0fff)
 }
 
 func (p plain) Write(b []byte) (int, error) {

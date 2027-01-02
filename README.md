@@ -430,7 +430,9 @@ project stays on that index until it chooses to move:
 - `update` with no `-index` moves the lockfile to the newest index under the same name.
 - A fetched index is kept in the user's cache folder (or under
   `BRICSEN_CACHE`). A pinned index never changes, so once fetched it is read
-  with no network.
+  with no network. The copy is checked against the index's digest each time
+  it is read, file by file, and fetched again when it does not match, so
+  nothing that can write to the cache can change an index.
 
 The lockfile names the index only when the manifests and the attestations
 all came from it. A lockfile whose blocks were chosen from different indexes
@@ -615,6 +617,12 @@ publisher? It does when the statement:
 - comes from the commit the manifest names, where the certificate names one,
 - covers `block.yaml` itself, byte for byte, and
 - covers the artifact, when the artifact is pinned by a digest.
+
+Which repository a build ran from is the signing certificate's word. For a
+repository on GitHub or GitLab only a certificate from that host's own build
+service is heard: another build service's certificate can name such a
+repository too, from how its own user set the build up. The same holds for a
+publisher's withdrawal.
 
 The manifest and the artifact must be covered by the same statement. That is
 what shows that this manifest describes that artifact. So a publisher signs
