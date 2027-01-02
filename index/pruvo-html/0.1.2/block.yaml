@@ -1,0 +1,524 @@
+# Written by scripts/block.py from Pruvo's claims file. The exact Verus statements are in x-pruvo-claims.
+schema: "bricsen/manifest/v0"
+block:
+  name: "pruvo-html"
+  version: "0.1.2"
+  maturity: "pre-release"
+  kind: "library"
+  summary: "HTML parser proven equal to a formal specification of the WHATWG standard's algorithm"
+  solves: "Reading untrusted HTML without crashes, hangs, unbounded trees, or a tree that differs from the one the standard gives."
+  capabilities:
+    - "serialization.html.parse"
+  used_for:
+    - "web"
+  languages:
+    - "rust"
+  interfaces:
+    - type: "rust-crate"
+      name: "pruvo-html"
+  deployment:
+    targets:
+      - "container"
+      - "microvm"
+    requires: []
+source:
+  repo: "https://github.com/thepolytheist/pruvo"
+  commit: "06b7311731cc43e16342ab37dc5946ded147f45b"
+  path: "formats/html/parser"
+artifacts:
+  - type: "archive"
+    url: "https://github.com/thepolytheist/pruvo/releases/download/html-v0.1.2/pruvo-html-0.1.2.tar.gz"
+    digest: "sha256:535f25987f62c0d1923920416bb25db8923295f10efa0705ba1605535e3ef536"
+  - type: "git"
+    repo: "https://github.com/thepolytheist/pruvo"
+    commit: "06b7311731cc43e16342ab37dc5946ded147f45b"
+claims:
+  - id: "html-memory-safety"
+    subjects:
+      - "pruvo_html::parse::parse"
+      - "pruvo_html::parse::parse_characters"
+      - "pruvo_html::tokenize::tokenize"
+      - "pruvo_html::tokenize::tokenize_characters"
+    kind: "safety"
+    statement: "The crate's code has no unsafe block, and no access out of bounds."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/html/parser/src"
+        - "cargo verus verify --workspace --locked"
+      checked_by:
+        - "scripts/check-parser.sh"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "html-no-panics"
+    subjects:
+      - "pruvo_html::parse::parse"
+      - "pruvo_html::parse::parse_characters"
+      - "pruvo_html::tokenize::tokenize"
+      - "pruvo_html::tokenize::tokenize_characters"
+    kind: "safety"
+    statement: "The crate's code never panics: no failed index, no arithmetic overflow and no unwrap."
+    evidence: "proven"
+    proof:
+      same_as: "html-memory-safety"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "html-termination"
+    subjects:
+      - "pruvo_html::parse::parse"
+      - "pruvo_html::parse::parse_characters"
+      - "pruvo_html::tokenize::tokenize"
+      - "pruvo_html::tokenize::tokenize_characters"
+    kind: "safety"
+    statement: "Every function of the crate ends on every input."
+    evidence: "proven"
+    proof:
+      same_as: "html-memory-safety"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "allocator"
+  - id: "html-parse-exact"
+    subjects:
+      - "pruvo_html::parse::parse"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same tree, quirks mode and parse errors, or the same reason for giving no tree. For the scripting flag, the fragment's place and the limits that the caller gives."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/html/parser/src"
+        - "cargo verus verify --workspace --locked"
+      statements:
+        - "formats/html/parser/src/tree_theorems.rs"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-parse-characters-exact"
+    subjects:
+      - "pruvo_html::parse::parse_characters"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same tree, quirks mode and parse errors, or the same reason for giving no tree. For the scripting flag, the fragment's place and the limits that the caller gives."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    conditions:
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-tokenize-exact"
+    subjects:
+      - "pruvo_html::tokenize::tokenize"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same tokens and the same parse errors, each in order, or the same refusal. From the starting state that the caller names. A whole page needs a tree builder to change it."
+    evidence: "proven"
+    proof:
+      tool: "verus 0.2026.11.27.bfffda9"
+      libraries:
+        - "z3 4.16.0"
+        - "vstd bfffda99218c0bf236937175f2acd69ba9219096"
+        - "rust 1.100.0"
+      platform: "x86_64 Linux, with rustup and network access to GitHub and crates.io"
+      reproduce:
+        - "scripts/install-verus.sh && export PATH=\"$PWD/.verus/verus-x86-linux:$PATH\""
+        - "scripts/check-parser.sh formats/html/parser/src"
+        - "cargo verus verify --workspace --locked"
+      statements:
+        - "formats/html/parser/src/theorems.rs"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-tokenize-bounded-work"
+    subjects:
+      - "pruvo_html::tokenize::tokenize"
+    kind: "resource"
+    statement: "For n bytes, counting the last start tag's name, it takes at most 6010 * (n + 1) * (lg n + 1) steps, whatever the outcome. Allocating k elements counts k steps, so memory is bounded too."
+    evidence: "proven"
+    proof:
+      same_as: "html-tokenize-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+  - id: "html-tokenize-characters-exact"
+    subjects:
+      - "pruvo_html::tokenize::tokenize_characters"
+    kind: "functional"
+    statement: "The outcome is exactly the spec's: the same tokens and the same parse errors, each in order. From the starting state that the caller names. A whole page needs a tree builder to change it."
+    evidence: "proven"
+    proof:
+      same_as: "html-tokenize-exact"
+    conditions:
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "specification"
+      - "result-mapping"
+      - "formal-statements"
+      - "allocator"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-tokenize-characters-bounded-work"
+    subjects:
+      - "pruvo_html::tokenize::tokenize_characters"
+    kind: "resource"
+    statement: "For n characters, counting the last start tag's name, it takes at most 6010 * (n + 1) * (lg n + 1) steps, whatever the outcome. Allocating k elements counts k steps, so memory is bounded too."
+    evidence: "proven"
+    proof:
+      same_as: "html-tokenize-exact"
+    conditions:
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+  - id: "html-parse-bounded-work"
+    subjects:
+      - "pruvo_html::parse::parse"
+    kind: "resource"
+    statement: "For n bytes, counting the element that a fragment goes into, it takes at most 379,100,000,000,000 * (n + r + 1) * (n + s + 1) steps, whatever the outcome, where s is the size that the tree reached, and r is how often the standard's steps for select, option and selectedcontent elements were taken. Allocating k elements counts k steps, so memory is bounded too. If no tree is given, s is the size of what was copied into selectedcontent elements, and the limit on the tree's size, or 13,800 * (n + 1)^2 if that is smaller. r is 0 for a page without a select, an option and a selectedcontent, and can be more than the input's length for others. That it is 0 follows from the spec's definitions and is not proven on its own."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    conditions:
+      - id: "input-length"
+        text: "The input is at most usize::MAX / 2 bytes long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+  - id: "html-parse-characters-bounded-work"
+    subjects:
+      - "pruvo_html::parse::parse_characters"
+    kind: "resource"
+    statement: "For n characters, counting the element that a fragment goes into, it takes at most 379,100,000,000,000 * (n + r + 1) * (n + s + 1) steps, whatever the outcome, where s is the size that the tree reached, and r is how often the standard's steps for select, option and selectedcontent elements were taken. Allocating k elements counts k steps, so memory is bounded too. If no tree is given, s is the size of what was copied into selectedcontent elements, and the limit on the tree's size, or 13,800 * (n + 1)^2 if that is smaller. r is 0 for a page without a select, an option and a selectedcontent, and can be more than the input's length for others. That it is 0 follows from the spec's definitions and is not proven on its own."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    conditions:
+      - id: "character-count"
+        text: "The input is at most usize::MAX / 2 characters long. Every Rust slice is."
+        enforced: "always"
+    trusted:
+      - "verus-z3"
+      - "rustc"
+      - "vstd"
+      - "formal-statements"
+      - "loop-step-counts"
+      - "allocator"
+  - id: "html-spec-total"
+    subjects: []
+    kind: "functional"
+    statement: "The tokenizer's spec gives every input exactly one outcome: its algorithm always ends, and never asks for something that is not there."
+    evidence: "proven"
+    proof:
+      same_as: "html-tokenize-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-spec-parse-total"
+    subjects: []
+    kind: "functional"
+    statement: "The parser's spec gives every input exactly one outcome, for a document and every fragment: its algorithm always ends, and never asks for something that is not there."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-spec-tree-size"
+    subjects: []
+    kind: "functional"
+    statement: "A tree is never larger than the caller's limit, and for n bytes or characters at most 13,800 * (n + 1)^2 and what was copied into selectedcontent elements. Without such an element, nothing was. The size that comes with the tree is right: one for each node, attribute, and character of a name, a value or a text."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-spec-tree-shape"
+    subjects: []
+    kind: "functional"
+    statement: "The nodes of a tree are one: parents and children agree, no node has two places, none is inside itself, and every name of a node has one."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-spec-limits-only-stop"
+    subjects: []
+    kind: "functional"
+    statement: "An input that gives a tree within some limits gives the same tree within any larger ones."
+    evidence: "proven"
+    proof:
+      same_as: "html-parse-exact"
+    trusted:
+      - "verus-z3"
+      - "vstd"
+      - "specification"
+      - "formal-statements"
+    review:
+      spec_review:
+        status: "recorded"
+        independent: false
+        by:
+          - "maintainer"
+        note: "The pull requests that added the definitions (#314 for core/src/machine.rs, #315 for the tokenizer, #326 and #329 for the tree builder, #335 for patching, #336 for selectedcontent) record the maintainer's check of them against the standard."
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+  - id: "html-conformance-suite"
+    subjects:
+      - "pruvo_html::tokenize::tokenize_characters"
+    kind: "compatibility"
+    statement: "html5lib-tests' tokenizer tests: all 7,046 runs give the expected tokens and errors."
+    evidence: "tested"
+    trusted:
+      - "test-harness"
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+      - "formats/html/parser/tests/suite.rs"
+  - id: "html-web-platform-tests"
+    subjects:
+      - "pruvo_html::parse::parse"
+    kind: "compatibility"
+    statement: "The Web Platform Tests' tree tests: 3,898 of 3,904 runs give the expected tree. The other 6 need a script to run."
+    evidence: "tested"
+    trusted:
+      - "test-harness"
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+      - "formats/html/parser/tests/trees.rs"
+  - id: "html-differential-fuzzing"
+    subjects:
+      - "pruvo_html::tokenize::tokenize_characters"
+      - "pruvo_html::parse::parse"
+    kind: "compatibility"
+    statement: "The tokenizer: 6,983,335 texts against lexbor, html5ever, validator.nu and parse5 on 2026-12-30, with no unexplained difference. The trees: 5,656,359 pages and fragments against the same four on 2026-12-31, with no unexplained difference."
+    evidence: "fuzzed"
+    trusted:
+      - "test-harness"
+    refs:
+      - "HTML Standard (WHATWG), commit dfb63a41172a0a91253f9165cf6db69cd6a396ca"
+      - "formats/html/fuzz/README.md"
+limitations:
+  - id: "tokens-are-not-a-page"
+    kind: "hazard"
+    text: "In a real parse the tree builder changes how the text is read. tokenize keeps to the starting state: from ordinary text, it reads what is inside script, style, title and textarea as markup, where a browser does not."
+    caller_must: "Use parse for a page. Do not use the tokens alone to sanitize a page or to decide what a browser will see in it."
+  - id: "caller-names-the-encoding"
+    kind: "hazard"
+    text: "parse and tokenize take the bytes to be UTF-8. They do not look for another encoding in a header or a meta element. Ill-formed bytes become U+FFFD without an error."
+    caller_must: "Find the encoding first. If it is not UTF-8, decode the text and call parse_characters or tokenize_characters."
+  - id: "nodes-outside-the-tree"
+    kind: "hazard"
+    text: "The list of nodes also has the few that the standard takes out of the tree again."
+    caller_must: "Read the tree from its root, not from the list."
+  - id: "tree-can-be-deep"
+    kind: "hazard"
+    text: "The limit on nesting is on the elements that are open at once. A tree can be deeper than that."
+    caller_must: "Walk the tree without recursion, or with a limit of your own."
+  - id: "no-scripts"
+    kind: "scope"
+    text: "No script runs. A page whose scripts write into it or change it gives another tree in a browser."
+  - id: "pinned-standard"
+    kind: "scope"
+    text: "The standard changes over time. The spec follows the commit of 2026-12-21 that is named above, and later changes are not covered."
+  - id: "utf-16-refused"
+    kind: "behavior"
+    text: "Bytes that start with a UTF-16 byte order mark give Unsupported. A UTF-8 one is dropped."
+  - id: "patches-are-applied"
+    kind: "behavior"
+    text: "A template that patches an earlier part of the page (template for, after a marker) does so, as the standard says: what is in it is live in the tree. Browsers that do not know patching yet leave it in the template, where it is inert."
+  - id: "selectedcontent-is-filled"
+    kind: "behavior"
+    text: "A selectedcontent in a select gets a copy of the chosen option, or of every option with multiple, at the moments the standard says. In a fragment (innerHTML) fewer of them count, so one that comes after the chosen option stays empty there, where a page fills it. Browsers with its older rules give other copies for some pages (ledger 0047)."
+  - id: "nothing-is-rejected"
+    kind: "behavior"
+    text: "HTML has no invalid input. A parse error is reported beside the result and does not stop the parser."
+  - id: "errors-have-no-position"
+    kind: "behavior"
+    text: "Parse errors are given in order, but not where in the text they are."
+  - id: "text-in-runs"
+    kind: "behavior"
+    text: "tokenize gives characters in runs, and two runs may follow each other. Text is a vector of Unicode code points (Vec<u32>)."
+  - id: "no-other-interfaces"
+    kind: "missing"
+    text: "There is no C interface, command line, streaming or writer for HTML."
+  - id: "tree-can-be-large"
+    kind: "hazard"
+    text: "A small page can give a large tree: 2,493 bytes can give 40,605 nodes, as the standard requires. Copies of options can double with each level of nesting, so that 1,285 bytes give 36,860 nodes, and a few more levels more than any memory holds. The work grows with the size of the page times that of the tree."
+    caller_must: "Set the limit on the tree's size for pages you do not trust."
+  - id: "steps-are-not-time"
+    kind: "unproven"
+    text: "The bounds on work count steps. Their constants are loose, parse's most of all, and say nothing about seconds."
+  - id: "no-side-channel-claims"
+    kind: "unproven"
+    text: "Nothing is claimed about timing or other side channels."
+pins_ref: "PINS.md"
+x-pruvo-claims: "https://github.com/thepolytheist/pruvo/releases/download/html-v0.1.2/pruvo-html-0.1.2.claims.json"
