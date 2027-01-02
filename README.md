@@ -371,8 +371,10 @@ So the action fetches that digest from one registry only,
 stops when the index is not there. A lockfile that names no index is checked
 against the `index/` and `signed/` of the action's version.
 
-`bricsen verify` run by hand does the same
-([the index in a registry](#the-index-in-a-registry)).
+`bricsen verify` run by hand fetches the lockfile's index in the same way
+([the index in a registry](#the-index-in-a-registry)). It brings no index of
+its own, though: for a lockfile that names none it stops and asks for
+`-index`, with `-attestations` for the signed files.
 
 The job fails when `verify` exits 1 or 2. The report is printed in the log
 and added to the job's summary. The action needs no permissions and no

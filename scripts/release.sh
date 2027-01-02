@@ -46,7 +46,8 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 wi
   CGO_ENABLED=0 GOOS=$os GOARCH=$arch GOFLAGS=-mod=readonly \
     go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "$work/$name/$exe" ./cmd/bricsen
   cp LICENSE "$work/$name/LICENSE"
-  chmod 755 "$work/$name/$exe"
+  # Whatever the caller's umask, the folder and the files have one mode.
+  chmod 755 "$work/$name" "$work/$name/$exe"
   chmod 644 "$work/$name/LICENSE"
   touch -d "$stamp" "$work/$name/$exe" "$work/$name/LICENSE" "$work/$name"
   if [ "$os" = windows ]; then

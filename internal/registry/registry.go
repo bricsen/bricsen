@@ -12,13 +12,14 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -243,8 +244,10 @@ func Fetch(ctx context.Context, ref, cacheDir string, o Options) (*Fetched, erro
 	// bytes are the same index wherever they are kept, but a caller that
 	// reads one registry only must not be answered from the cache with an
 	// index that an earlier command fetched from another.
-	place := strings.ReplaceAll(url.PathEscape(pinned.Context().Name()), ":", "%3A")
-	dir := filepath.Join(cacheDir, place, strings.ReplaceAll(pinned.DigestStr(), ":", "-"))
+	// The registry goes in as a digest of its name, so the folder's name
+	// has one length however long the registry's is.
+	place := sha256.Sum256([]byte(pinned.Context().Name()))
+	dir := filepath.Join(cacheDir, hex.EncodeToString(place[:8])+"-"+strings.ReplaceAll(pinned.DigestStr(), ":", "-"))
 	if _, err := os.Stat(filepath.Join(dir, done)); err != nil {
 		if err := download(pinned, dir, o.remote(ctx)); err != nil {
 			return nil, fmt.Errorf("could not fetch %s: %w", pinned, err)
@@ -294,12 +297,7 @@ func download(ref name.Digest, dir string, opts []remote.Option) error {
 	if err != nil {
 		return err
 	}
-	// A refused fetch leaves nothing behind, the registry's own folder
-	// included when this was its first index: Remove takes only an empty one.
-	defer func() {
-		os.RemoveAll(tmp)
-		os.Remove(filepath.Dir(dir))
-	}()
+	defer os.RemoveAll(tmp)
 	// The layer's digest is checked only when it has been read to its end,
 	// and a tar file can end before its bytes do. So all of it is read, and
 	// checked, before any of it is unpacked.
