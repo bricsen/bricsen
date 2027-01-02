@@ -90,6 +90,14 @@ func TestSearchNeedsNoPolicy(t *testing.T) {
 	if _, _, code := look(t, "search", "-policy", "no-such.yaml"); code != 2 {
 		t.Errorf("a missing policy that was named: exit %d", code)
 	}
+	// Also when the name given is the default one.
+	if _, _, code := look(t, "search", "-policy", "bricsen.policy.yaml"); code != 2 {
+		t.Errorf("a missing policy that was named by its usual name: exit %d", code)
+	}
+	// After "--" every argument is a word to look for, not a flag.
+	if out, errs, code := look(t, "search", "--", "tls", "-json"); code != 0 || !strings.Contains(out, "No block matches") {
+		t.Errorf("words after --: exit %d\n%s%s", code, out, errs)
+	}
 	// With nothing signed, nobody is named, whatever a manifest says of itself.
 	var o, e bytes.Buffer
 	if code := run([]string{"search", "-index", absIndex, "-json"}, &o, &e); code != 0 {
@@ -179,5 +187,18 @@ func TestEveryCuratorIsListed(t *testing.T) {
 	in.Provenance = []doc.Provenance{p}
 	if d := describedIn(in, m); d.By != gate.ByPublisher || len(d.Curators) != 2 {
 		t.Errorf("with the publisher's signature: %+v", d)
+	}
+}
+
+// Text from an index cannot drive the terminal it is shown on: a summary
+// with an escape sequence in it could otherwise redraw the row that says
+// who described the block.
+func TestTextFromTheIndexCannotDriveTheTerminal(t *testing.T) {
+	var out bytes.Buffer
+	if _, err := (plain{&out}).Write([]byte("a summary\x1b[1G\x1b[2Kforged\r\u202e row\tkept\n")); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "a summary?[1G?[2Kforged?? row\tkept\n" {
+		t.Errorf("shown as %q", got)
 	}
 }

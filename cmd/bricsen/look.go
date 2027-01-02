@@ -38,14 +38,48 @@ func parseWords(fs *flag.FlagSet, args []string) ([]string, int) {
 		if fs.NArg() == 0 {
 			return words, -1
 		}
+		// After "--" everything is a word, as Parse itself has it. Parse
+		// drops the "--", so it is found by what Parse took.
+		if taken := len(args) - fs.NArg(); taken > 0 && args[taken-1] == "--" {
+			return append(words, fs.Args()...), -1
+		}
 		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
 	}
+}
+
+// plain keeps text from an index off a terminal's controls. A manifest is
+// written by whoever publishes it, and an escape sequence in a summary could
+// otherwise redraw the line that says who described the block. Every control
+// character but a newline and a tab is shown as "?".
+type plain struct{ w io.Writer }
+
+func (p plain) Write(b []byte) (int, error) {
+	clean := strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return '?'
+		}
+		return r
+	}, string(b))
+	if _, err := io.WriteString(p.w, clean); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 // looking holds the flags both commands share.
 type looking struct {
 	s    served
 	json *bool
+	// named is set when -policy was given, whatever its value.
+	named bool
+}
+
+// given notes which flags were given. Call it once the flags are parsed.
+func (l *looking) given(fs *flag.FlagSet) {
+	fs.Visit(func(f *flag.Flag) { l.named = l.named || f.Name == "policy" })
 }
 
 func lookFlags(fs *flag.FlagSet) *looking {
@@ -65,7 +99,8 @@ func lookFlags(fs *flag.FlagSet) *looking {
 
 // ready fills in what was left out. It returns a function to call when the
 // command is done, and what to tell the reader about the answer.
-func (l *looking) ready() (done func(), note string, err error) {
+func (l *looking) ready(flags *flag.FlagSet) (done func(), note string, err error) {
+	l.given(flags)
 	done = func() {}
 	if l.s.today != "" {
 		if _, err := time.Parse("2006-01-02", l.s.today); err != nil {
@@ -78,12 +113,9 @@ func (l *looking) ready() (done func(), note string, err error) {
 	// Looking through the index is not choosing from it, so it needs no
 	// project. Without a policy nobody's signature counts for a level, and
 	// who described a block is said all the same.
-	explicit := false
-	flagSet := l.s.from.policy != "bricsen.policy.yaml"
-	if _, statErr := os.Stat(l.s.from.policy); statErr == nil || flagSet || !errors.Is(statErr, fs.ErrNotExist) {
-		explicit = true
-	}
-	if explicit {
+	// Only a policy that was not asked for may be missing: one that was
+	// named and is not there is an error, as for every other command.
+	if _, statErr := os.Stat(l.s.from.policy); l.named || statErr == nil || !errors.Is(statErr, fs.ErrNotExist) {
 		return done, "", nil
 	}
 	dir, err := os.MkdirTemp("", "bricsen-look-")
@@ -168,7 +200,7 @@ func searchCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	a.Query = strings.Join(words, " ")
-	done, note, err := l.ready()
+	done, note, err := l.ready(fs)
 	defer done()
 	if err != nil {
 		return fail(err)
@@ -183,6 +215,7 @@ func searchCmd(args []string, stdout, stderr io.Writer) int {
 	if *l.json {
 		return printJSON(stdout, out)
 	}
+	stdout, stderr = plain{stdout}, plain{stderr}
 	for _, n := range out.Notes {
 		fmt.Fprintln(stderr, "note:", n)
 	}
@@ -225,7 +258,7 @@ func describeCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	var a describeArgs
 	a.Name, a.Version, _ = strings.Cut(words[0], "@")
-	done, note, err := l.ready()
+	done, note, err := l.ready(fs)
 	defer done()
 	if err != nil {
 		return fail(err)
@@ -240,6 +273,7 @@ func describeCmd(args []string, stdout, stderr io.Writer) int {
 	if *l.json {
 		return printJSON(stdout, out)
 	}
+	stdout, stderr = plain{stdout}, plain{stderr}
 	for _, n := range out.Notes {
 		fmt.Fprintln(stderr, "note:", n)
 	}
