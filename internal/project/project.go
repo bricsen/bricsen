@@ -103,6 +103,10 @@ type Project struct {
 	// NotRead are files of package managers that are not read yet, relative
 	// to Dir.
 	NotRead []string
+	// Stale says where a Cargo.toml and its Cargo.lock disagree, one
+	// sentence each. A lockfile that does not follow its manifest says what
+	// the project built once, not what it builds.
+	Stale []string
 
 	// within are the alias targets being read, while a YAML file is.
 	within map[*yaml.Node]bool
@@ -131,6 +135,7 @@ const largest = 8 << 20
 func Scan(dir string) (*Project, error) {
 	p := &Project{Dir: dir, Digests: map[string]string{}}
 	cargoToml := map[string]bool{}
+	manifests := map[string]cargoManifest{}
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -160,7 +165,26 @@ func Scan(dir string) (*Project, error) {
 		}
 		switch {
 		case name == "Cargo.toml":
-			cargoToml[filepath.ToSlash(filepath.Dir(rel))] = true
+			at := filepath.ToSlash(filepath.Dir(rel))
+			cargoToml[at] = true
+			if info, err := d.Info(); err != nil {
+				return err
+			} else if info.Size() > largest {
+				p.NotRead = append(p.NotRead, fmt.Sprintf("%s (over %d MB)", rel, largest>>20))
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			m, err := parseCargoToml(raw)
+			if err != nil {
+				// Cargo would not build from it either. What it asks for
+				// is then unknown, and is said to be so.
+				p.NotRead = append(p.NotRead, fmt.Sprintf("%s (not read as TOML: %s)", rel, strings.Join(strings.Fields(err.Error()), " ")))
+				return nil
+			}
+			manifests[at] = m
 			return nil
 		case other[name]:
 			p.NotRead = append(p.NotRead, rel)
@@ -215,6 +239,9 @@ func Scan(dir string) (*Project, error) {
 		}
 	}
 	p.NotRead = append(p.NotRead, bare...)
+	var unmatched []string
+	p.Stale, unmatched = compareCargo(manifests, p.CargoLocks, p.Packages)
+	p.NotRead = append(p.NotRead, unmatched...)
 	sort.Strings(p.NotRead)
 	return p, nil
 }
@@ -328,7 +355,7 @@ func (p *Project) Direct() []Package {
 				if len(f) > 1 && c.Version != f[1] {
 					continue
 				}
-				if len(f) > 2 && strings.Trim(f[2], "()") != c.Source {
+				if len(f) > 2 && !sameSource(f[2], c.Source) {
 					continue
 				}
 				key := c.Name + " " + c.Version + " " + c.Source
@@ -493,13 +520,36 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			about = about || imageSiblings[strings.ToLower(n.Content[i].Value)]
 		}
+		// The repository is the same for every field of the mapping, so
+		// it is made out once.
+		fields, whole := imageFields(n, 0, left)
+		repo, known := repositoryBeside(fields)
+		// Merged mappings too deep to follow may hold the repository.
+		known = known && whole
+		byDigest := false
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
 			if about && digestKeys[k] && v.Kind == yaml.ScalarNode && digestIn.FindString(v.Value) == v.Value {
 				p.digest(v.Value, file+":"+strconv.Itoa(v.Line))
+				// With the repository written beside it (repository: and
+				// digest: as two fields), the two are one image by digest.
+				where := file + ":" + strconv.Itoa(v.Line)
+				if !known {
+					p.Unreadable = append(p.Unreadable, where+": the repository beside digest "+v.Value)
+				} else if repo != "" {
+					p.addImage(repo+"@"+v.Value, where)
+				}
+				byDigest = true
 				continue
 			}
 			p.walkYAML(v, k, file, left)
+		}
+		// A repository and a tag as two fields are one image by tag. A tag
+		// beside a digest is no second image: the digest is what is run.
+		if tag := fields["tag"]; !byDigest && fields["digest"] == nil && tag != nil && known && isSplitRepository(repo) {
+			if tag.Kind == yaml.ScalarNode && splitTag.MatchString(tag.Value) {
+				p.addImage(repo+":"+tag.Value, file+":"+strconv.Itoa(tag.Line))
+			}
 		}
 	case yaml.ScalarNode:
 		where := file + ":" + strconv.Itoa(n.Line)
@@ -510,6 +560,120 @@ func (p *Project) walkYAML(n *yaml.Node, key, file string, left *int) {
 			p.digest(n.Value[strings.Index(n.Value, "@")+1:], where)
 		}
 	}
+}
+
+// splitRepository and splitTag are a repository and a tag written as two
+// fields. Other things have a repository and a tag too, such as a git
+// checkout, so a repository that is an address with a scheme is not read
+// as an image's.
+var (
+	splitRepository = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]*$`)
+	splitTag        = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$`)
+)
+
+func isSplitRepository(repo string) bool {
+	return splitRepository.MatchString(repo) && !strings.Contains(repo, "://")
+}
+
+// imageFields gives a mapping's registry, repository, tag and digest
+// fields, by name. A field the mapping takes from another through a merge
+// key ("<<") counts where the mapping does not write its own, and of two
+// merged mappings the first one's. Reading a merged mapping is counted
+// against the file's bound, as following an alias is. whole is false where
+// the merges go deeper than is followed, or in a ring, so that a field may
+// be missing.
+func imageFields(n *yaml.Node, depth int, left *int) (out map[string]*yaml.Node, whole bool) {
+	out = map[string]*yaml.Node{}
+	if depth > 0 {
+		// Every merged entry looked at is counted, whatever it is.
+		if *left--; *left < 0 {
+			return out, false
+		}
+	}
+	if n == nil || n.Kind != yaml.MappingNode {
+		return out, true
+	}
+	if depth > 8 {
+		return out, false
+	}
+	if depth > 0 {
+		if *left -= len(n.Content) / 2; *left < 0 {
+			return out, false
+		}
+	}
+	whole = true
+	var merged []*yaml.Node
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := strings.ToLower(n.Content[i].Value), n.Content[i+1]
+		if v.Kind == yaml.AliasNode && v.Alias != nil {
+			v = v.Alias
+		}
+		switch k {
+		case "<<":
+			if v.Kind == yaml.SequenceNode {
+				for _, c := range v.Content {
+					if c.Kind == yaml.AliasNode && c.Alias != nil {
+						c = c.Alias
+					}
+					merged = append(merged, c)
+				}
+			} else {
+				merged = append(merged, v)
+			}
+		case "registry", "repository", "tag":
+			if out[k] == nil {
+				out[k] = v
+			}
+		case "digest", "newdigest":
+			if out["digest"] == nil {
+				out["digest"] = v
+			}
+		}
+	}
+	for _, m := range merged {
+		if *left < 0 {
+			return out, false
+		}
+		from, all := imageFields(m, depth+1, left)
+		whole = whole && all
+		for _, k := range []string{"registry", "repository", "tag", "digest"} {
+			if out[k] == nil && from[k] != nil {
+				out[k] = from[k]
+			}
+		}
+	}
+	return out, whole
+}
+
+// repositoryBeside gives the repository a mapping names in its own
+// repository field, as written, with its registry field in front when it
+// has one. known is false where either is there and is not plain text,
+// so that no repository can be told.
+func repositoryBeside(fields map[string]*yaml.Node) (repo string, known bool) {
+	var registry, repository string
+	known = true
+	for _, k := range []string{"registry", "repository"} {
+		v := fields[k]
+		if v == nil {
+			continue
+		}
+		if v.Kind != yaml.ScalarNode || strings.ContainsAny(v.Value, "${}") {
+			known = false
+			continue
+		}
+		if k == "registry" {
+			registry = strings.TrimSpace(v.Value)
+		} else {
+			repository = strings.TrimSpace(v.Value)
+		}
+	}
+	if repository == "" || !known {
+		return "", known
+	}
+	if registry != "" {
+		repository = strings.TrimSuffix(registry, "/") + "/" + repository
+	}
+	return repository, true
 }
 
 func (p *Project) digest(d, where string) {
@@ -553,6 +717,15 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		depth          int
 		last           string
 		sibling, under bool
+		// registry and repository are those fields of the mapping, where
+		// they are written out plainly.
+		registry, repository string
+		unknown              bool
+		// tag is the mapping's tag field and tagLine where it stands.
+		// digest says the mapping has a digest field.
+		tag     string
+		tagLine int
+		digest  bool
 	}
 	var open []*mapping
 	of := make([]*mapping, len(lines))
@@ -594,7 +767,49 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		m := open[len(open)-1]
 		m.last = key
 		m.sibling = m.sibling || imageSiblings[strings.ToLower(key)]
+		if k := strings.ToLower(key); digestKeys[k] {
+			m.digest = true
+		}
+		if k := strings.ToLower(key); k == "registry" || k == "repository" || k == "tag" {
+			// The value stands after the key, its quote if it has one,
+			// and the colon.
+			v := ""
+			if g := lineValue.FindStringSubmatch(line); g != nil {
+				v = strings.TrimSpace(g[1])
+			}
+			if len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0] {
+				v = v[1 : len(v)-1]
+			}
+			switch {
+			case k == "tag":
+				// A tag that is not plain text names no image here.
+				m.tag, m.tagLine = v, n+1
+			case strings.ContainsAny(v, " \t\"'[]{}$&*|>"):
+				// A template or an alias: which repository is not told.
+				m.unknown = true
+			case k == "registry":
+				m.registry = v
+			default:
+				m.repository = v
+			}
+		}
 		of[n] = m
+	}
+	// As in a file read whole: a repository and a tag as two fields are
+	// one image by tag, unless a digest beside them says what is run.
+	seen := map[*mapping]bool{}
+	for _, m := range of {
+		if m == nil || seen[m] {
+			continue
+		}
+		seen[m] = true
+		repo := m.repository
+		if m.registry != "" {
+			repo = strings.TrimSuffix(m.registry, "/") + "/" + repo
+		}
+		if !m.digest && !m.unknown && isSplitRepository(repo) && splitTag.MatchString(m.tag) {
+			p.addImage(repo+":"+m.tag, file+":"+strconv.Itoa(m.tagLine))
+		}
 	}
 	about := func(n int) bool {
 		return of[n] != nil && (of[n].sibling || of[n].under)
@@ -620,6 +835,16 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 			// A digest of something else, such as a file, is no image's.
 			if about(n) {
 				p.digest(m[1], where)
+				// As in a file read whole: with the repository beside
+				// it, the two are one image by digest.
+				if repo := of[n].repository; of[n].unknown {
+					p.Unreadable = append(p.Unreadable, where+": the repository beside digest "+m[1])
+				} else if repo != "" {
+					if reg := of[n].registry; reg != "" {
+						repo = strings.TrimSuffix(reg, "/") + "/" + repo
+					}
+					p.addImage(repo+"@"+m[1], where)
+				}
 			}
 			continue
 		}
@@ -632,6 +857,10 @@ func (p *Project) readYAMLLines(raw []byte, file string) {
 		}
 	}
 }
+
+// lineValue takes the value of a "key: value" line, whose key may be quoted
+// and may follow a list marker.
+var lineValue = regexp.MustCompile(`^\s*(?:-\s+)?(?:"[^"]*"|'[^']*'|[^:\s]+)\s*:\s*(.*)$`)
 
 // stripComment cuts a YAML comment off a line: a "#" at its start or after
 // a space, outside quotes.

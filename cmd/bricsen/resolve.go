@@ -406,6 +406,18 @@ func choose(w *world, req doc.Request, acc accepting, notes io.Writer) choice {
 		out.err = msg
 		return out
 	}
+	// What verify will warn of on every run for as long as the project keeps
+	// this block is said now and recorded, so that verify can tell it from
+	// a warning that is new.
+	var typed doc.LockedBlock
+	if err := recode(entry, &typed); err != nil {
+		out.err = err.Error()
+		return out
+	}
+	if known := gate.StandingWarnings(w.asItStands(), typed); len(known) > 0 {
+		entry["known_warnings"] = known
+		fmt.Fprintf(notes, "verify will warn of this on every run, and the entry records it as known: %s\n", strings.Join(known, ", "))
+	}
 	// Through JSON first, so that the entry carries the formats' own field
 	// names, and through the lockfile schema, so that it is one verify accepts.
 	js, err := json.Marshal(entry)

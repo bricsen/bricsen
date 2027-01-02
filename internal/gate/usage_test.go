@@ -1,6 +1,8 @@
 package gate
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -226,9 +228,47 @@ func TestOnlyTheBlockItselfIsSpokenFor(t *testing.T) {
 	if codeList(got) != "FAIL block-not-used" {
 		t.Errorf("only another version: %v", got)
 	}
-	got, _ = Used(usageInput("trusted-only", nil, imageA), images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:unvetted"))
-	if codeList(got) != "FAIL dependency-unlisted" || got[0].Subject != "quay.io/cilium/cilium unvetted" {
-		t.Errorf("a second tag of the image: %v", got)
+}
+
+// The block's image named by its digest in one file does not answer for the
+// same image named by other bytes in another: nothing reads which of the
+// two is deployed. It fails at every level until the other is named by the
+// block's digest or listed as a second image the project runs.
+func TestABlocksImageBesideOtherBytesOfIt(t *testing.T) {
+	both := func() *project.Project {
+		return images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0")
+	}
+	for _, trust := range []string{"trusted-only", "trusted-preferred", "open"} {
+		got, notes := Used(usageInput(trust, nil, imageA), both())
+		if codeList(got) != "FAIL block-beside-other-bytes" || !strings.Contains(got[0].Message, "quay.io/cilium/cilium:v1.0 (deploy.yaml:1)") || len(notes) != 0 {
+			t.Errorf("%s: %v %v", trust, got, notes)
+		}
+	}
+	in := usageInput("trusted-preferred", nil, imageA)
+	in.Lock.Unvetted = append(in.Lock.Unvetted, struct {
+		Dependency string `json:"dependency"`
+		Version    string `json:"version"`
+		Reason     string `json:"reason"`
+	}{"quay.io/cilium/cilium", "v1.0", "the old one, until March"})
+	if got, _ := Used(in, both()); len(got) != 0 {
+		t.Errorf("listed as a second image: %v", got)
+	}
+	// The same image twice by the block's digest, under any tag, is the block.
+	if got, _ := Used(usageInput("trusted-only", nil, imageA), images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0@"+imageSum)); len(got) != 0 {
+		t.Errorf("twice by the digest: %v", got)
+	}
+}
+
+// A Cargo.lock that does not follow its Cargo.toml fails at every level:
+// what it says of the blocks is about a build the project no longer makes.
+func TestACargoLockThatDoesNotFollowCargoToml(t *testing.T) {
+	for _, trust := range []string{"trusted-only", "trusted-preferred", "open"} {
+		p := cargo(gitPackage("json", "c0ffee"))
+		p.Stale = []string{"Cargo.toml asks for serde, and Cargo.lock does not have it among the dependencies of app"}
+		got, _ := Used(usageInput(trust, []string{"rust"}, artifact), p)
+		if codeList(got) != "FAIL cargo-lock-out-of-date" || !strings.Contains(got[0].Message, "asks for serde") {
+			t.Errorf("%s: %v", trust, got)
+		}
 	}
 }
 
@@ -309,6 +349,83 @@ func TestABlockMarkedAsInstalledElsewhere(t *testing.T) {
 		got, _ := Used(c.in, c.p)
 		if codeList(got) != c.want || !strings.Contains(got[0].Message, c.says) {
 			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+// Two blocks can be two versions of one image. Neither is the other's
+// unaccounted copy, whichever the lockfile lists first.
+func TestTwoBlocksOfOneImage(t *testing.T) {
+	const otherSum = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+	in := usageInput("trusted-only", nil, imageA)
+	older := doc.Artifact{Type: "oci-image", Ref: "quay.io/cilium/cilium:v1.19.0", Digest: otherSum}
+	var m doc.IndexedManifest
+	m.Block.Name, m.Block.Version, m.Digest = "older", "1.19.0", "sha256:manifest"
+	m.Artifacts = []doc.Artifact{older}
+	in.Index = append(in.Index, m)
+	in.Lock.Blocks = append(in.Lock.Blocks, doc.LockedBlock{Name: "older", Version: "1.19.0", Artifact: older, ManifestDigest: m.Digest})
+	got, _ := Used(in, images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium@"+otherSum))
+	for _, f := range got {
+		if f.Code == "block-beside-other-bytes" || f.Code == "dependency-unlisted" {
+			t.Errorf("%v", f)
+		}
+	}
+}
+
+// The image a block failed beside is still a dependency that can be listed,
+// and is reported once.
+func TestTheImageBesideABlockCanBeListed(t *testing.T) {
+	p := images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0")
+	in := usageInput("trusted-only", nil, imageA)
+	if got, _ := Used(in, p); codeList(got) != "FAIL block-beside-other-bytes" {
+		t.Errorf("%v", got)
+	}
+	deps := NotBlocks(in, p)
+	if len(deps) != 1 || deps[0].Name != "quay.io/cilium/cilium" || deps[0].Version != "v1.0" || deps[0].Listed {
+		t.Errorf("%+v", deps)
+	}
+}
+
+// A mark that the block is installed elsewhere does not answer for other
+// bytes of its image in the project's own files.
+func TestInstalledElsewhereDoesNotCoverOtherBytes(t *testing.T) {
+	in := usageInput("open", nil, imageA)
+	in.Lock.Blocks[0].InstalledElsewhere = &doc.Elsewhere{Reason: "the platform repository installs it"}
+	got, _ := Used(in, images("quay.io/cilium/cilium@"+imageSum, "quay.io/cilium/cilium:v1.0"))
+	if codeList(got) != "FAIL block-beside-other-bytes, WARN block-installed-here" {
+		t.Errorf("%v", got)
+	}
+}
+
+// The block pulled from another registry is the block, and other bytes
+// under that registry's name stand beside it as under its own.
+func TestOtherBytesBesideAMirroredBlock(t *testing.T) {
+	got, _ := Used(usageInput("trusted-preferred", nil, imageA), images("mirror.test/cilium@"+imageSum, "mirror.test/cilium:old"))
+	if codeList(got) != "FAIL block-beside-other-bytes" || !strings.Contains(got[0].Message, "mirror.test/cilium:old") {
+		t.Errorf("%v", got)
+	}
+}
+
+// Other bytes of a block's image stand beside it also when both are named
+// in values files, repository and digest as two fields, whether the file
+// is YAML or a template read by line.
+func TestOtherBytesBesideABlockNamedInTwoFields(t *testing.T) {
+	const otherSum = "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+	for _, template := range []string{"", "{{- if .Values.on }}\n"} {
+		dir := t.TempDir()
+		for name, sum := range map[string]string{"a.yaml": imageSum, "b.yaml": otherSum} {
+			text := template + "image:\n  repository: mirror.test/cilium\n  digest: " + sum + "\n"
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p, err := project.Scan(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := Used(usageInput("open", nil, imageA), p)
+		if codeList(got) != "FAIL block-beside-other-bytes" {
+			t.Errorf("template %q: %v (images %+v)", template, got, p.Images)
 		}
 	}
 }

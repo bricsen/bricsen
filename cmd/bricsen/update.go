@@ -418,6 +418,19 @@ func move(w *world, old *doc.LockedBlock, oldPlain map[string]any, was *doc.Mani
 	if o := c.origin; !o.Shown {
 		say("%s", originNote(o))
 	}
+	var known []string
+	for _, k := range anys(c.entry["known_warnings"]) {
+		code, _ := k.(string)
+		known = append(known, code)
+		if !containsString(old.KnownWarnings, code) {
+			say("verify warns of %s on every run, and the entry now records it as known", code)
+		}
+	}
+	for _, code := range old.KnownWarnings {
+		if !containsString(known, code) {
+			say("verify no longer warns of %s", code)
+		}
+	}
 	claims(old, c.entry, say)
 	open := duties(now, was, old, c.entry, same, say)
 	if open > 0 {

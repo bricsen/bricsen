@@ -292,7 +292,10 @@ type LockedBlock struct {
 	// InstalledElsewhere is set when the project says that something
 	// outside its own folder installs the block.
 	InstalledElsewhere *Elsewhere `json:"installed_elsewhere"`
-	Selection          *Selection `json:"selection"`
+	// KnownWarnings are the codes of the warnings that verify gave about
+	// the block when the entry was written, and gives every time.
+	KnownWarnings []string   `json:"known_warnings"`
+	Selection     *Selection `json:"selection"`
 }
 
 // Elsewhere is a project's word that a block it uses is installed by
