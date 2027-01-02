@@ -460,19 +460,21 @@ type describeArgs struct {
 }
 
 // origin is whether signed build provenance ties a block's files to its
-// publisher's repository.
+// publisher's repository, and, apart from that, who the manifest is by.
 type origin struct {
 	Shown              bool   `json:"shown" jsonschema:"true when something signed by a build of the publisher's repository covers the artifact, and the manifest is signed by that build too or by a curator this project trusts"`
 	Builder            string `json:"builder,omitempty" jsonschema:"the build identity that signed the files"`
 	Provenance         string `json:"provenance,omitempty" jsonschema:"digest of the signed file that covers the artifact"`
-	DescribedBy        string `json:"described_by,omitempty" jsonschema:"publisher: the publisher's build signed the manifest with the files, so the claims are the publisher's own. curator: the publisher signed the files only, and an attestor this project trusts wrote the manifest. The publisher has not agreed to its claims."`
+	DescribedBy        string `json:"described_by" jsonschema:"who wrote the manifest, as signed files show. Always given, whether or not the origin is shown. publisher: a build of the publisher's repository signed the manifest, so the claims are the publisher's own. curator: an attestor this project trusts wrote the manifest and signed that it is theirs. The publisher has not agreed to its claims. unknown: nothing signed says who wrote it."`
+	DescribedStatement string `json:"described_statement,omitempty" jsonschema:"digest of the signed file that says who the manifest is by, when described_by is not unknown"`
 	Curator            string `json:"curator,omitempty" jsonschema:"the policy's id of the attestor who wrote the manifest, when described_by is curator"`
 	CuratorAttestation string `json:"curator_attestation,omitempty" jsonschema:"digest of the curator's attestation"`
 	Why                string `json:"why,omitempty" jsonschema:"what is missing, when not shown"`
 }
 
 func originOut(o gate.Origin) origin {
-	return origin{Shown: o.Shown, Builder: o.Builder, Provenance: o.Statement, DescribedBy: o.Described, Curator: o.Curator, CuratorAttestation: o.CuratorStatement, Why: o.Why}
+	return origin{Shown: o.Shown, Builder: o.Builder, Provenance: o.Statement, DescribedBy: o.Described, DescribedStatement: o.DescribedStatement,
+		Curator: o.Curator, CuratorAttestation: o.CuratorStatement, Why: o.Why}
 }
 
 type describeOut struct {

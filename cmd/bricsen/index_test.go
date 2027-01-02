@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -174,6 +175,11 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 			if o.Shown {
 				t.Errorf("%s, %s artifact: origin shown with no signature by the project: %+v", ref, a.Type, o)
 			}
+			// Whose the description is does not wait for the origin: it is
+			// Bricsen's, by its signed statement, for every one of them.
+			if o.Described != gate.ByCurator || o.Curator != "registry-describer" || o.DescribedStatement == "" {
+				t.Errorf("%s, %s artifact: described by %q (%q), want Bricsen as curator", ref, a.Type, o.Described, o.Curator)
+			}
 		}
 		for _, c := range m.Claims {
 			want := c.Evidence
@@ -193,6 +199,53 @@ func TestABlockBricsenDescribedCountsOnlyAsItsSignatureSays(t *testing.T) {
 	}
 	if seen != len(curated) {
 		t.Errorf("%d of %d curated blocks are in the index", seen, len(curated))
+	}
+}
+
+// docs/blocks.md lists every block with who described it. It is made from
+// the signed files, and this fails when it is not what they give today. Make
+// it again with the command at the foot of the page.
+func TestTheBlocksPageIsUpToDate(t *testing.T) {
+	var notes strings.Builder
+	want, err := blocksPage(liveIndex, liveSigned, sigstoreRoot, &notes)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, notes.String())
+	}
+	got, err := os.ReadFile(filepath.Join(repoRoot, "docs", "blocks.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != want {
+		t.Errorf("docs/blocks.md is out of date. Run: go run ./cmd/bricsen index page -index index -attestations signed > docs/blocks.md")
+	}
+	// The page and the tests agree on which blocks Bricsen described.
+	index, err := doc.LoadIndex(liveIndex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range index {
+		b := index[i].Block
+		who := "Its publisher"
+		if curated[b.Name] {
+			who = "Bricsen"
+		}
+		row := "| [" + b.Name + "](../index/" + b.Name + "/" + b.Version + "/block.yaml) | " + b.Version + " | " + who + " | "
+		if !strings.Contains(want, row) {
+			t.Errorf("%s@%s is not listed as described by %q", b.Name, b.Version, who)
+		}
+	}
+}
+
+// With no signed files, the page names nobody: a manifest's own words about
+// who wrote it are not read.
+func TestTheBlocksPageReadsOnlyWhatIsSigned(t *testing.T) {
+	var notes strings.Builder
+	page, err := blocksPage(liveIndex, t.TempDir(), sigstoreRoot, &notes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(page, "| Bricsen |") || strings.Contains(page, "| Its publisher |") || strings.Count(page, "| Not known | nothing signed says |") == 0 {
+		t.Errorf("a page with nothing signed names someone:\n%s", page)
 	}
 }
 

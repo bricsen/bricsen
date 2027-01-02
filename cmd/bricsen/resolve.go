@@ -735,12 +735,25 @@ func takeOn(m *doc.Manifest, entry map[string]any, acknowledge, ensure, through 
 func originNote(o gate.Origin) string {
 	switch {
 	case !o.Shown:
-		return "origin not shown: " + o.Why + ". This changes no level, and verify reports it: it fails under trusted-only."
+		return "origin not shown: " + o.Why + ". This changes no level, and verify reports it: it fails under trusted-only. " +
+			gate.DescribedNote(o) + described(o) + "."
 	case o.Described == gate.ByCurator:
 		return "origin: files signed by " + o.Builder + " (signed statement " + o.Statement + "). The description is attestor " +
 			o.Curator + "'s, not the publisher's (attestation " + o.CuratorStatement + "), and verify says so."
 	}
 	return "origin: built by " + o.Builder + " (build provenance " + o.Statement + "), which signed this description too"
+}
+
+// described names the signed file that says who a description is by, for the
+// end of a sentence, or nothing when no file says.
+func described(o gate.Origin) string {
+	if o.DescribedStatement == "" {
+		return ""
+	}
+	if o.Described == gate.ByCurator {
+		return " (attestation " + o.DescribedStatement + ")"
+	}
+	return " (signed statement " + o.DescribedStatement + ")"
 }
 
 // stated is the level a manifest states for one of its claims.
