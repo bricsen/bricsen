@@ -25,6 +25,7 @@ func publish(t *testing.T) (pinned string, s *httptest.Server) {
 	s = httptest.NewServer(gcr.New())
 	t.Cleanup(s.Close)
 	t.Setenv("BRICSEN_CACHE", t.TempDir())
+	trustRegistry(t, s)
 	tag := "oci://" + strings.TrimPrefix(s.URL, "http://") + "/bricsen/index:latest"
 	var out, errs bytes.Buffer
 	if code := run([]string{"index", "push", "-index", liveIndex, "-attestations", liveSigned, "-to", tag}, &out, &errs); code != 0 {
@@ -253,5 +254,50 @@ func TestRegistryFlagReadsTheLockfilesIndexOnlyFromThere(t *testing.T) {
 	code, said := verify(host + "/someone/else")
 	if code != 2 || !strings.Contains(said, "could not be fetched from "+host+"/someone/else") {
 		t.Fatalf("from a registry without it: exit %d\n%s", code, said)
+	}
+}
+
+// trustRegistry makes a test's own registry the one a lockfile's index is
+// fetched from by default, in place of the public one, for that test.
+func trustRegistry(t *testing.T, s *httptest.Server) {
+	t.Helper()
+	was := defaultRegistry
+	defaultRegistry = strings.TrimPrefix(s.URL, "http://") + "/bricsen/index"
+	t.Cleanup(func() { defaultRegistry = was })
+}
+
+// With no -registry, the public index is the one registry read: a lockfile
+// that names an index kept only somewhere else is not checked.
+func TestALockfileNamingAnotherRegistryIsNotTakenOnTrust(t *testing.T) {
+	_, s := publish(t)
+	host := strings.TrimPrefix(s.URL, "http://")
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	resolveJSON(t, lock, "-index", "oci://"+host+"/bricsen/index")
+	// The default now stands for a registry that does not hold this index.
+	defaultRegistry = host + "/not/the/public/index"
+	t.Setenv("BRICSEN_CACHE", t.TempDir())
+	var out, errs bytes.Buffer
+	code := run([]string{"verify", "-policy", examplePolicy(), "-lock", lock, "-today", "2026-12-31",
+		"-trusted-root", sigstoreRoot, "-news", "off", "-project", liveExamples}, &out, &errs)
+	if code != 2 || !strings.Contains(errs.String(), "does not get to say where its index is kept") ||
+		!strings.Contains(errs.String(), "-registry REGISTRY/NAME") {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errs.String())
+	}
+}
+
+// An index that an earlier command fetched from one registry does not
+// answer, from the cache, for a check that reads another registry.
+func TestTheCacheDoesNotAnswerForAnotherRegistry(t *testing.T) {
+	_, s := publish(t)
+	host := strings.TrimPrefix(s.URL, "http://")
+	lock := filepath.Join(t.TempDir(), "bricsen.lock")
+	// resolve fetches the index, which stays in the cache for what follows.
+	resolveJSON(t, lock, "-index", "oci://"+host+"/bricsen/index")
+	var out, errs bytes.Buffer
+	code := run([]string{"verify", "-policy", examplePolicy(), "-lock", lock, "-today", "2026-12-31",
+		"-trusted-root", sigstoreRoot, "-news", "off", "-project", liveExamples,
+		"-registry", host + "/someone/else"}, &out, &errs)
+	if code != 2 || !strings.Contains(errs.String(), "could not be fetched from "+host+"/someone/else") {
+		t.Fatalf("exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }

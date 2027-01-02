@@ -323,6 +323,7 @@ func TestUpdateFollowsTheRegistryAndComparesTheWording(t *testing.T) {
 	s := httptest.NewServer(gcr.New())
 	t.Cleanup(s.Close)
 	t.Setenv("BRICSEN_CACHE", t.TempDir())
+	trustRegistry(t, s)
 	tag := "oci://" + strings.TrimPrefix(s.URL, "http://") + "/bricsen/index"
 	push := func(manifest string) string {
 		t.Helper()
@@ -513,6 +514,7 @@ func TestUpdateFollowsOneNameAcrossSnapshots(t *testing.T) {
 	s := httptest.NewServer(gcr.New())
 	t.Cleanup(s.Close)
 	t.Setenv("BRICSEN_CACHE", t.TempDir())
+	trustRegistry(t, s)
 	tag := "oci://" + strings.TrimPrefix(s.URL, "http://") + "/bricsen/index"
 	push := func(manifests map[string]string) {
 		t.Helper()

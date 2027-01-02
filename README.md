@@ -371,9 +371,8 @@ So the action fetches that digest from one registry only,
 stops when the index is not there. A lockfile that names no index is checked
 against the `index/` and `signed/` of the action's version.
 
-`bricsen verify` run by hand reads the index from wherever the lockfile
-says, unless it is given `-registry REGISTRY/NAME`. Give it wherever the
-lockfile is not yours.
+`bricsen verify` run by hand does the same
+([the index in a registry](#the-index-in-a-registry)).
 
 The job fails when `verify` exits 1 or 2. The report is printed in the log
 and added to the job's summary. The action needs no permissions and no
@@ -414,7 +413,13 @@ into the lockfile, as `selection.source`, pinned by digest. From then on the
 project stays on that index until it chooses to move:
 
 - `verify` with no `-index` fetches the index the lockfile names, so it
-  checks each choice against exactly what it was made from.
+  checks each choice against exactly what it was made from. It takes the
+  digest from the lockfile and not the place: the index is fetched from
+  `ghcr.io/bricsen/index`, or from the registry given as
+  `-registry REGISTRY/NAME`, and from nowhere else. A lockfile is the
+  project's own file, and whoever writes it could otherwise name a registry
+  of their own. A project that keeps its own index gives `-registry` on
+  every `verify`.
 - `resolve -lock` with no `-index` chooses the next block from the same one.
 - `update` with no `-index` moves the lockfile to the newest index under the same name.
 - A fetched index is kept in the user's cache folder (or under

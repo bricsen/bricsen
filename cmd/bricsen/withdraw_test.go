@@ -266,6 +266,7 @@ func TestVerifyLooksForNewsInTheRegistry(t *testing.T) {
 	s := httptest.NewServer(gcr.New())
 	t.Cleanup(s.Close)
 	t.Setenv("BRICSEN_CACHE", t.TempDir())
+	trustRegistry(t, s)
 	tag := "oci://" + strings.TrimPrefix(s.URL, "http://") + "/bricsen/index"
 	var out, errs bytes.Buffer
 	if code := run([]string{"index", "push", "-index", indexOf(t, map[string]string{pruvoAt: callerManifest(t)}), "-to", tag + ":latest"}, &out, &errs); code != 0 {
