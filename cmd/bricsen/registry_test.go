@@ -105,6 +105,24 @@ func TestALockfileFromARegistryIndexVerifiesByItself(t *testing.T) {
 	if code, said := verify(); code != 0 {
 		t.Errorf("verify with the registry gone: exit %d\n%s", code, said)
 	}
+
+	// The record names the index it was made from, and verify read that
+	// index. A record that then states another snapshot was not written by
+	// resolve, and would keep the choice from being replayed: it fails.
+	raw, err := os.ReadFile(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forged := strings.Replace(string(raw), "index: "+sel.Index, "index: sha256:"+strings.Repeat("0", 64), 1)
+	if forged == string(raw) {
+		t.Fatal("the lockfile does not hold its snapshot as expected")
+	}
+	if err := os.WriteFile(lock, []byte(forged), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, said := verify(); code != 1 || !strings.Contains(said, "FAIL [selection-record-altered] pruvo-json 0.1.1") {
+		t.Errorf("verify of a record with another snapshot: exit %d\n%s", code, said)
+	}
 }
 
 // The next block is chosen from the index the lockfile already names, not

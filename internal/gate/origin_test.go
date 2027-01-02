@@ -88,6 +88,32 @@ func TestTheCertificateNamesTheSource(t *testing.T) {
 	}
 }
 
+// Another build service's certificate can also name a source repository,
+// taken from how its own user set the build up. For a repository on GitHub
+// only GitHub's build service is heard, here and for a withdrawal.
+func TestAnotherBuildServiceDoesNotSpeakForARepositoryOnGitHub(t *testing.T) {
+	m, a := released()
+	p := by("https://ci.example/pipelines/release", "https://oidc.ci.example", archive, manifest)
+	p.Repo, p.Commit = pruvo, built
+	if o := originOf(m, a, []doc.Provenance{p}); o.Shown || o.Described != ByUnknown {
+		t.Errorf("origin = %+v", o)
+	}
+	var w doc.Attestation
+	w.Signer.Identity, w.Signer.Issuer, w.Signer.Repo = p.Builder.Identity, p.Builder.Issuer, pruvo
+	if ByPublisherBuild(&w, m) {
+		t.Error("another build service's statement counts as the publisher's")
+	}
+	w.Signer.Issuer = actions
+	if !ByPublisherBuild(&w, m) {
+		t.Error("GitHub's own certificate for the repository does not count")
+	}
+	// A host with no build service of its own is judged as before.
+	m.Source.Repo, p.Repo = "https://git.example/pruvo", "https://git.example/pruvo"
+	if o := originOf(m, a, []doc.Provenance{p}); !o.Shown {
+		t.Errorf("origin = %+v", o)
+	}
+}
+
 // A git commit is its own digest, and the manifest names it, so a statement
 // that covers the manifest is enough.
 func TestAGitArtifactNeedsNoCovering(t *testing.T) {

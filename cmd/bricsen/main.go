@@ -322,7 +322,9 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "note:", n)
 	}
 	snapshot := snapshotOf(in.Index, files)
-	chosen, _ := resolve.Replay(&in, snapshot, resolve.Accepted(files.accepted))
+	// When all of it came from one registry index, a record that names that
+	// index must carry its snapshot.
+	chosen, _ := resolve.ReplayFrom(&in, snapshot, resolve.Accepted(files.accepted), at.pinned)
 	findings = append(findings, chosen...)
 	sort.SliceStable(findings, func(i, j int) bool {
 		return findings[i].Severity == gate.Fail && findings[j].Severity != gate.Fail

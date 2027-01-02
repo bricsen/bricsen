@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"net/url"
 	"sort"
 	"strings"
 
@@ -73,10 +74,36 @@ func sameRepo(a, b string) bool {
 	return a != "" && b != "" && trim(a) == trim(b)
 }
 
+// hostIssuers names, for a code host, the one issuer whose certificates can
+// say that a build ran from a repository kept there: the host's own build
+// service. Other build services also put a source repository in their
+// certificates, taken from what their own user set the build up with, and
+// that user need not control the repository. So for a repository on one of
+// these hosts, a certificate from any other issuer shows nothing.
+var hostIssuers = map[string]string{
+	"github.com": "https://token.actions.githubusercontent.com",
+	"gitlab.com": "https://gitlab.com",
+}
+
+// hostOf is the host of a repository address, in lower case, or "" when the
+// address has none.
+func hostOf(repo string) string {
+	u, err := url.Parse(repo)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
 // builtIn reports whether the provenance was signed by a build of repo. The
 // certificate's own word for the source repository decides when it gives
-// one. Otherwise the workflow must sit in the repository.
+// one, and for a repository on a host with a build service of its own only
+// that service's certificate is heard. Otherwise the workflow must sit in
+// the repository.
 func builtIn(p *doc.Provenance, repo string) bool {
+	if want, known := hostIssuers[hostOf(repo)]; known && p.Builder.Issuer != want {
+		return false
+	}
 	if p.Repo != "" {
 		return sameRepo(p.Repo, repo)
 	}

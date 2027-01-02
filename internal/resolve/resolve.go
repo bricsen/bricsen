@@ -593,6 +593,18 @@ func Relied(in *gate.Input, c *Candidate, claim string) map[string]any {
 // own reading decides: what the record says was accepted then is never a
 // reason to pass, and is used only to say why two runs can differ.
 func Replay(in *gate.Input, snapshot, accepted string) ([]gate.Finding, int) {
+	return ReplayFrom(in, snapshot, accepted, "")
+}
+
+// ReplayFrom is Replay for a run that read everything from one registry
+// index: pinned names it by its digest, and is empty for any other run.
+//
+// A record that names that same index as its source was made from exactly
+// what this run read, so its snapshot must be this run's. When it is not,
+// bricsen did not write the record from that index, and the build fails:
+// otherwise a lockfile could name any block of the index and keep the
+// choice from being replayed by stating a snapshot of its own.
+func ReplayFrom(in *gate.Input, snapshot, accepted, pinned string) ([]gate.Finding, int) {
 	var out []gate.Finding
 	replayed := 0
 	for _, b := range in.Lock.Blocks {
@@ -621,6 +633,12 @@ func Replay(in *gate.Input, snapshot, accepted string) ([]gate.Finding, int) {
 			continue
 		}
 		if sel.Index != snapshot {
+			if d := digestOf(pinned); d != "" && digestOf(sel.Source) == d {
+				out = append(out, gate.Finding{Severity: gate.Fail, Code: "selection-record-altered", Subject: name,
+					Message: fmt.Sprintf("the lockfile says this block was chosen from the index %s, whose snapshot is %s, and it records the snapshot %s. "+
+						"bricsen did not write this record from that index, so the choice cannot be replayed: choose the block again with \"bricsen resolve -lock\"",
+						pinned, snapshot, sel.Index)})
+			}
 			continue
 		}
 		replayed++
@@ -658,4 +676,13 @@ func Replay(in *gate.Input, snapshot, accepted string) ([]gate.Finding, int) {
 		}
 	}
 	return out, replayed
+}
+
+// digestOf is the digest a registry reference pins, or "" when it pins none.
+func digestOf(ref string) string {
+	_, digest, found := strings.Cut(ref, "@")
+	if !found {
+		return ""
+	}
+	return digest
 }

@@ -5,7 +5,8 @@
 // signed/ (the Sigstore bundles). The same folders always pack to the same
 // bytes, so the artifact's digest names one exact index. A fetch by digest
 // is checked against that digest and kept in a cache, since it can never
-// change.
+// change. The cached copy is checked against the digest again each time it
+// is used.
 package registry
 
 import (
@@ -56,6 +57,10 @@ const (
 	maxFiles = 100_000
 
 	done = ".complete"
+	// keptManifest and keptLayer are the artifact's manifest and its layer
+	// as they were fetched, kept beside the unpacked files.
+	keptManifest = ".manifest.json"
+	keptLayer    = ".layer.tar"
 )
 
 // Pack builds the artifact from a folder of manifests and, if signedDir is
@@ -248,9 +253,20 @@ func Fetch(ctx context.Context, ref, cacheDir string, o Options) (*Fetched, erro
 	// has one length however long the registry's is.
 	place := sha256.Sum256([]byte(pinned.Context().Name()))
 	dir := filepath.Join(cacheDir, hex.EncodeToString(place[:8])+"-"+strings.ReplaceAll(pinned.DigestStr(), ":", "-"))
-	if _, err := os.Stat(filepath.Join(dir, done)); err != nil {
+	// A copy in the cache is checked against the digest every time it is
+	// used, down to each file. The cache is a folder like any other: a
+	// build service may restore it from an earlier run, and anything that
+	// can write there could otherwise change an index that is named by its
+	// digest. A copy that does not check out is fetched again.
+	if err := intact(dir, pinned.DigestStr()); err != nil {
+		if err := os.RemoveAll(dir); err != nil {
+			return nil, err
+		}
 		if err := download(pinned, dir, o.remote(ctx)); err != nil {
 			return nil, fmt.Errorf("could not fetch %s: %w", pinned, err)
+		}
+		if err := intact(dir, pinned.DigestStr()); err != nil {
+			return nil, fmt.Errorf("the copy of %s in the cache does not match its digest: %w", pinned, err)
 		}
 	}
 	out := &Fetched{Pinned: pinned.String(), Index: filepath.Join(dir, IndexDir)}
@@ -311,6 +327,18 @@ func download(ref name.Digest, dir string, opts []remote.Option) error {
 	if err := unpack(bytes.NewReader(layer), tmp); err != nil {
 		return err
 	}
+	// The manifest and the layer are kept as they came, so that the copy
+	// can be checked against the digest again whenever it is used.
+	raw, err := img.RawManifest()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, keptManifest), raw, 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, keptLayer), layer, 0o644); err != nil {
+		return err
+	}
 	if _, err := os.Stat(filepath.Join(tmp, IndexDir)); err != nil {
 		return errors.New("it holds no index/ folder")
 	}
@@ -318,14 +346,132 @@ func download(ref name.Digest, dir string, opts []remote.Option) error {
 		return err
 	}
 	if err := os.Rename(tmp, dir); err != nil {
-		// Another process may have put the same index there first. It is
-		// the same bytes, so that one will do.
+		// Another process may have put the same index there first. The
+		// caller checks whatever is there against the digest.
 		if _, ok := os.Stat(filepath.Join(dir, done)); ok == nil {
 			return nil
 		}
 		return err
 	}
 	return nil
+}
+
+// intact checks a cached index against the digest it is kept under: the
+// manifest kept with it has that digest, the layer kept with it has the
+// digest that manifest gives, and index/ and signed/ hold exactly the
+// layer's files, byte for byte, with nothing added and no links.
+func intact(dir, digest string) error {
+	if _, err := os.Stat(filepath.Join(dir, done)); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, keptManifest))
+	if err != nil {
+		return err
+	}
+	if sum(raw) != digest {
+		return errors.New("the manifest kept with it is not the one the digest names")
+	}
+	m, err := v1.ParseManifest(bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	if m.Config.MediaType != ConfigType || len(m.Layers) != 1 || m.Layers[0].MediaType != LayerType {
+		return errors.New("it is not a Bricsen index")
+	}
+	layer, err := readUpTo(filepath.Join(dir, keptLayer), maxBytes)
+	if err != nil {
+		return err
+	}
+	if sum(layer) != m.Layers[0].Digest.String() {
+		return errors.New("the layer kept with it is not the one its manifest names")
+	}
+	want := map[string]string{}
+	tr := tar.NewReader(bytes.NewReader(layer))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, maxBytes+1))
+		if err != nil {
+			return err
+		}
+		want[h.Name] = sum(data)
+	}
+	seen := 0
+	for _, top := range []string{IndexDir, SignedDir} {
+		root := filepath.Join(dir, top)
+		info, err := os.Lstat(root)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("%s is not a folder", top)
+		}
+		err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			name := filepath.ToSlash(rel)
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("%s is not a plain file", name)
+			}
+			data, err := readUpTo(p, maxBytes)
+			if err != nil {
+				return err
+			}
+			if was, ok := want[name]; !ok || was != sum(data) {
+				return fmt.Errorf("%s is not as the index holds it", name)
+			}
+			seen++
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if seen != len(want) {
+		return errors.New("files of the index are missing from it")
+	}
+	return nil
+}
+
+func sum(b []byte) string {
+	s := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(s[:])
+}
+
+// readUpTo reads a file that must not be larger than limit bytes.
+func readUpTo(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", path, limit)
+	}
+	return data, nil
 }
 
 // validPath says whether name may be a file in the artifact: a clean path
