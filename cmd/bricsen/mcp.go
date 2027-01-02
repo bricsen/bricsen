@@ -394,7 +394,7 @@ func (s *served) search(_ context.Context, _ *mcp.CallToolRequest, args searchAr
 		return nil, searchOut{}, fmt.Errorf("described_by is publisher, curator or unknown, not %q", args.DescribedBy)
 	}
 	var notes bytes.Buffer
-	w, err := s.world(&notes)
+	w, err := s.world(eachLine{&notes})
 	if err != nil {
 		return nil, searchOut{}, err
 	}
@@ -511,7 +511,7 @@ type describeOut struct {
 
 func (s *served) describe(_ context.Context, _ *mcp.CallToolRequest, args describeArgs) (*mcp.CallToolResult, describeOut, error) {
 	var notes bytes.Buffer
-	w, err := s.world(&notes)
+	w, err := s.world(eachLine{&notes})
 	if err != nil {
 		return nil, describeOut{}, err
 	}
@@ -631,11 +631,11 @@ func (s *served) resolve(_ context.Context, _ *mcp.CallToolRequest, args resolve
 		return nil, none, fmt.Errorf("%s", strings.TrimPrefix(msg, "-"))
 	}
 	var notes bytes.Buffer
-	w, err := s.world(&notes)
+	w, err := s.world(eachLine{&notes})
 	if err != nil {
 		return nil, none, err
 	}
-	c := choose(w, req, accepting{args.Pick, args.Reason, args.Acknowledge, args.Ensure, args.Through, elsewhere}, &notes)
+	c := choose(w, req, accepting{args.Pick, args.Reason, args.Acknowledge, args.Ensure, args.Through, elsewhere}, eachLine{&notes})
 	if c.err != "" {
 		return nil, none, fmt.Errorf("%s", c.err)
 	}

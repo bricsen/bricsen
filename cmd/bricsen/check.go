@@ -46,6 +46,8 @@ func checkCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
+	// From here on every message is one line, whatever text it quotes.
+	stdout, stderr = eachLine{stdout}, eachLine{stderr}
 	if fs.NArg() == 0 {
 		fmt.Fprintln(stderr, "bricsen check: name at least one block.yaml")
 		return 2

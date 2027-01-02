@@ -97,6 +97,34 @@ func (p plain) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// eachLine keeps every message a command prints on one line. A command
+// writes one message at a time, and a message quotes text that is not the
+// tool's own: a manifest's words, a lockfile's, a file's name. A line break
+// in such text would start a line of its own, which could read as a finding
+// or a result the tool never gave. So every line break inside a message is
+// made a space, and only the one that ends it is kept. It is for commands
+// whose messages are each meant as one line.
+type eachLine struct{ w io.Writer }
+
+func (e eachLine) Write(b []byte) (int, error) {
+	s := string(b)
+	body := strings.TrimSuffix(s, "\n")
+	out := strings.Map(func(r rune) rune {
+		switch r {
+		case '\n', '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+			return ' '
+		}
+		return r
+	}, body)
+	if len(body) != len(s) {
+		out += "\n"
+	}
+	if _, err := io.WriteString(e.w, out); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
 // jsonPlain does for JSON what plain does for text, and loses nothing: each
 // such character is written as its \u escape, which a program reads back as
 // the same character. They can only be inside strings, where the escape is

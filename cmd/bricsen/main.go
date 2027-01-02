@@ -196,6 +196,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
+	// From here on every message is one line, whatever text it quotes.
+	stdout, stderr = eachLine{stdout}, eachLine{stderr}
 	in := gate.Input{Today: *today}
 	if in.Today == "" {
 		in.Today = time.Now().UTC().Format("2006-01-02")

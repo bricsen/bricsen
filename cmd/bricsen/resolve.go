@@ -54,7 +54,7 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	fail := func(v ...any) int {
-		fmt.Fprintln(stderr, append([]any{"bricsen resolve:"}, v...)...)
+		fmt.Fprintln(eachLine{stderr}, append([]any{"bricsen resolve:"}, v...)...)
 		return 2
 	}
 	if len(capabilities) == 0 {
@@ -97,11 +97,11 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 		return fail(msg)
 	}
 
-	w, err := loadWorld(sources{policy: *policyPath, index: *indexDir, signed: *signedDir, root: *rootPath, unsigned: *unsignedDir}, in.Today, stderr)
+	w, err := loadWorld(sources{policy: *policyPath, index: *indexDir, signed: *signedDir, root: *rootPath, unsigned: *unsignedDir}, in.Today, eachLine{stderr})
 	if err != nil {
 		return fail(err)
 	}
-	c := choose(w, req, accepting{*pick, *reason, acknowledge, ensure, through, *elsewhere}, stderr)
+	c := choose(w, req, accepting{*pick, *reason, acknowledge, ensure, through, *elsewhere}, eachLine{stderr})
 	if c.err != "" {
 		return fail(c.err)
 	}
@@ -287,6 +287,8 @@ func installForms(m *doc.Manifest) []string {
 	}
 	var out []string
 	for _, a := range m.Artifacts {
+		// A manifest's values, each on one line: these are printed as a list.
+		a.Name, a.Version, a.Repo, a.Ref, a.URL = clean(a.Name), clean(a.Version), clean(a.Repo), clean(a.Ref), clean(a.URL)
 		switch a.Type {
 		case "crate":
 			out = append(out, fmt.Sprintf("a crate. In Cargo.toml: %s = \"=%s\". Cargo.lock must then have it with checksum %s",
