@@ -120,6 +120,24 @@ func lockedIndex(lock *doc.Lock) (string, error) {
 		len(all), strings.Join(all, ", "))
 }
 
+// indexAt is the index that a lockfile names, as lockedIndex gives it, at
+// another place: the same digest under the name given, which is a registry
+// and a repository with no tag and no digest.
+func indexAt(place, locked string) (string, error) {
+	digest, _, err := registry.Pinned(strings.TrimPrefix(locked, registry.Scheme))
+	if err != nil {
+		return "", err
+	}
+	if strings.ContainsAny(place, "@ ") || strings.Contains(place, "://") || strings.Contains(place[strings.LastIndex(place, "/")+1:], ":") {
+		return "", fmt.Errorf("-registry %q: give REGISTRY/NAME, with no scheme, tag or digest", place)
+	}
+	at := place + "@" + digest
+	if _, _, err := registry.Pinned(at); err != nil {
+		return "", fmt.Errorf("-registry %q: %w", place, err)
+	}
+	return registry.Scheme + at, nil
+}
+
 // lockedIndexAt is lockedIndex for a lockfile that may not exist yet.
 func lockedIndexAt(path string) (string, error) {
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {

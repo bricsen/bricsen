@@ -359,12 +359,21 @@ jobs:
 The name after `@` is a release's tag, or the full commit of this repository
 to use, which cannot be moved. The action builds the tool from that version.
 
-The index is not the action's to choose. The lockfile names the registry
-index its blocks were chosen from, by digest, and the action checks against
-that one, as `bricsen verify` does on its own. So a project moves to a newer
-index with `bricsen update`, and to a newer tool by changing the version
-here, and neither moves the other. Only a lockfile that names no registry
-index is checked against the `index/` and `signed/` of the action's version.
+The lockfile names the index its blocks were chosen from, by digest, and the
+action checks against that one. So a project moves to a newer index with
+`bricsen update`, and to a newer tool by changing the version here, and
+neither moves the other.
+
+The lockfile chooses which index, and not where it is kept. Whoever writes a
+lockfile could name a registry of their own, holding manifests of their own.
+So the action fetches that digest from one registry only,
+`ghcr.io/bricsen/index` unless the workflow sets `registry`, and the job
+stops when the index is not there. A lockfile that names no index is checked
+against the `index/` and `signed/` of the action's version.
+
+`bricsen verify` run by hand reads the index from wherever the lockfile
+says, unless it is given `-registry REGISTRY/NAME`. Give it wherever the
+lockfile is not yours.
 
 The job fails when `verify` exits 1 or 2. The report is printed in the log
 and added to the job's summary. The action needs no permissions and no
@@ -377,7 +386,8 @@ later steps of the same job see.
 | `policy` | `bricsen.policy.yaml` | The project's policy |
 | `lock` | `bricsen.lock` | The project's lockfile |
 | `project` | the folder of the lockfile | The folder of the project, whose `Cargo.lock`, Dockerfiles and YAML files must name the lockfile's blocks |
-| `index` | the registry index the lockfile names, or else the `index/` of the action's version | A folder holding the block index, or `oci://REGISTRY/NAME` for one in a registry |
+| `index` | the index the lockfile names, fetched from `registry`, or else the `index/` of the action's version | A folder holding the block index, or `oci://REGISTRY/NAME` for one in a registry |
+| `registry` | `ghcr.io/bricsen/index` | The one registry the lockfile's index is fetched from. Not used when `index` is set |
 | `attestations` | the signed files that come with the index | A folder of signed files |
 | `trusted-root` | fetch Sigstore's public root | A Sigstore trusted root file |
 | `today` | the current date, UTC | The date to check against, as `YYYY-MM-DD` |

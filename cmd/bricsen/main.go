@@ -160,6 +160,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		"a folder holding the block index, read only when -index is not given and the lockfile names no registry index")
 	elseSigned := fs.String("else-attestations", "",
 		"a folder of signed attestations to read with the -else-index folder")
+	onlyFrom := fs.String("registry", "",
+		"with no -index: fetch the index the lockfile names from this REGISTRY/NAME alone, by its digest, wherever the lockfile says it is kept. A lockfile whose index is not there cannot be checked")
 	if code := parse(fs, args, stderr); code >= 0 {
 		return code
 	}
@@ -171,6 +173,7 @@ func verify(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	var err error
+	var fromLock string // the lockfile's index as -registry has it, when it is read
 	if in.Policy, in.PolicyDigest, err = doc.LoadPolicy(*policyPath); err == nil {
 		in.Lock, err = doc.LoadLock(*lockPath)
 	}
@@ -182,6 +185,12 @@ func verify(args []string, stdout, stderr io.Writer) int {
 			if *signedDir == "" {
 				*signedDir = *elseSigned
 			}
+		} else if err == nil && *indexDir != "" && *onlyFrom != "" {
+			// The lockfile is the project's own file, and whoever writes it
+			// could name an index of their own making. The digest is taken
+			// from it, and the place is not.
+			*indexDir, err = indexAt(*onlyFrom, *indexDir)
+			fromLock = *indexDir
 		} else if err == nil && *indexDir == "" {
 			err = errors.New("-index is required, since the lockfile names no registry index: " +
 				"give a folder, or oci://REGISTRY/NAME for an index in a registry")
@@ -191,6 +200,8 @@ func verify(args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		if at, err = locate(*indexDir, *signedDir, *unsignedDir, stderr); err == nil {
 			*indexDir, *signedDir = at.index, at.signed
+		} else if fromLock != "" {
+			err = fmt.Errorf("the index the lockfile names could not be fetched from %s, the one registry this check reads (-registry): %w", *onlyFrom, err)
 		}
 	}
 	if err == nil {
