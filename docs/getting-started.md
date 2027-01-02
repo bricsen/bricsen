@@ -1,15 +1,15 @@
 # Getting started with Bricsen
 
-This takes a project from nothing to a check that passes. It needs Go to build the tool, since
-no release has been made yet.
+This takes a project from nothing to a check that passes.
 
-**1. Install the tool.**
+**1. Install the tool.** Download it for your platform from the
+[releases](https://github.com/bricsen/bricsen/releases), or, with Go:
 
 ```
-go install github.com/bricsen/bricsen/cmd/bricsen@main
+go install github.com/bricsen/bricsen/cmd/bricsen@latest
 ```
 
-Or build it from a clone of this repository with `go build -o bricsen ./cmd/bricsen`.
+[Installing](install.md) has the other ways, and how to check a download.
 
 **2. Write the project's policy**, `bricsen.policy.yaml`, at the top of the project. It says
 how strict to be, whose signatures count and for which evidence levels, and what evidence each

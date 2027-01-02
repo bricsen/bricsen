@@ -1,0 +1,209 @@
+name: Release
+
+# The bricsen tool as a GitHub release: one download for each platform, their
+# SHA-256 digests, and an attestation of build provenance for every download,
+# signed through Sigstore as this workflow. The release's tag, vVERSION, is
+# also the version of the GitHub Action in action.yml.
+#
+# It publishes only when someone starts it by hand on main with `publish`
+# ticked. Any other run, a pull request's included, builds the downloads,
+# tries them and stops there. A signature goes into a public log and cannot
+# be withdrawn, and a tag that projects have pinned should never move.
+#
+# The version is the one cmd/bricsen/version.go states. A release is refused
+# when that version already has a tag.
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/release.sh"
+      - "cmd/bricsen/version.go"
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign and publish the release. The log entry is public and permanent.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  # Only a pull request's run gives way to a newer one. A run that is signing
+  # is never cancelled: that could leave a log entry with no release.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build the downloads
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No cache is restored: what is built here is what gets signed.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: build
+        name: Build every platform
+        run: |
+          set -euo pipefail
+          version=$(scripts/release.sh "$RUNNER_TEMP/release" | tail -n 1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/release/bricsen-$version.sha256"
+      - name: A second build gives the same bytes
+        # From a copy of the source in another folder, without its history.
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/copy"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/copy"
+          # The copy has no commit to take the files' time from, so it is told.
+          (cd "$RUNNER_TEMP/copy" && BRICSEN_RELEASE_TIME="$(git -C "$GITHUB_WORKSPACE" log -1 --format=%cI)" \
+            scripts/release.sh "$RUNNER_TEMP/again")
+          cmp "$RUNNER_TEMP/release/bricsen-$VERSION.sha256" "$RUNNER_TEMP/again/bricsen-$VERSION.sha256"
+      - name: The download for this machine works
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/release" && sha256sum -c "bricsen-$VERSION.sha256")
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -xzf "$RUNNER_TEMP/release/bricsen-$VERSION-linux-amd64.tar.gz" -C "$RUNNER_TEMP/unpacked"
+          bricsen="$RUNNER_TEMP/unpacked/bricsen-$VERSION-linux-amd64/bricsen"
+          test "$("$bricsen" version | head -n 1)" = "bricsen $VERSION"
+          cd examples
+          "$bricsen" verify -index ../index -attestations ../signed -today 2026-12-31
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 30
+
+  # The Windows and macOS downloads are built on Linux. Each is run once on
+  # its own system before anything is signed.
+  try:
+    name: Try it on ${{ matrix.runner }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            file: linux-arm64.tar.gz
+          - runner: macos-15
+            file: darwin-arm64.tar.gz
+          - runner: macos-15-intel
+            file: darwin-amd64.tar.gz
+          - runner: windows-2025
+            file: windows-amd64.zip
+          - runner: windows-11-arm
+            file: windows-arm64.zip
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      FILE: ${{ matrix.file }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release
+          path: release
+      - name: Unpack and run
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release
+          case "$FILE" in
+            *.zip) unzip -q "bricsen-$VERSION-$FILE" ;;
+            *) tar -xzf "bricsen-$VERSION-$FILE" ;;
+          esac
+          dir="bricsen-$VERSION-${FILE%%.*}"
+          "$dir/bricsen" version
+          test "$("$dir/bricsen" version | head -n 1 | tr -d '\r')" = "bricsen $VERSION"
+
+  # The only job that can sign or write. It builds nothing.
+  publish:
+    name: Publish
+    needs: [build, try]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to create the release and its tag
+      checks: read # to ask whether CI passed on this commit
+      id-token: write # the identity Sigstore turns into a signing certificate
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - name: CI passed on this commit
+        run: |
+          set -euo pipefail
+          for check in "Schemas, manifests and examples" "Build and test the CLI" "The verify action"; do
+            passed="$(gh api -X GET "repos/$GH_REPO/commits/$GITHUB_SHA/check-runs" -f check_name="$check" -f filter=latest \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length')"
+            if [ "$passed" = 0 ]; then
+              echo "\"$check\" has not passed on $GITHUB_SHA; wait for CI on main" >&2
+              exit 1
+            fi
+          done
+      - name: The version is new
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          code=0
+          git ls-remote --exit-code "https://github.com/$GH_REPO" "refs/tags/v$VERSION" || code=$?
+          if [ "$code" = 0 ]; then
+            echo "v$VERSION exists already; raise Version in cmd/bricsen/version.go" >&2
+            exit 1
+          elif [ "$code" != 2 ]; then
+            echo "could not ask whether v$VERSION exists" >&2
+            exit 1
+          fi
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release
+          path: release
+      - run: cd release && sha256sum -c "bricsen-$VERSION.sha256"
+      - id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release/*.tar.gz
+            release/*.zip
+      # One bundle for every download, so that a download can be checked
+      # without GitHub's attestations API.
+      - name: Add the signature to the release, and check every download with it
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          for file in release/*.tar.gz release/*.zip; do
+            gh attestation verify "$file" --bundle "$BUNDLE" --repo "$GH_REPO" \
+              --signer-workflow "$GH_REPO/.github/workflows/release.yml"
+          done
+          cp "$BUNDLE" "release/bricsen-$VERSION.sigstore.json"
+      - name: Create the release
+        run: |
+          set -euo pipefail
+          {
+            echo "Downloads of \`bricsen\` $VERSION for Linux, macOS and Windows, built from commit $GITHUB_SHA."
+            echo
+            echo "[Installing](https://github.com/$GH_REPO/blob/v$VERSION/docs/install.md) says how to check a download before using it."
+            echo "In a workflow, this version of the GitHub Action is \`$GH_REPO@v$VERSION\`."
+          } > "$RUNNER_TEMP/notes.md"
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" \
+            --title "bricsen $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

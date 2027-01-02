@@ -23,8 +23,9 @@ inputs:
   index:
     description: >-
       A folder holding the block index, relative to working-directory, or
-      oci://REGISTRY/NAME for an index in a registry. Default: the index that
-      comes with the version of this action in use.
+      oci://REGISTRY/NAME for an index in a registry. Default: the registry
+      index the lockfile's blocks were chosen from, or, for a lockfile that
+      names none, the index that comes with the version of this action in use.
     default: ""
   attestations:
     description: >-
@@ -54,8 +55,7 @@ runs:
   using: composite
   steps:
     # The tool is built from the source that comes with this version of the
-    # action, so the tool, the index and the signed files are all the ones
-    # the caller pinned.
+    # action, so the tool is the one the caller pinned.
     - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: ${{ github.action_path }}/go.mod
@@ -92,12 +92,21 @@ runs:
         set +e
         set -uo pipefail
         args=(-policy "$IN_POLICY" -lock "$IN_LOCK")
-        args+=(-index "${IN_INDEX:-$ACTION_PATH/index}")
-        # An index from a registry brings its own signed files. With any
-        # other index, the signed files here are read unless others are named.
+        # With no index named, the tool reads the registry index that the
+        # lockfile's blocks were chosen from, by its digest, and that index
+        # brings its own signed files. Only a lockfile that names no
+        # registry index is checked against the index and the signed files
+        # that come with this version of the action.
+        if [ -n "$IN_INDEX" ]; then
+          args+=(-index "$IN_INDEX")
+        else
+          args+=(-else-index "$ACTION_PATH/index" -else-attestations "$ACTION_PATH/signed")
+        fi
+        # An index from a registry brings its own signed files. With a
+        # folder, the signed files here are read unless others are named.
         if [ -n "$IN_ATTESTATIONS" ]; then
           args+=(-attestations "$IN_ATTESTATIONS")
-        elif [[ "$IN_INDEX" != oci://* ]]; then
+        elif [ -n "$IN_INDEX" ] && [[ "$IN_INDEX" != oci://* ]]; then
           args+=(-attestations "$ACTION_PATH/signed")
         fi
         if [ -n "$IN_TRUSTED_ROOT" ]; then args+=(-trusted-root "$IN_TRUSTED_ROOT"); fi

@@ -71,13 +71,14 @@ project that trusts that attestor.
 | `spec/` | JSON Schemas for the manifest, attestation, policy and lockfile, and the shared lists of capability terms, "used for" terms and "still trusted" terms, and the rule for choosing a block |
 | `index/` | One reviewed `block.yaml` per block version, at `index/<name>/<version>/`. A block's file is either the one its publisher released, unchanged, or one Bricsen wrote from the project's public documents. The second kind says so in its first lines, and its project has not reviewed or signed it (see [When the publisher has not written the manifest](#when-the-publisher-has-not-written-the-manifest)) |
 | `signed/` | What is signed about the blocks in the index, as Sigstore bundles: each release's build provenance, as its publisher released it (`NAME-VERSION.sigstore.json`), the registry's attestation that it re-ran the release's proofs (`NAME-VERSION.re-runner.sigstore.json`), and its statement about a block it described itself (`NAME-VERSION.curator.sigstore.json`) |
-| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order |
+| `docs/` | [Getting started](docs/getting-started.md): a project's first steps, in order. [Installing](docs/install.md): the downloads, how to check one, and how a release is made |
 | `examples/` | An example project: its policy, its lockfile, and the `Cargo.lock` that shows it installs the block the lockfile lists |
 | `cmd/bricsen/` | The `bricsen` command-line tool, in Go |
 | `internal/` | The tool's parts: `doc` reads and validates the formats, `signed` checks signed attestations, `attest` writes and signs them, `resolve` chooses blocks, `gate` decides whether a lockfile still holds, `project` reads what a project's own files install |
 | `internal/registry/` | Packs the index into one registry artifact, pushes it and fetches it back |
 | `scripts/validate.py` | Checks every manifest and example against the schemas and against each other |
 | `scripts/rerun.py` | Re-runs a block's proofs from its released archive |
+| `scripts/release.sh` | Builds a release's downloads, the same bytes every time. `.github/workflows/release.yml` signs and publishes them |
 | `skills/publish-block/` | A skill for a coding agent that sets up a repository to publish itself as a block |
 | `action.yml` | A GitHub Action that runs `bricsen verify` in a project's own workflow |
 
@@ -352,14 +353,18 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: bricsen/bricsen@COMMIT
+      - uses: bricsen/bricsen@v0.1.0
 ```
 
-`COMMIT` is the full commit of this repository to use. The action builds the
-tool from that commit and reads that commit's `index/` and `signed/`, so the
-tool, the index and the signed files are the ones the project pinned, and
-they change only when the project changes the pin. No release of the action
-has been made yet, so there is no version tag to name instead.
+The name after `@` is a release's tag, or the full commit of this repository
+to use, which cannot be moved. The action builds the tool from that version.
+
+The index is not the action's to choose. The lockfile names the registry
+index its blocks were chosen from, by digest, and the action checks against
+that one, as `bricsen verify` does on its own. So a project moves to a newer
+index with `bricsen update`, and to a newer tool by changing the version
+here, and neither moves the other. Only a lockfile that names no registry
+index is checked against the `index/` and `signed/` of the action's version.
 
 The job fails when `verify` exits 1 or 2. The report is printed in the log
 and added to the job's summary. The action needs no permissions and no
@@ -372,7 +377,7 @@ later steps of the same job see.
 | `policy` | `bricsen.policy.yaml` | The project's policy |
 | `lock` | `bricsen.lock` | The project's lockfile |
 | `project` | the folder of the lockfile | The folder of the project, whose `Cargo.lock`, Dockerfiles and YAML files must name the lockfile's blocks |
-| `index` | the pinned commit's `index/` | A folder holding the block index, or `oci://REGISTRY/NAME` for one in a registry |
+| `index` | the registry index the lockfile names, or else the `index/` of the action's version | A folder holding the block index, or `oci://REGISTRY/NAME` for one in a registry |
 | `attestations` | the signed files that come with the index | A folder of signed files |
 | `trusted-root` | fetch Sigstore's public root | A Sigstore trusted root file |
 | `today` | the current date, UTC | The date to check against, as `YYYY-MM-DD` |

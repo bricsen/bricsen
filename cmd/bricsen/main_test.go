@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -839,5 +840,37 @@ func TestVerifyTellsKnownWarningsFromNewOnes(t *testing.T) {
 	if !strings.Contains(out, "WARN [hazard-not-acknowledged] pruvo-json") || !strings.Contains(out, "0 failure(s), 3 new warning(s), 1 known warning(s)") ||
 		strings.Index(out, "KNOWN [") > strings.Index(out, "WARN [") {
 		t.Errorf("verify: exit %d\n%s%s", code, out, errs)
+	}
+}
+
+func TestVersionNamesTheVersion(t *testing.T) {
+	var out, errs bytes.Buffer
+	if code := run([]string{"version"}, &out, &errs); code != 0 {
+		t.Fatalf("exit %d: %s", code, errs.String())
+	}
+	if !strings.HasPrefix(out.String(), "bricsen "+Version+"\n") {
+		t.Fatalf("got %q", out.String())
+	}
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(Version) {
+		t.Fatalf("Version %q is not MAJOR.MINOR.PATCH, which the release workflow needs", Version)
+	}
+}
+
+// The GitHub Action names its own index only as the one to fall back on: it
+// is read when the lockfile names no registry index, as the fixture's does not.
+func TestElseIndexIsReadWhenTheLockfileNamesNoRegistry(t *testing.T) {
+	args := []string{"verify",
+		"-policy", filepath.Join(fixtures, "examples", "bricsen.policy.yaml"),
+		"-lock", filepath.Join(fixtures, "examples", "bricsen.lock"),
+		"-today", "2027-01-15"}
+	var out, errs bytes.Buffer
+	if code := run(args, &out, &errs); code != 2 || !strings.Contains(errs.String(), "-index is required") {
+		t.Fatalf("with no index at all: exit %d\n%s%s", code, out.String(), errs.String())
+	}
+	out.Reset()
+	errs.Reset()
+	code := run(append(args, "-else-index", filepath.Join(fixtures, "index")), &out, &errs)
+	if code != 0 || !strings.Contains(out.String(), "1 block(s) checked") {
+		t.Fatalf("with -else-index: exit %d\n%s%s", code, out.String(), errs.String())
 	}
 }
