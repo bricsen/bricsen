@@ -741,6 +741,10 @@ func originNote(o gate.Origin) string {
 		return "origin: files signed by " + o.Builder + " (signed statement " + o.Statement + "). The description is attestor " +
 			o.Curator + "'s, not the publisher's (attestation " + o.CuratorStatement + "), and verify says so."
 	}
+	if o.DescribedStatement != o.Statement {
+		return "origin: built by " + o.Builder + " (build provenance " + o.Statement +
+			"). A build of the publisher's repository signed this description in a statement of its own (signed statement " + o.DescribedStatement + ")"
+	}
 	return "origin: built by " + o.Builder + " (build provenance " + o.Statement + "), which signed this description too"
 }
 

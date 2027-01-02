@@ -630,6 +630,16 @@ func TestADescriptionThePublisherDidNotSignIsSaidOutLoud(t *testing.T) {
 			!strings.Contains(got[0].Message, `attestor "curator" wrote this description`) {
 			t.Errorf("%s: %v, want one warning described-by-curator", trust, got)
 		}
+		// When a build of the publisher's signed the manifest too, in a
+		// statement of its own, the description is the publisher's and
+		// there is nothing to warn of. The curator still shows the origin.
+		signedToo := imageInput(trust, true)
+		words := releaseProvenance()
+		words.Files, words.Source = []string{signedToo.Index[0].Digest}, "sha256:words"
+		signedToo.Provenance = append(signedToo.Provenance, words)
+		if got := Evaluate(signedToo); len(got) != 0 {
+			t.Errorf("%s, with the manifest signed by the publisher's build: %v, want nothing", trust, got)
+		}
 		// Without anyone trusted behind the description, the signed files
 		// alone do not make a block: a confirmation of its claims by the
 		// same attestor is not a description.
