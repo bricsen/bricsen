@@ -112,8 +112,10 @@ func dispatch(args []string, stdout, stderr io.Writer) int {
 	// words, a signer's identity, a withdrawal's reason. None of it may
 	// drive the terminal it is shown on, so that a line of a result cannot
 	// be redrawn by the block it is about. The MCP server speaks a protocol
-	// on these streams and is left alone, and so is standard output where a
-	// command writes data for a program to read: a lockfile entry, JSON.
+	// on these streams and is left alone. Where a command writes data for a
+	// program to read on standard output, it sees to it itself, so that the
+	// data is not changed: JSON is escaped, and a lockfile entry with such
+	// a character is not printed.
 	if args[0] != "mcp" {
 		stderr = plain{stderr}
 	}

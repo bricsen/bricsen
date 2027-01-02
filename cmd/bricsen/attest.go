@@ -138,7 +138,7 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 
 	if !*doSign {
 		if *out == "" {
-			fmt.Fprintln(stdout, string(statement))
+			fmt.Fprintln(jsonPlain{stdout}, string(statement))
 		} else if err := os.WriteFile(*out, append(statement, '\n'), 0o644); err != nil {
 			return fail(err)
 		}
@@ -197,7 +197,7 @@ func attestCmd(args []string, stdout, stderr io.Writer) int {
 	at, werr := keep.save(append(raw, '\n'))
 	if werr != nil {
 		// The last place left for it.
-		fmt.Fprintln(stdout, string(raw))
+		fmt.Fprintln(jsonPlain{stdout}, string(raw))
 		return fail("the signature is logged and its bundle could not be saved, so it is printed instead:", werr)
 	}
 	if err != nil {

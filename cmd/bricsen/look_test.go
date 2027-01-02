@@ -222,3 +222,20 @@ func TestEveryCommandKeepsControlCharactersOffTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+// JSON keeps every character, written so that it cannot drive a terminal
+// either: a program reads the escape back as the character it was.
+func TestJSONOutputEscapesWhatCouldDriveATerminal(t *testing.T) {
+	const text = "a\u009b2Kb\u202ec\u007fd é"
+	var out bytes.Buffer
+	if code := printJSON(&out, map[string]string{"summary": text}); code != 0 {
+		t.Fatal(code)
+	}
+	if strings.ContainsFunc(out.String(), func(r rune) bool { return r != '\n' && drives(r) }) || !strings.Contains(out.String(), "é") {
+		t.Errorf("printed %q", out.String())
+	}
+	var back map[string]string
+	if err := json.Unmarshal(out.Bytes(), &back); err != nil || back["summary"] != text {
+		t.Errorf("read back %q, %v", back["summary"], err)
+	}
+}

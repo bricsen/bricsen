@@ -76,17 +76,43 @@ func endedByDashes(fs *flag.FlagSet, taken []string) bool {
 // character but a newline and a tab is shown as "?".
 type plain struct{ w io.Writer }
 
+// drives says whether a character can drive a terminal or reorder the text
+// shown on it: the control characters, the line and paragraph separators,
+// and the marks that turn the direction of text.
+func drives(r rune) bool {
+	return r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 ||
+		(r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) || r == 0x200e || r == 0x200f || r == 0x061c
+}
+
 func (p plain) Write(b []byte) (int, error) {
 	clean := strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return r
-		}
-		if r < 0x20 || (r >= 0x7f && r < 0xa0) || r == 0x2028 || r == 0x2029 || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+		if r != '\n' && r != '\t' && drives(r) {
 			return '?'
 		}
 		return r
 	}, string(b))
 	if _, err := io.WriteString(p.w, clean); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+// jsonPlain does for JSON what plain does for text, and loses nothing: each
+// such character is written as its \u escape, which a program reads back as
+// the same character. They can only be inside strings, where the escape is
+// allowed. The encoder already escapes the ones below a space.
+type jsonPlain struct{ w io.Writer }
+
+func (p jsonPlain) Write(b []byte) (int, error) {
+	var out strings.Builder
+	for _, r := range string(b) {
+		if r >= 0x20 && drives(r) {
+			fmt.Fprintf(&out, "\\u%04x", r)
+			continue
+		}
+		out.WriteRune(r)
+	}
+	if _, err := io.WriteString(p.w, out.String()); err != nil {
 		return 0, err
 	}
 	return len(b), nil
@@ -154,7 +180,7 @@ func (l *looking) ready(flags *flag.FlagSet) (done func(), note string, err erro
 }
 
 func printJSON(stdout io.Writer, v any) int {
-	enc := json.NewEncoder(stdout)
+	enc := json.NewEncoder(jsonPlain{stdout})
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(v); err != nil {

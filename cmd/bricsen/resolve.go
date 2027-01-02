@@ -122,6 +122,12 @@ func resolveCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(err)
 	}
+	// The entry is data to paste into a lockfile, so it is printed as it
+	// is or not at all: one that holds a character that could drive the
+	// terminal is not shown on it.
+	if i := strings.IndexFunc(string(out), func(r rune) bool { return r != '\n' && drives(r) }); i >= 0 {
+		return fail("the lockfile entry holds a control character, so it is not printed. Write it to a file with -lock")
+	}
 	fmt.Fprint(stdout, string(out))
 	return 0
 }
