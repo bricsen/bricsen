@@ -11,7 +11,7 @@ name: Release
 # be withdrawn, and a tag that projects have pinned should never move.
 #
 # The version is the one cmd/bricsen/version.go states. A release is refused
-# when that version already has a tag.
+# when that version already has a tag, or has no notes in docs/releases/.
 
 on:
   pull_request:
@@ -19,6 +19,7 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/release.sh"
       - "cmd/bricsen/version.go"
+      - "docs/releases/**"
       - "go.mod"
       - "go.sum"
   workflow_dispatch:
@@ -60,6 +61,10 @@ jobs:
           version=$(scripts/release.sh "$RUNNER_TEMP/release" | tail -n 1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           cat "$RUNNER_TEMP/release/bricsen-$version.sha256"
+      - name: The version has its notes
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: test -s "docs/releases/$VERSION.md"
       - name: A second build gives the same bytes
         # From a copy of the source in another folder, without its history.
         env:
@@ -174,6 +179,13 @@ jobs:
             echo "could not ask whether v$VERSION exists" >&2
             exit 1
           fi
+      # Before anything is signed: a release without its notes is refused.
+      - name: The release has its notes
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GH_REPO/contents/docs/releases/$VERSION.md?ref=$GITHUB_SHA" > "$RUNNER_TEMP/changes.md"
+          test -s "$RUNNER_TEMP/changes.md"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: release
@@ -205,6 +217,9 @@ jobs:
             echo
             echo "[Installing](https://github.com/$GH_REPO/blob/v$VERSION/docs/install.md) says how to check a download before using it."
             echo "In a workflow, this version of the GitHub Action is \`$GH_REPO@v$VERSION\`."
+            echo
+            # What changed, without the file's own title.
+            sed '1{/^# /d;}' "$RUNNER_TEMP/changes.md"
           } > "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" release/* --target "$GITHUB_SHA" \
             --title "bricsen $VERSION" --notes-file "$RUNNER_TEMP/notes.md"

@@ -90,12 +90,13 @@ the tool from the version of the action the workflow names.
 
 ## For maintainers: making a release
 
-1. Raise `Version` in `cmd/bricsen/version.go`, in a pull request, and merge it.
+1. In one pull request, raise `Version` in `cmd/bricsen/version.go`, write what changed in
+   `docs/releases/VERSION.md`, and name the new version in the README. Merge it.
 2. Wait for CI to pass on that commit of `main`.
 3. Start the workflow "Release" by hand on `main`, with `publish` ticked.
 
 The workflow builds every download, builds them a second time to see that the bytes agree,
 runs each on its own system, signs them, and creates the release and its tag `vVERSION`. It
-refuses a version that already has a tag. Without `publish` it stops before signing, which is
+refuses a version that already has a tag or has no notes, and puts the notes in the release. Without `publish` it stops before signing, which is
 how to try it. A signature goes into Sigstore's public log and cannot be removed, and a
 published tag should never move, since projects pin it.

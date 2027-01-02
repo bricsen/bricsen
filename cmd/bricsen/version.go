@@ -10,7 +10,7 @@ import (
 // Version is the version of this source. The release workflow reads it from
 // this line, names the release after it, and refuses a version that already
 // has a tag. Raise it in the change that is to be released.
-const Version = "0.1.0"
+const Version = "0.1.1"
 
 // versionCmd prints the version, then what the build knows of itself: the
 // commit it was built from, where the build recorded one, and the platform.

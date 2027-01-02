@@ -11,7 +11,7 @@ that each pin still holds.
 Each block carries standard metadata: what it is for, what it solves, what is established about
 it and by whom, and where it stops.
 
-**Status: early release, [v0.1.0](https://github.com/bricsen/bricsen/releases/tag/v0.1.0).** The formats may still gain fields, and files written
+**Status: early release, [v0.1.1](https://github.com/bricsen/bricsen/releases/tag/v0.1.1).** The formats may still gain fields, and files written
 for v0 stay valid. [Installing](docs/install.md) has the downloads.
 
 **New here? Start with [Getting started](docs/getting-started.md)**: install the tool, write a
@@ -354,7 +354,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: bricsen/bricsen@v0.1.0
+      - uses: bricsen/bricsen@v0.1.1
 ```
 
 The name after `@` is a release's tag, or the full commit of this repository
