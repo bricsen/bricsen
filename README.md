@@ -11,7 +11,8 @@ that each pin still holds.
 Each block carries standard metadata: what it is for, what it solves, what is established about
 it and by whom, and where it stops.
 
-**Status: pre-release.** Only the formats exist so far, and they may change without notice.
+**Status: early release, [v0.1.0](https://github.com/bricsen/bricsen/releases/tag/v0.1.0).** The formats may still gain fields, and files written
+for v0 stay valid. [Installing](docs/install.md) has the downloads.
 
 **New here? Start with [Getting started](docs/getting-started.md)**: install the tool, write a
 policy, choose blocks from the public index and check the project, step by step.
